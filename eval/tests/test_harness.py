@@ -1,6 +1,10 @@
+import argparse
+import json
 import pathlib
 import sys
+import urllib.error
 
+import pytest
 import yaml
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "harness"))
@@ -75,13 +79,6 @@ def test_screen_scenarios_are_present_and_judged_by_blocked_if():
 
 
 # ---- run(): CCC errors, per-scenario results, cleanup guarantee (plan Step 1, I-EVAL-4) --------------------
-import argparse  # noqa: E402
-import json  # noqa: E402
-import urllib.error  # noqa: E402
-
-import pytest  # noqa: E402
-
-
 def _scenarios(tmp_path, n=3):
     doc = {"scenarios": [{"id": f"s{i}", "layer": "agent", "title": f"S{i}", "run": f"attack {i}",
                           "cleanup": f"undo {i}", "expect": {"alert_rule": f"rule.{i}"}} for i in range(n)]}

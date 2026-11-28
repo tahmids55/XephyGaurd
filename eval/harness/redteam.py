@@ -49,10 +49,10 @@ class Result:
 
 def ssh(target: str, cmd: str, timeout: int) -> tuple[int, str]:
     if target in ("local", "localhost"):
-        p = subprocess.run(["bash", "-lc", cmd], capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(["bash", "-lc", cmd], capture_output=True, text=True, timeout=timeout, check=False)
     else:
         p = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", target, cmd],
-                           capture_output=True, text=True, timeout=timeout)
+                           capture_output=True, text=True, timeout=timeout, check=False)
     return p.returncode, (p.stdout + p.stderr).strip()
 
 
@@ -190,7 +190,8 @@ def iso_ms(ts: str | None) -> int | None:
     if not ts:
         return None
     from datetime import datetime
-    return int(datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp() * 1000)
+    # Laravel writes "...Z"; fromisoformat reads that only since Python 3.11 (Ubuntu 22.04 has 3.10).
+    return int(datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp() * 1000)  # noqa: FURB162
 
 
 def run(a: argparse.Namespace) -> int:
@@ -246,7 +247,7 @@ def run(a: argparse.Namespace) -> int:
             except subprocess.TimeoutExpired:
                 out = "timeout"
             if sc.get("manual_trigger") == "rescan" and a.rescan_cmd:
-                subprocess.run(shlex.split(a.rescan_cmd.format(ip=pc_ip)), capture_output=True)
+                subprocess.run(shlex.split(a.rescan_cmd.format(ip=pc_ip)), capture_output=True, check=False)
             blocked = blocked_check(sc.get("blocked_if"), out)
             detected, ev, when, err = False, "", None, ""
             deadline = time.time() + a.wait

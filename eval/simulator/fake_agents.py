@@ -30,7 +30,7 @@ API = "/api/agent/v1"
 
 
 def mac(i: int) -> str:
-    return "02:58:47:%02x:%02x:%02x" % ((i >> 16) & 255, (i >> 8) & 255, i & 255)
+    return f"02:58:47:{(i >> 16) & 255:02x}:{(i >> 8) & 255:02x}:{i & 255:02x}"
 
 
 class VirtualPc:
@@ -78,7 +78,7 @@ class VirtualPc:
 
     def ctx(self, client: bool) -> ssl.SSLContext:
         c = ssl.create_default_context(cafile=str(self.a.ca))
-        c.check_hostname = False if self.a.insecure_hostname else True
+        c.check_hostname = not self.a.insecure_hostname
         if client:
             c.load_cert_chain(self.dir / "agent.crt", self.dir / "agent.key")
         return c

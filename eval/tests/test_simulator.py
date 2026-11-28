@@ -28,7 +28,7 @@ def _pc(tmp_path, server):
 
 def _batch(pc, n=3):
     ev = [pc.event("key_stats", {}) for _ in range(n)]
-    st, r = pc.req("POST", "/events", {"events": ev})
+    _st, r = pc.req("POST", "/events", {"events": ev})
     pc.record_ack([e["seq"] for e in ev], r.get("ack_seq"))
 
 

@@ -79,7 +79,20 @@ Do not run the simulator or the red-team harness against a real lab or the produ
   successful request). Checked: pytest 33 passed, ruff clean. Not run against a CCC.
 
 ## Phase 2: Tooling
-- [ ] Step 6: Ruff baseline clean for `eval/` (fixes none; touches F119-F122)
+- [x] Step 6: Ruff baseline clean for `eval/` (fixes none; touches F119-F122)
+  Done 2026-11-29 with ruff 0.17.6. With CI's rules (`--select E,F,W --ignore E501,E731`) `eval/` was already
+  clean; the wider rule set of the local ruff configuration found 16. Fixed, no behaviour change: explicit
+  `check=False` on the four `subprocess.run` calls that read the return code themselves (PLW1510; redteam ssh,
+  rescan, screen_bench); `mac()` as an f-string (UP031; same output checked for 0, 1, 255, 256, 65535, 70000,
+  16777215); `check_hostname = not insecure_hostname` (SIM211); `_st` in a test (RUF059); the test imports added
+  in Steps 1-3 moved to the top of `test_harness.py` (4 RUF100). Kept on purpose: `iso_ms` still replaces `Z`
+  (FURB162, now with `noqa` and the reason: Laravel writes `...Z`, which `fromisoformat` reads only since Python
+  3.11, and Ubuntu 22.04 has 3.10); the 4 `noqa: E402` after the `sys.path` lines (metrics.py and three test
+  files) are needed under CI's E rules, which the local set does not enable (RUF100 there). Tried and dropped: an
+  `eval/tests/conftest.py` to set `sys.path` instead; in CI's single pytest session it shadowed
+  `analysis/tests/conftest.py` (`from conftest import SCHEMA` failed). Checked: CI's exact
+  `python -m pytest -q proxy/tests analysis/tests eval/tests` 391 passed, 2 skipped; CI ruff on proxy, analysis,
+  eval clean; local rule set: only the 4 E402 `noqa`s.
 - [ ] Step 7: Fake CCC (`http.server` fixture) and tests for the harness `run` path, empty results, unknown `record` id, and the cleanup guarantee (fixes I-EVAL-17, I-EVAL-18 part 1; touches F119)
 - [ ] Step 8: Tests for `metrics.detection` and `metrics.overhead` with an in-memory SQLite fixture (fixes I-EVAL-18 part 2; touches F121)
 - [ ] Step 9: Test for `google_ai_overview` markers using a saved fixture page (fixes I-EVAL-16 part 1; touches F122)
