@@ -37,11 +37,44 @@ class VirtualPc:
     def __init__(self, i: int, a: argparse.Namespace, workdir: pathlib.Path):
         self.i, self.a, self.dir = i, a, workdir / f"pc{i:03d}"
         self.dir.mkdir(parents=True, exist_ok=True)
-        self.seq = 0
+        # The server drops every event whose seq is not above the agent's last one (DECISIONS #4), and creds.json
+        # keeps the same agent across runs, so seq continues from the saved counter (I-EVAL-2).
+        self.seq = self.load_seq()
+        self.acked: int | None = None   # the server's last_seq, from the latest ack
         self.token = ""
         self.pc_id = ""
         self.latencies: list[float] = []
         self.errors = 0
+        self.sent = self.stored = self.dropped = 0
+
+    def load_seq(self) -> int:
+        try:
+            return int(json.loads((self.dir / "seq.json").read_text())["seq"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return 0
+
+    def save_seq(self) -> None:
+        tmp = self.dir / "seq.json.tmp"
+        tmp.write_text(json.dumps({"seq": self.seq}))
+        tmp.replace(self.dir / "seq.json")
+
+    def record_ack(self, seqs: list[int], ack: object) -> None:
+        """Read-back from the batch ack (ack_seq = the server's last_seq after this batch): an event was stored
+        only if its seq is above the previous ack and not above this one. A server that is ahead (an old
+        counter) moves seq up to it, so the rest of the run is stored."""
+        if not seqs:
+            return
+        self.sent += len(seqs)
+        if not isinstance(ack, int) or isinstance(ack, bool):
+            self.dropped += len(seqs)   # no ack, no proof of storage
+            return
+        prev = self.acked if self.acked is not None else (min(seqs) - 1 if ack <= max(seqs) else ack)
+        stored = sum(1 for s in seqs if prev < s <= ack)
+        self.stored += stored
+        self.dropped += len(seqs) - stored
+        self.acked = ack
+        self.seq = max(self.seq, ack)
+        self.save_seq()
 
     def ctx(self, client: bool) -> ssl.SSLContext:
         c = ssl.create_default_context(cafile=str(self.a.ca))
@@ -110,9 +143,10 @@ class VirtualPc:
                     "heartbeat": {"mode": "test", "user": user, "agent_version": "sim", "local_time_ms": int(time.time() * 1000)}}
             t0 = time.perf_counter()
             try:
-                st, _ = self.req("POST", API + "/events", body)
+                st, r = self.req("POST", API + "/events", body)
                 if st == 200:
                     self.latencies.append(time.perf_counter() - t0)
+                    self.record_ack([e["seq"] for e in ev], r.get("ack_seq"))
                 else:
                     self.errors += 1
             except OSError:
@@ -148,6 +182,9 @@ def main() -> int:
         t.join()
     lat = sorted(x for p in ok for x in p.latencies)
     res = {"pcs": len(ok), "requests": len(lat), "errors": sum(p.errors for p in ok),
+           # read back from the acks: events the server stored, and ones it acknowledged but dropped (I-EVAL-2)
+           "events_sent": sum(p.sent for p in ok), "events_stored": sum(p.stored for p in ok),
+           "events_dropped": sum(p.dropped for p in ok),
            "p50_ms": round(1000 * statistics.median(lat), 1) if lat else None,
            "p95_ms": round(1000 * lat[int(0.95 * (len(lat) - 1))], 1) if lat else None,
            "max_ms": round(1000 * lat[-1], 1) if lat else None,
@@ -156,6 +193,10 @@ def main() -> int:
     if a.out:
         a.out.parent.mkdir(parents=True, exist_ok=True)
         a.out.write_text(json.dumps(res, indent=1))
+    if res["events_dropped"]:
+        print(f"FAIL: {res['events_dropped']} of {res['events_sent']} events were acknowledged but not stored "
+              "(seq not above the server's last one)")
+        return 1
     return 0 if res["p95_ms"] is not None and res["p95_ms"] < 1000 else 1
 
 

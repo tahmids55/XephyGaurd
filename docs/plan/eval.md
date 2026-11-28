@@ -56,7 +56,19 @@ Do not run the simulator or the red-team harness against a real lab or the produ
   CCC-down count is now 3 + 9 tries. 8 harness tests fail on the old redteam.py. Checked: pytest 27 passed, ruff
   clean; server suite 214 of 215 (the Windows mode-0640 test, as on HEAD), pint clean on touched files,
   Larastan 0.
-- [ ] Step 4: Simulator `seq` starts from a persisted counter, and a read-back check confirms the events were stored (fixes I-EVAL-2; touches F120)
+- [x] Step 4: Simulator `seq` starts from a persisted counter, and a read-back check confirms the events were stored (fixes I-EVAL-2; touches F120)
+  Done 2026-11-29. `fake_agents.VirtualPc`: `seq` starts from `<pc dir>/seq.json` (0 if missing or unreadable)
+  and is saved (tmp + replace) after every acked batch. Read-back without a new server endpoint: the batch
+  response's `ack_seq` is the agent's `last_seq` after the batch (`EventIngestor` stores only `seq > last_seq`),
+  so `record_ack` counts an event stored when previous ack < seq <= this ack, the rest dropped; with no earlier
+  ack in this run, a batch whose max seq is below the ack is all dropped. A server ahead of the counter moves
+  `seq` up to `ack_seq`, so only the first batch of a run with a lost counter is lost. A 200 without an integer
+  `ack_seq` counts as dropped. The result JSON gains `events_sent`, `events_stored`, `events_dropped`; any drop
+  prints a FAIL line and exits 1 (before the p95 check). F120, EVALUATION.md, FEATURES.md updated. New
+  `eval/tests/test_simulator.py` (4 tests, fake server with the same de-duplication: a second run with the same
+  creds dir continues at 12 and stores everything; a server at last_seq 50 drops the first batch, the counter
+  resyncs and the next batch is stored as 51-53; no ack; `loop()` with patched time reads back every batch);
+  all 4 fail on the old simulator. Checked: pytest 31 passed, ruff clean. Not run against a CCC.
 - [ ] Step 5: Simulator fails the run on error rate > 1 % and reports error count in the JSON (fixes I-EVAL-3 part 1; touches F120)
 
 ## Phase 2: Tooling
