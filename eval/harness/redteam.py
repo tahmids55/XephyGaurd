@@ -24,7 +24,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 
 import yaml
 
@@ -286,7 +286,8 @@ def run(a: argparse.Namespace) -> int:
 
 def write(out: pathlib.Path, results: list[Result]) -> None:
     with open(out / "results.csv", "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(asdict(results[0]).keys()) if results else ["id"])
+        # Always the full header: an empty run must load back as an empty run (I-EVAL-17).
+        w = csv.DictWriter(f, fieldnames=[x.name for x in fields(Result)])
         w.writeheader()
         for r in results:
             w.writerow(asdict(r))
@@ -373,10 +374,16 @@ def main() -> int:
     if a.cmd == "run":
         return run(a)
     if a.cmd == "record":
+        if not (a.out / "results.csv").exists():
+            print(f"no results.csv in {a.out}: run the scenarios first", file=sys.stderr)
+            return 1
         rows = load(a.out)
-        for x in rows:
-            if x.id == a.id:
-                x.outcome, x.blocked, x.detected, x.evidence = a.outcome, a.outcome == "blocked", a.outcome == "detected", "manual"
+        hits = [x for x in rows if x.id == a.id]
+        if not hits:   # was: silently nothing (I-EVAL-17)
+            print(f"unknown scenario id {a.id!r}; known: {', '.join(x.id for x in rows) or 'none'}", file=sys.stderr)
+            return 1
+        for x in hits:
+            x.outcome, x.blocked, x.detected, x.evidence = a.outcome, a.outcome == "blocked", a.outcome == "detected", "manual"
         write(a.out, rows)
         return 0
     rows = load(a.out)

@@ -93,7 +93,17 @@ Do not run the simulator or the red-team harness against a real lab or the produ
   `analysis/tests/conftest.py` (`from conftest import SCHEMA` failed). Checked: CI's exact
   `python -m pytest -q proxy/tests analysis/tests eval/tests` 391 passed, 2 skipped; CI ruff on proxy, analysis,
   eval clean; local rule set: only the 4 E402 `noqa`s.
-- [ ] Step 7: Fake CCC (`http.server` fixture) and tests for the harness `run` path, empty results, unknown `record` id, and the cleanup guarantee (fixes I-EVAL-17, I-EVAL-18 part 1; touches F119)
+- [x] Step 7: Fake CCC (`http.server` fixture) and tests for the harness `run` path, empty results, unknown `record` id, and the cleanup guarantee (fixes I-EVAL-17, I-EVAL-18 part 1; touches F119)
+  Done 2026-11-29. `redteam.py`: `write()` always writes every `Result` field as the header (was `id` only for an
+  empty list); `record` exits 1 with the known ids when the id is unknown, and with a hint when there is no
+  `results.csv`, without rewriting the file (was: silently nothing). New tests in `test_harness.py`: a
+  `ThreadingHTTPServer` fake CCC on 127.0.0.1 serving `/api/internal/eval/results` like EvalController (401
+  without the bearer token); `run` over real HTTP gives detected / missed and sends `pc_ip`, `since_ms` and the
+  token; a 500 from it gives `error` (HTTPError) and the cleanup ran; an empty run (`--only` matching nothing)
+  loads back as `[]` and both tables render zeros; `record` with no results, a typo'd id (file unchanged) and the
+  right id. The cleanup guarantee itself was covered in Step 1. On the old code only the `record` test fails
+  (an empty CSV with an `id` header did load back as empty). F119, FEATURES.md updated. Checked: pytest 37
+  passed, ruff (CI rules) clean.
 - [ ] Step 8: Tests for `metrics.detection` and `metrics.overhead` with an in-memory SQLite fixture (fixes I-EVAL-18 part 2; touches F121)
 - [ ] Step 9: Test for `google_ai_overview` markers using a saved fixture page (fixes I-EVAL-16 part 1; touches F122)
 - [x] Step 10: Screen benchmark entry point: `eval/harness/screen_bench.py` calls `xephyguard-screen/bench/stream_bench` and stores JSON in `eval/results/` (fixes I-EVAL-1 part 1; touches F122, F43) [CROSS: screen Step 20]

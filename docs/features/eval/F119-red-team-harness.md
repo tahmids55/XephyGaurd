@@ -17,6 +17,8 @@
   Before any scenario a preflight asks the CCC about the PC: unknown, not enrolled, not in a Test session, an older
   server that does not report the mode, or no answer: `run` stops with exit 2 and says why, unless `--force`;
   either way `<out>/preflight.json` records what the CCC said (eval Step 3, I-EVAL-6).
-- **Status:** working (`eval/tests/test_harness.py`, 23 tests: scenario files, matching, tables, and `run` with a
-  fake SSH and fake CCC answers).
+  `record` with an unknown scenario id (a typo) or no `results.csv` exits 1 and changes nothing; `results.csv`
+  always has the full header, so an empty run loads back empty (eval Step 7, I-EVAL-17).
+- **Status:** working (`eval/tests/test_harness.py`, 27 tests: scenario files, matching, tables, `record`, and `run`
+  with a fake SSH and fake CCC answers, also over HTTP against a local fake CCC).
 - **Test:** 1. `python3 -m pytest -q eval/tests`.

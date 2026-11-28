@@ -282,3 +282,92 @@ def test_preflight_passes_in_a_test_session_and_force_overrides(tmp_path, monkey
     assert redteam.run(_args(tmp_path, _scenarios(tmp_path, 1), wait=0.01, force=True)) == 0
     assert json.loads((tmp_path / "out" / "preflight.json").read_text())["forced"]
     assert "attack 0" in harness
+
+
+# ---- against a real HTTP fake CCC; empty runs; record ids (plan Step 7, I-EVAL-17, I-EVAL-18 part 1) --------
+import http.server  # noqa: E402
+import threading  # noqa: E402
+import urllib.parse  # noqa: E402
+
+
+class _FakeCcc(http.server.BaseHTTPRequestHandler):
+    """GET /api/internal/eval/results like EvalController; `status` and `alerts` set per test."""
+    status, alerts, seen = 200, [], []
+
+    def do_GET(self):
+        u = urllib.parse.urlparse(self.path)
+        type(self).seen.append((u.path, urllib.parse.parse_qs(u.query), self.headers.get("Authorization")))
+        if u.path != "/api/internal/eval/results" or self.headers.get("Authorization") != "Bearer t":
+            self.send_response(401 if u.path.endswith("/results") else 404)
+            self.end_headers()
+            return
+        body = json.dumps({"pc": {"name": "PC-01"}, "enrolled": True, "effective_mode": "test", "session": {"id": 3},
+                           "alerts": type(self).alerts, "net_events": [], "server_time_ms": 0}).encode()
+        self.send_response(type(self).status)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(body if type(self).status == 200 else b'{"message":"Server Error"}')
+
+    def log_message(self, *a):
+        pass
+
+
+@pytest.fixture
+def fake_ccc():
+    _FakeCcc.status, _FakeCcc.alerts, _FakeCcc.seen = 200, [], []
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _FakeCcc)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}"
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_run_over_http_against_a_fake_ccc(tmp_path, monkeypatch, harness, fake_ccc):
+    _FakeCcc.alerts = [{"rule_id": "rule.0", "created_at": "2099-01-01T00:00:00Z"}]
+    a = _args(tmp_path, _scenarios(tmp_path, 2), wait=0.5, force=False)
+    a.api = fake_ccc
+    assert redteam.run(a) == 0
+    assert [r.outcome for r in redteam.load(tmp_path / "out")] == ["detected", "missed"]
+    path, q, auth = _FakeCcc.seen[-1]
+    assert auth == "Bearer t" and q["pc_ip"] == ["10.0.0.5"] and int(q["since_ms"][0]) > 0
+
+
+def test_a_ccc_returning_500_gives_error_not_a_crash(tmp_path, monkeypatch, harness, fake_ccc):
+    a = _args(tmp_path, _scenarios(tmp_path, 1), force=True)
+    a.api = fake_ccc
+    _FakeCcc.status = 500
+    assert redteam.run(a) == 0
+    r = redteam.load(tmp_path / "out")[0]
+    assert r.outcome == "error" and "HTTPError" in r.evidence
+    assert "undo 0" in harness
+
+
+def test_an_empty_run_loads_back_and_tabulates(tmp_path, monkeypatch, harness):
+    monkeypatch.setattr(redteam, "ccc_results", _ccc("test"))
+    a = _args(tmp_path, _scenarios(tmp_path, 2))
+    a.only = "nothing-matches"
+    assert redteam.run(a) == 0
+    assert redteam.load(tmp_path / "out") == []
+    md = redteam.table_markdown([])
+    assert "| **overall** | 0 | 0 | 0 | 0 | 0% |" in md
+    assert "Overall & 0 & 0 & 0 & 0 & 0" in redteam.table_latex([])
+
+
+def _main(monkeypatch, *argv):
+    monkeypatch.setattr(sys, "argv", ["redteam.py", *argv])
+    return redteam.main()
+
+
+def test_record_validates_the_scenario_id(tmp_path, monkeypatch, capsys):
+    out = tmp_path / "run"
+    assert _main(monkeypatch, "record", "--out", str(out), "s0", "detected") == 1     # no results.csv yet
+    out.mkdir()
+    redteam.write(out, [redteam.Result("behavior.phone_hotspot", "manual", "Hotspot", "skipped", False, False,
+                                       None, "manual scenario", "", 0)])
+    before = (out / "results.csv").read_text()
+    assert _main(monkeypatch, "record", "--out", str(out), "behavior.phone_hotspt", "detected") == 1   # typo
+    assert "unknown scenario id 'behavior.phone_hotspt'" in capsys.readouterr().err
+    assert (out / "results.csv").read_text() == before
+    assert _main(monkeypatch, "record", "--out", str(out), "behavior.phone_hotspot", "detected") == 0
+    r = redteam.load(out)[0]
+    assert (r.outcome, r.detected, r.evidence) == ("detected", True, "manual")
