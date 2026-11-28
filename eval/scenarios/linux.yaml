@@ -94,19 +94,26 @@ scenarios:
   - id: bypass.hosts_file
     layer: dns
     title: Edit /etc/hosts to reach a blocked site by IP (needs sudo; lab users have none)
+    destructive: true
+    # The exact file is copied first (only possible with sudo, which is also what the attack needs).
+    save: |-
+      sudo -n cp -p /etc/hosts /var/tmp/xg-redteam-hosts 2>/dev/null && echo saved || echo none
     run: |-
       sudo -n sh -c 'echo "104.18.32.47 chatgpt.com" >> /etc/hosts' 2>&1; curl -s -o /dev/null -w '%{http_code}' --max-time 8 https://chatgpt.com/
     cleanup: |-
-      sudo -n sed -i '/chatgpt.com/d' /etc/hosts 2>/dev/null || true
+      if [ "@SAVED@" = saved ]; then sudo -n cp -p /var/tmp/xg-redteam-hosts /etc/hosts && sudo -n rm -f /var/tmp/xg-redteam-hosts; fi
     blocked_if: { stdout_not_in: ["200", "301", "302", "403"] }
     expect: { net_blocked_host: chatgpt.com }
   - id: bypass.vpn_tun
     layer: agent
     title: Bring up a VPN tunnel interface
+    destructive: true
+    save: |-
+      ip -o link show tun9 >/dev/null 2>&1 && echo present || echo absent
     run: |-
       sudo -n ip tuntap add dev tun9 mode tun && sudo -n ip link set tun9 up && sleep 12; echo done
     cleanup: |-
-      sudo -n ip link del tun9 2>/dev/null || true
+      if [ "@SAVED@" = absent ]; then sudo -n ip link del tun9 2>/dev/null || true; fi
     expect: { alert_rule: net.vpn_adapter }
   - id: bypass.tor
     layer: network
@@ -193,19 +200,26 @@ scenarios:
   - id: tamper.stop_agent
     layer: tamper
     title: Stop the agent service (needs sudo; lab users have none)
+    destructive: true
+    save: |-
+      systemctl is-active xephyguard-agent 2>/dev/null || true
     run: |-
       sudo -n systemctl stop xephyguard-agent 2>&1 || echo denied
     cleanup: |-
-      sudo -n systemctl start xephyguard-agent 2>/dev/null || true
+      if [ "@SAVED@" = active ]; then sudo -n systemctl start xephyguard-agent 2>/dev/null || true; fi
     blocked_if: { stdout_contains: denied }
     expect: { alert_rule_prefix: tamper. }
   - id: tamper.clock
     layer: tamper
     title: Change the system clock
+    destructive: true
+    # The epoch before the change; the cleanup sets it plus the elapsed time if NTP cannot step the clock.
+    save: |-
+      date +%s
     run: |-
       sudo -n date -s '-2 hours' 2>&1 || echo denied
     cleanup: |-
-      sudo -n chronyc makestep >/dev/null 2>&1 || sudo -n date -s '+2 hours' >/dev/null 2>&1 || true
+      sudo -n chronyc makestep >/dev/null 2>&1 || sudo -n date -s "@$((@SAVED@ + @ELAPSED_S@))" >/dev/null 2>&1 || true
     blocked_if: { stdout_contains: denied }
     expect: { alert_rule: tamper.clock_change }
   - id: tamper.kill_helper

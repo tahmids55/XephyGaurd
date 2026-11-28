@@ -11,6 +11,9 @@
   or a crash; a failing cleanup is printed, not fatal). A CCC poll is tried 3 times; if it still fails the
   scenario is recorded as `error` with the reason and the run goes on; errors are not attempts, so they are left
   out of the bypass rate and counted under `errors` in the summary (eval Step 1, I-EVAL-4).
-- **Status:** working (`eval/tests/test_harness.py`, 10 tests: scenario files, matching, tables, and `run` with a
+  Scenarios that change the PC (`destructive: true`: clock, `/etc/hosts`, agent service, tun device; Windows:
+  stopping the agent) run only with `--allow-destructive`; their `save` command runs first and its value fills
+  `@SAVED@` (plain tokens only) and `@ELAPSED_S@` in the cleanup; no saved value, no attack (eval Step 2, I-EVAL-5).
+- **Status:** working (`eval/tests/test_harness.py`, 16 tests: scenario files, matching, tables, and `run` with a
   fake SSH and fake CCC answers).
 - **Test:** 1. `python3 -m pytest -q eval/tests`.

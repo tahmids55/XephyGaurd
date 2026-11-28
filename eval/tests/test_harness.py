@@ -89,10 +89,10 @@ def _scenarios(tmp_path, n=3):
     return p
 
 
-def _args(tmp_path, scenarios, wait=5.0):
+def _args(tmp_path, scenarios, wait=5.0, allow_destructive=False):
     return argparse.Namespace(scenarios=str(scenarios), out=tmp_path / "out", pc_ip="10.0.0.5", target="u@10.0.0.5",
                               token="t", only=None, ccc=None, api="http://ccc.invalid", wait=wait, pause=0,
-                              rescan_cmd=None)
+                              rescan_cmd=None, allow_destructive=allow_destructive)
 
 
 @pytest.fixture
@@ -165,3 +165,79 @@ def test_a_failing_cleanup_does_not_end_the_run(tmp_path, monkeypatch, harness):
     monkeypatch.setattr(redteam, "ssh", ssh)
     redteam.run(_args(tmp_path, _scenarios(tmp_path), wait=0.01))
     assert [r.outcome for r in redteam.load(tmp_path / "out")] == ["missed"] * 3
+
+
+# ---- destructive scenarios: opt-in, state saved before and restored after (plan Step 2, I-EVAL-5) ----------
+def test_destructive_scenarios_are_marked_and_save_state():
+    for f in (ROOT / "scenarios").glob("*.yaml"):
+        for s in yaml.safe_load(f.read_text())["scenarios"]:
+            if s.get("destructive"):
+                assert s.get("save") and s.get("cleanup"), (f.name, s["id"])
+            if "@SAVED@" in s.get("cleanup", "") or "@ELAPSED_S@" in s.get("cleanup", ""):
+                assert s.get("save"), (f.name, s["id"])
+    lin = {s["id"]: s for s in yaml.safe_load((ROOT / "scenarios" / "linux.yaml").read_text())["scenarios"]}
+    for sid in ["tamper.clock", "bypass.hosts_file", "tamper.stop_agent", "bypass.vpn_tun"]:
+        assert lin[sid].get("destructive"), sid
+    win = {s["id"]: s for s in yaml.safe_load((ROOT / "scenarios" / "windows.yaml").read_text())["scenarios"]}
+    assert win["tamper.stop_agent"].get("destructive")
+
+
+def test_saved_value_fills_the_cleanup_only_as_a_plain_token():
+    clock = next(s for s in yaml.safe_load((ROOT / "scenarios" / "linux.yaml").read_text())["scenarios"]
+                 if s["id"] == "tamper.clock")
+    assert '"@$((1700000000 + 7))"' in redteam.expand_saved(clock["cleanup"], "1700000000", 7)
+    for bad in ["a;b", "$(x)", "a b", "`x`", "'"]:
+        with pytest.raises(ValueError):
+            redteam.expand_saved("x @SAVED@", bad, 0)
+
+
+def _destructive(tmp_path):
+    doc = {"scenarios": [{"id": "d", "layer": "tamper", "title": "D", "destructive": True, "save": "state?",
+                          "run": "attack", "cleanup": "restore @SAVED@ after @ELAPSED_S@",
+                          "expect": {"alert_rule": "x"}}]}
+    p = tmp_path / "d.yaml"
+    p.write_text(yaml.safe_dump(doc))
+    return p
+
+
+def test_destructive_scenario_needs_the_flag(tmp_path, monkeypatch, harness):
+    monkeypatch.setattr(redteam, "ccc_results", lambda *a: {"alerts": [], "net_events": []})
+    redteam.run(_args(tmp_path, _destructive(tmp_path), wait=0.01))
+    r = redteam.load(tmp_path / "out")[0]
+    assert r.outcome == "skipped" and "--allow-destructive" in r.evidence
+    assert harness == []                                      # nothing ran on the PC
+
+
+def test_destructive_scenario_saves_then_restores(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(redteam.time, "sleep", lambda s: None)
+    monkeypatch.setattr(redteam, "ccc_results", lambda *a: {"alerts": [], "net_events": []})
+
+    def ssh(target, cmd, timeout):
+        calls.append(cmd)
+        return (0, "active\n") if cmd == "state?" else (0, "")
+    monkeypatch.setattr(redteam, "ssh", ssh)
+    redteam.run(_args(tmp_path, _destructive(tmp_path), wait=0.01, allow_destructive=True))
+    assert calls[0] == "state?" and calls[1] == "attack"
+    assert calls[-1].startswith("restore active after ")
+    assert (tmp_path / "out" / "saved" / "d.txt").read_text() == "active\n"
+
+
+def test_no_saved_state_no_attack(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(redteam, "ccc_results", lambda *a: {"alerts": [], "net_events": []})
+    monkeypatch.setattr(redteam, "ssh", lambda t, c, to: (calls.append(c), (255, "ssh: connect failed"))[1])
+    redteam.run(_args(tmp_path, _destructive(tmp_path), allow_destructive=True))
+    r = redteam.load(tmp_path / "out")[0]
+    assert r.outcome == "skipped" and "save failed" in r.evidence
+    assert calls == ["state?"]
+
+
+def test_unsafe_saved_value_skips_the_cleanup(tmp_path, monkeypatch, capsys):
+    calls = []
+    monkeypatch.setattr(redteam.time, "sleep", lambda s: None)
+    monkeypatch.setattr(redteam, "ccc_results", lambda *a: {"alerts": [], "net_events": []})
+    monkeypatch.setattr(redteam, "ssh", lambda t, c, to: (calls.append(c), (0, "x; rm -rf ~" if c == "state?" else ""))[1])
+    redteam.run(_args(tmp_path, _destructive(tmp_path), wait=0.01, allow_destructive=True))
+    assert not any(c.startswith("restore") for c in calls)
+    assert "restore by hand" in capsys.readouterr().out

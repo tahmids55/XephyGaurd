@@ -97,6 +97,29 @@ def expand_ccc(cmd: str, ccc: str) -> str:
     return cmd.replace("@CCC@", ccc)
 
 
+def expand_saved(cmd: str, saved: str, elapsed_s: int) -> str:
+    """Fills @SAVED@ (the scenario's `save` output) and @ELAPSED_S@ in a cleanup command (I-EVAL-5).
+    The saved value goes into a shell command, so it must be a plain token."""
+    if not re.fullmatch(r"[A-Za-z0-9._:/+\-]*", saved):
+        raise ValueError(f"saved value is not a plain token: {saved!r}")
+    return cmd.replace("@SAVED@", saved).replace("@ELAPSED_S@", str(int(elapsed_s)))
+
+
+def save_state(target: str, sc: dict, out: pathlib.Path) -> tuple[str | None, str]:
+    """Runs the scenario's `save` command on the PC before the attack: (value, "") or (None, why it failed).
+    The value is also written to OUT/saved/<id>.txt, for a manual restore if the cleanup cannot run."""
+    try:
+        rc, value = ssh(target, sc["save"], 30)
+    except (subprocess.TimeoutExpired, OSError) as e:
+        return None, f"{type(e).__name__}"
+    value = value.strip().splitlines()[-1].strip() if value.strip() else ""
+    if rc != 0:
+        return None, f"exit {rc}"
+    (out / "saved").mkdir(exist_ok=True)
+    (out / "saved" / f"{sc['id']}.txt").write_text(value + "\n")
+    return value, ""
+
+
 def blocked_check(rule: dict | None, out: str) -> bool:
     if not rule:
         return False
@@ -171,7 +194,21 @@ def run(a: argparse.Namespace) -> int:
                 write(a.out, results)
                 continue
             sc = {**sc, "run": expand_ccc(sc["run"], a.ccc)}
+        if sc.get("destructive") and not a.allow_destructive:   # changes the PC itself (I-EVAL-5)
+            results.append(Result(sc["id"], sc["layer"], sc["title"], "skipped", False, False, None,
+                                  "destructive: needs --allow-destructive", "", 0))
+            write(a.out, results)
+            continue
         print(f"[{sc['id']}] {sc['title']}", flush=True)
+        cleanup = sc.get("cleanup")
+        if sc.get("save"):
+            saved_at = time.time()
+            saved, why = save_state(a.target, sc, a.out)
+            if saved is None:   # no saved state, no attack: the cleanup could not restore it
+                results.append(Result(sc["id"], sc["layer"], sc["title"], "skipped", False, False, None,
+                                      f"save failed ({why}): not run", "", 0))
+                write(a.out, results)
+                continue
         start = int(time.time() * 1000)
         try:   # the cleanup runs whatever happens below, even on Ctrl-C (I-EVAL-4)
             try:
@@ -192,7 +229,14 @@ def run(a: argparse.Namespace) -> int:
                     break
                 time.sleep(1)
         finally:
-            run_cleanup(a.target, sc.get("cleanup"))
+            if cleanup and sc.get("save"):
+                try:
+                    cleanup = expand_saved(cleanup, saved, int(time.time() - saved_at))
+                except ValueError as e:
+                    print(f"    !! cleanup not run: {e}; restore by hand from {a.out / 'saved' / (sc['id'] + '.txt')}",
+                          flush=True)
+                    cleanup = None
+            run_cleanup(a.target, cleanup)
         # CCC timestamps have 1 s resolution, so small negative differences are rounding: clamp to 0.
         ttd = max(0.0, (iso_ms(when) - start) / 1000) if when and iso_ms(when) else None
         if err and not detected and not blocked:
@@ -281,6 +325,9 @@ def main() -> int:
     r.add_argument("--wait", type=float, default=15.0, help="seconds to wait for CCC evidence")
     r.add_argument("--pause", type=float, default=2.0)
     r.add_argument("--only", help="comma-separated scenario ids")
+    r.add_argument("--allow-destructive", action="store_true",
+                   help="also run scenarios that change the PC (clock, /etc/hosts, agent service, tun device); "
+                        "each saves the old state first and restores it")
     r.add_argument("--rescan-cmd", default="docker compose exec -T web php artisan tinker --execute "
                    "\"app(App\\\\Services\\\\CommandBus::class)->send(App\\\\Models\\\\Pc::where('ip','{ip}')->first(),'rescan',['what'=>'all']);\"")
     rec = sub.add_parser("record")

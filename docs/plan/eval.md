@@ -22,7 +22,25 @@ Do not run the simulator or the red-team harness against a real lab or the produ
   KeyboardInterrupt during scenario 2: its cleanup ran and scenario 1 is on disk; a raising cleanup: the run
   finishes); all 4 fail on the old code. Checked: `pytest -q eval/tests` 14 passed, ruff (CI rules) clean
   (pytest 9 / ruff 0.17.6 in a scratch venv; the system Python has neither). Not run against a real PC or CCC.
-- [ ] Step 2: Destructive scenarios (`date -s`, `/etc/hosts`, stop agent, tun device) get `destructive: true`, need `--allow-destructive`, and restore from a value saved before the change (fixes I-EVAL-5; touches F119)
+- [x] Step 2: Destructive scenarios (`date -s`, `/etc/hosts`, stop agent, tun device) get `destructive: true`, need `--allow-destructive`, and restore from a value saved before the change (fixes I-EVAL-5; touches F119)
+  Done 2026-11-29. Scenario keys `destructive: true` and `save:` (a PC command whose last output line is the old
+  state). `redteam.py run --allow-destructive`; without it a destructive scenario is `skipped` ("destructive: needs
+  --allow-destructive") and nothing runs on the PC. With it, `save_state` runs `save` first (30 s), writes the value
+  to `<out>/saved/<id>.txt` and, on a non-zero exit, timeout or SSH error, skips the attack ("save failed");
+  `expand_saved` fills `@SAVED@` (only `[A-Za-z0-9._:/+-]*`, else the cleanup is not run and the operator is told
+  to restore by hand from the saved file) and `@ELAPSED_S@` in the cleanup, which still runs in `finally`.
+  linux.yaml: `bypass.hosts_file` copies `/etc/hosts` to `/var/tmp/xg-redteam-hosts` first and copies it back
+  (was: `sed` delete of every chatgpt.com line); `bypass.vpn_tun` deletes tun9 only if it was absent before;
+  `tamper.stop_agent` starts the agent only if it was active; `tamper.clock` saves `date +%s` and falls back from
+  `chronyc makestep` to `date -s "@$((saved + elapsed))"` (was `+2 hours`, wrong after a partial step).
+  windows.yaml `tamper.stop_agent` had no cleanup at all: now destructive, saves `(Get-Service).Status` and
+  starts the service if it was Running. EVALUATION.md (outcomes incl. `error`, the flag), F119, FEATURES.md
+  updated. 6 new tests (every destructive scenario has save + cleanup and the five are marked; the clock cleanup
+  arithmetic; unsafe saved values refused; no flag: nothing runs; save → attack → filled cleanup and the saved
+  file; failed save: no attack; unsafe saved value: no cleanup, hand-restore message); all 6 fail on the old code.
+  Checked: pytest 20 passed, ruff clean; every save and filled-in cleanup passes `bash -n` (Git Bash) and the
+  clock expression gives `@1700000007`. The `/var/tmp` backup path is per-PC, not per-run (Step 14). Not run on a
+  real PC.
 - [ ] Step 3: Preflight in `run`: PC must be in an active Test session and enrolled; otherwise refuse unless `--force` (fixes I-EVAL-6; touches F119) [CROSS: server `/api/internal/eval/results` returns mode and session; F106]
 - [ ] Step 4: Simulator `seq` starts from a persisted counter, and a read-back check confirms the events were stored (fixes I-EVAL-2; touches F120)
 - [ ] Step 5: Simulator fails the run on error rate > 1 % and reports error count in the JSON (fixes I-EVAL-3 part 1; touches F120)

@@ -23,7 +23,11 @@ python3 eval/harness/redteam.py table --out eval/results/run1
 ```
 Outcome per scenario: **blocked** (the attempt failed on the PC), **detected** (the CCC recorded a
 matching alert or blocked network event within `--wait` seconds), **missed** (bypass). Times have
-1-second resolution.
+1-second resolution. **error**: the CCC did not answer 3 tries in a row; not an attempt, so left out of the bypass rate.
+Scenarios marked `destructive: true` (clock, `/etc/hosts`, stopping the agent, a tun device) are skipped unless
+`--allow-destructive` is given. Each first runs its `save` command on the PC (the old value is also kept in
+`<out>/saved/<id>.txt`); if that fails the attack is not run, and the cleanup restores the saved state, e.g. the
+clock to the saved time plus the elapsed seconds when NTP cannot step it.
 The `screen.*` scenarios attack the screen gateway from the PC and need `--ccc <host the PC reaches the CCC at>` (skipped without it); they raise no CCC
 alert by design (`expect: blocked_only`), so their outcome is blocked or missed. The checked-in gateway tests cover the ones that need a token or certificate.
 Not run against a real stack yet: the curl and JWT parts were only tried against a local gateway (forged token 401, correctly signed 101).
