@@ -14,6 +14,9 @@
   Scenarios that change the PC (`destructive: true`: clock, `/etc/hosts`, agent service, tun device; Windows:
   stopping the agent) run only with `--allow-destructive`; their `save` command runs first and its value fills
   `@SAVED@` (plain tokens only) and `@ELAPSED_S@` in the cleanup; no saved value, no attack (eval Step 2, I-EVAL-5).
-- **Status:** working (`eval/tests/test_harness.py`, 16 tests: scenario files, matching, tables, and `run` with a
+  Before any scenario a preflight asks the CCC about the PC: unknown, not enrolled, not in a Test session, an older
+  server that does not report the mode, or no answer: `run` stops with exit 2 and says why, unless `--force`;
+  either way `<out>/preflight.json` records what the CCC said (eval Step 3, I-EVAL-6).
+- **Status:** working (`eval/tests/test_harness.py`, 23 tests: scenario files, matching, tables, and `run` with a
   fake SSH and fake CCC answers).
 - **Test:** 1. `python3 -m pytest -q eval/tests`.

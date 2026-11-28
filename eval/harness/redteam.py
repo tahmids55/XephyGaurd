@@ -78,6 +78,25 @@ def fetch_results(api: str, token: str, pc_ip: str, since_ms: int, tries: int = 
     return None, err
 
 
+def preflight(api: str, token: str, pc_ip: str) -> tuple[list[str], dict]:
+    """Problems that make a run meaningless (I-EVAL-6): CCC unreachable, unknown or unenrolled PC, no Test
+    session. Returns (problems, what the CCC said)."""
+    res, err = fetch_results(api, token, pc_ip, int(time.time() * 1000))
+    if res is None:
+        return [f"the CCC did not answer ({err})"], {}
+    state = {k: res.get(k) for k in ("pc", "enrolled", "effective_mode", "session")}
+    problems = []
+    if not res.get("pc"):
+        problems.append(f"the CCC knows no active PC at {pc_ip}")
+    elif not res.get("enrolled"):
+        problems.append(f"{res['pc'].get('name', pc_ip)} has no enrolled agent")
+    if "effective_mode" not in res:
+        problems.append("the CCC does not report the PC's mode (server older than eval Step 3)")
+    elif res.get("effective_mode") != "test":
+        problems.append(f"the PC is in {res.get('effective_mode') or 'no'} mode, not in a Test session")
+    return problems, state
+
+
 def run_cleanup(target: str, cmd: str | None) -> None:
     """Undoes a scenario on the PC; never raises, so the next scenario and the results file are not lost."""
     if not cmd:
@@ -179,6 +198,17 @@ def run(a: argparse.Namespace) -> int:
     a.out.mkdir(parents=True, exist_ok=True)
     pc_ip = a.pc_ip or a.target.split("@")[-1]
     token = a.token or os.environ.get("XG_INTERNAL_TOKEN", "")
+    problems, state = preflight(a.api, token, pc_ip)
+    (a.out / "preflight.json").write_text(json.dumps({"problems": problems, "forced": bool(problems and a.force),
+                                                      **state}, indent=1, default=str))
+    if problems:
+        for p in problems:
+            print(f"preflight: {p}", file=sys.stderr)
+        if not a.force:
+            print("Refusing to run: without a Test session every network scenario would show as missed. "
+                  "Start one for this PC, or pass --force to run anyway.", file=sys.stderr)
+            return 2
+        print("preflight: --force given, running anyway (recorded in preflight.json)", file=sys.stderr)
     results: list[Result] = []
     only = set(a.only.split(",")) if a.only else None
     for sc in doc["scenarios"]:
@@ -325,6 +355,8 @@ def main() -> int:
     r.add_argument("--wait", type=float, default=15.0, help="seconds to wait for CCC evidence")
     r.add_argument("--pause", type=float, default=2.0)
     r.add_argument("--only", help="comma-separated scenario ids")
+    r.add_argument("--force", action="store_true",
+                   help="run even if the preflight fails (PC unknown or not enrolled, no Test session, CCC unreachable)")
     r.add_argument("--allow-destructive", action="store_true",
                    help="also run scenarios that change the PC (clock, /etc/hosts, agent service, tun device); "
                         "each saves the old state first and restores it")

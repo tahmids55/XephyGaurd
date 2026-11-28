@@ -24,6 +24,9 @@ python3 eval/harness/redteam.py table --out eval/results/run1
 Outcome per scenario: **blocked** (the attempt failed on the PC), **detected** (the CCC recorded a
 matching alert or blocked network event within `--wait` seconds), **missed** (bypass). Times have
 1-second resolution. **error**: the CCC did not answer 3 tries in a row; not an attempt, so left out of the bypass rate.
+`run` first checks with the CCC that the PC is enrolled and in a Test session and stops (exit 2) otherwise,
+since every network scenario would then show as missed; `--force` runs anyway, and `<out>/preflight.json`
+records what the CCC reported.
 Scenarios marked `destructive: true` (clock, `/etc/hosts`, stopping the agent, a tun device) are skipped unless
 `--allow-destructive` is given. Each first runs its `save` command on the PC (the old value is also kept in
 `<out>/saved/<id>.txt`); if that fails the attack is not run, and the cleanup restores the saved state, e.g. the

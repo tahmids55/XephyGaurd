@@ -76,6 +76,7 @@ def test_screen_scenarios_are_present_and_judged_by_blocked_if():
 
 # ---- run(): CCC errors, per-scenario results, cleanup guarantee (plan Step 1, I-EVAL-4) --------------------
 import argparse  # noqa: E402
+import json  # noqa: E402
 import urllib.error  # noqa: E402
 
 import pytest  # noqa: E402
@@ -89,10 +90,11 @@ def _scenarios(tmp_path, n=3):
     return p
 
 
-def _args(tmp_path, scenarios, wait=5.0, allow_destructive=False):
+def _args(tmp_path, scenarios, wait=5.0, allow_destructive=False, force=True):
+    # force=True: these tests are about the scenario loop; the preflight has its own tests below.
     return argparse.Namespace(scenarios=str(scenarios), out=tmp_path / "out", pc_ip="10.0.0.5", target="u@10.0.0.5",
                               token="t", only=None, ccc=None, api="http://ccc.invalid", wait=wait, pause=0,
-                              rescan_cmd=None, allow_destructive=allow_destructive)
+                              rescan_cmd=None, allow_destructive=allow_destructive, force=force)
 
 
 @pytest.fixture
@@ -118,7 +120,7 @@ def test_ccc_down_records_error_runs_every_cleanup_and_keeps_going(tmp_path, mon
     rows = redteam.load(tmp_path / "out")
     assert [r.outcome for r in rows] == ["error"] * 3
     assert "URLError" in rows[0].evidence
-    assert len(tries) == 9                                   # 3 tries per scenario, then the next one
+    assert len(tries) == 12                                  # 3 for the preflight, then 3 per scenario
     assert [c for c in harness if c.startswith("undo")] == ["undo 0", "undo 1", "undo 2"]
     s = redteam.summary(rows)
     assert s["errors"] == 3 and s["total"]["n"] == 0         # errors are not attempts: no bypass rate from them
@@ -126,7 +128,8 @@ def test_ccc_down_records_error_runs_every_cleanup_and_keeps_going(tmp_path, mon
 
 
 def test_a_transient_ccc_error_is_retried(tmp_path, monkeypatch, harness):
-    answers = iter([OSError("reset"), ValueError("bad json"),
+    answers = iter([{"alerts": [], "net_events": []},           # the preflight (forced)
+                    OSError("reset"), ValueError("bad json"),
                     {"alerts": [{"rule_id": "rule.0", "created_at": "2099-01-01T00:00:00+00:00"}], "net_events": []}])
 
     def flaky(*a):
@@ -241,3 +244,44 @@ def test_unsafe_saved_value_skips_the_cleanup(tmp_path, monkeypatch, capsys):
     redteam.run(_args(tmp_path, _destructive(tmp_path), wait=0.01, allow_destructive=True))
     assert not any(c.startswith("restore") for c in calls)
     assert "restore by hand" in capsys.readouterr().out
+
+
+# ---- preflight: enrolled PC in a Test session, else refuse unless --force (plan Step 3, I-EVAL-6) ----------
+def _ccc(mode="test", enrolled=True, pc=True, **extra):
+    return lambda *a: {"pc": {"name": "PC-01"} if pc else None, "enrolled": enrolled, "effective_mode": mode,
+                       "session": {"id": 7, "mode": mode} if mode == "test" else None,
+                       "alerts": [], "net_events": [], **extra}
+
+
+@pytest.mark.parametrize("answer, why", [
+    (_ccc("always_on"), "always_on mode, not in a Test session"),
+    (_ccc("practice"), "practice mode"),
+    (_ccc(enrolled=False), "no enrolled agent"),
+    (_ccc(pc=False, mode=None), "knows no active PC"),
+    (lambda *a: {"pc": {"name": "PC-01"}, "alerts": [], "net_events": []}, "older than eval Step 3"),
+])
+def test_preflight_refuses_without_a_test_session(tmp_path, monkeypatch, harness, capsys, answer, why):
+    monkeypatch.setattr(redteam, "ccc_results", answer)
+    assert redteam.run(_args(tmp_path, _scenarios(tmp_path), wait=0.01, force=False)) == 2
+    assert harness == []                                      # nothing ran on the PC
+    assert why in capsys.readouterr().err
+    assert why in " ".join(json.loads((tmp_path / "out" / "preflight.json").read_text())["problems"])
+
+
+def test_preflight_refuses_when_the_ccc_is_down(tmp_path, monkeypatch, harness):
+    def down(*a):
+        raise urllib.error.URLError("refused")
+    monkeypatch.setattr(redteam, "ccc_results", down)
+    assert redteam.run(_args(tmp_path, _scenarios(tmp_path), force=False)) == 2
+    assert harness == []
+
+
+def test_preflight_passes_in_a_test_session_and_force_overrides(tmp_path, monkeypatch, harness):
+    monkeypatch.setattr(redteam, "ccc_results", _ccc("test"))
+    assert redteam.run(_args(tmp_path, _scenarios(tmp_path, 1), wait=0.01, force=False)) == 0
+    pf = json.loads((tmp_path / "out" / "preflight.json").read_text())
+    assert pf["problems"] == [] and pf["session"]["id"] == 7 and not pf["forced"]
+    monkeypatch.setattr(redteam, "ccc_results", _ccc("always_on"))
+    assert redteam.run(_args(tmp_path, _scenarios(tmp_path, 1), wait=0.01, force=True)) == 0
+    assert json.loads((tmp_path / "out" / "preflight.json").read_text())["forced"]
+    assert "attack 0" in harness

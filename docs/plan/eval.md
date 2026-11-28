@@ -41,7 +41,21 @@ Do not run the simulator or the red-team harness against a real lab or the produ
   Checked: pytest 20 passed, ruff clean; every save and filled-in cleanup passes `bash -n` (Git Bash) and the
   clock expression gives `@1700000007`. The `/var/tmp` backup path is per-PC, not per-run (Step 14). Not run on a
   real PC.
-- [ ] Step 3: Preflight in `run`: PC must be in an active Test session and enrolled; otherwise refuse unless `--force` (fixes I-EVAL-6; touches F119) [CROSS: server `/api/internal/eval/results` returns mode and session; F106]
+- [x] Step 3: Preflight in `run`: PC must be in an active Test session and enrolled; otherwise refuse unless `--force` (fixes I-EVAL-6; touches F119) [CROSS: server `/api/internal/eval/results` returns mode and session; F106]
+  Done 2026-11-29, server side included (the CROSS endpoint change is 8 lines, so not a separate server step).
+  `EvalController::results` adds `enrolled` (`$pc->agent()` = an unrevoked agent), `effective_mode` and `session`
+  (`id`, `title`, `mode`, `started_at`) from `PolicyService::effective`, the resolver the agent's policy uses, so
+  a PC left out of the lab's session is reported as not in it. `redteam.py`: `preflight()` (one
+  `fetch_results`, 3 tries) lists the problems (CCC unreachable; no active PC at the IP; no enrolled agent;
+  `effective_mode` missing, i.e. a server older than this step; mode other than `test`); `run` writes
+  `<out>/preflight.json` (problems, `forced`, what the CCC said) and returns 2 with the reasons on stderr unless
+  `--force`. F106 (now tested), F119, EVALUATION.md, FEATURES.md updated. Tests: server `EvalResultsTest` (2:
+  enrolled PC with no session, then a Test session, then stopped; unknown IP and a PC without agent);
+  `test_harness.py` +7 (five refusal reasons, nothing run on the PC, reason in stderr and preflight.json; CCC
+  down; Test session passes and `--force` overrides, recorded); the earlier `run` tests pass `force=True` and the
+  CCC-down count is now 3 + 9 tries. 8 harness tests fail on the old redteam.py. Checked: pytest 27 passed, ruff
+  clean; server suite 214 of 215 (the Windows mode-0640 test, as on HEAD), pint clean on touched files,
+  Larastan 0.
 - [ ] Step 4: Simulator `seq` starts from a persisted counter, and a read-back check confirms the events were stored (fixes I-EVAL-2; touches F120)
 - [ ] Step 5: Simulator fails the run on error rate > 1 % and reports error count in the JSON (fixes I-EVAL-3 part 1; touches F120)
 
