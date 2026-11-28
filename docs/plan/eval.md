@@ -8,7 +8,20 @@ Rules for every step: one component, < 300 changed lines, one kind of change, te
 Do not run the simulator or the red-team harness against a real lab or the production database without asking: both change state on the target (see I-EVAL-5, I-EVAL-10).
 
 ## Phase 1: Critical/High security and bugs
-- [ ] Step 1: Harness writes results after every scenario and runs `cleanup` in `finally`; `ccc_results` errors are retried 3 times then recorded as "error", not fatal (fixes I-EVAL-4; touches F119)
+- [x] Step 1: Harness writes results after every scenario and runs `cleanup` in `finally`; `ccc_results` errors are retried 3 times then recorded as "error", not fatal (fixes I-EVAL-4; touches F119)
+  Done 2026-11-29. `redteam.py`: new `fetch_results` (3 tries, 1 s apart, on `OSError` (URLError, HTTPError,
+  timeouts) or `ValueError` (bad JSON); returns the last error text) and `run_cleanup` (never raises; prints a
+  non-zero exit or the exception). In `run` each scenario's attack, rescan and polling sit in `try`/`finally:
+  run_cleanup`, so the cleanup also runs on Ctrl-C or an unexpected exception (which still ends the run);
+  `results.csv` is rewritten after every scenario, skipped ones included. A poll that fails 3 times ends that
+  scenario's wait: outcome `error` (new; `blocked` still wins if `blocked_if` matched), evidence "CCC results
+  unavailable (<error>)". `summary` leaves `error` out of the per-layer counts and bypass rate, like `skipped`,
+  and adds `errors`; the markdown note says how many were not counted. `record` choices unchanged. F119,
+  FEATURES.md updated. 4 new tests in `test_harness.py` with a fake `ssh` and fake `ccc_results` (CCC down: 3
+  tries per scenario, all `error`, every cleanup run, n = 0; two transient errors then evidence: `detected`; a
+  KeyboardInterrupt during scenario 2: its cleanup ran and scenario 1 is on disk; a raising cleanup: the run
+  finishes); all 4 fail on the old code. Checked: `pytest -q eval/tests` 14 passed, ruff (CI rules) clean
+  (pytest 9 / ruff 0.17.6 in a scratch venv; the system Python has neither). Not run against a real PC or CCC.
 - [ ] Step 2: Destructive scenarios (`date -s`, `/etc/hosts`, stop agent, tun device) get `destructive: true`, need `--allow-destructive`, and restore from a value saved before the change (fixes I-EVAL-5; touches F119)
 - [ ] Step 3: Preflight in `run`: PC must be in an active Test session and enrolled; otherwise refuse unless `--force` (fixes I-EVAL-6; touches F119) [CROSS: server `/api/internal/eval/results` returns mode and session; F106]
 - [ ] Step 4: Simulator `seq` starts from a persisted counter, and a read-back check confirms the events were stored (fixes I-EVAL-2; touches F120)

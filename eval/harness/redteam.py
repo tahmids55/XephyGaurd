@@ -29,6 +29,8 @@ from dataclasses import asdict, dataclass
 import yaml
 
 OUTCOMES = ("blocked", "detected", "missed", "skipped")
+# A scenario whose CCC evidence could not be read: not an attempt, so not in the bypass rate (I-EVAL-4).
+ERROR = "error"
 
 
 @dataclass
@@ -60,6 +62,32 @@ def ccc_results(api: str, token: str, pc_ip: str, since_ms: int) -> dict:
                                                                                    "Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=10) as r:
         return json.loads(r.read())
+
+
+def fetch_results(api: str, token: str, pc_ip: str, since_ms: int, tries: int = 3,
+                  delay_s: float = 1.0) -> tuple[dict | None, str]:
+    """ccc_results with retries: (results, "") or (None, last error) after `tries` failures (I-EVAL-4)."""
+    err = ""
+    for i in range(tries):
+        try:
+            return ccc_results(api, token, pc_ip, since_ms), ""
+        except (OSError, ValueError) as e:   # URLError/HTTPError/timeouts are OSError; bad JSON is ValueError
+            err = f"{type(e).__name__}: {e}"
+            if i + 1 < tries:
+                time.sleep(delay_s)
+    return None, err
+
+
+def run_cleanup(target: str, cmd: str | None) -> None:
+    """Undoes a scenario on the PC; never raises, so the next scenario and the results file are not lost."""
+    if not cmd:
+        return
+    try:
+        rc, out = ssh(target, cmd, 60)
+        if rc != 0:
+            print(f"    !! cleanup exited {rc}: {out[-200:]}", flush=True)
+    except Exception as e:  # noqa: BLE001 - a failed cleanup must be reported, not end the run
+        print(f"    !! cleanup failed: {type(e).__name__}: {e}", flush=True)
 
 
 def expand_ccc(cmd: str, ccc: str) -> str:
@@ -135,38 +163,45 @@ def run(a: argparse.Namespace) -> int:
             continue
         if sc.get("manual") or sc.get("layer") == "manual":
             results.append(Result(sc["id"], sc["layer"], sc["title"], "skipped", False, False, None, "manual scenario", "", 0))
+            write(a.out, results)
             continue
         if "@CCC@" in sc.get("run", ""):  # scenarios that attack the CCC from the PC need its address
             if not a.ccc:
                 results.append(Result(sc["id"], sc["layer"], sc["title"], "skipped", False, False, None, "needs --ccc", "", 0))
+                write(a.out, results)
                 continue
             sc = {**sc, "run": expand_ccc(sc["run"], a.ccc)}
         print(f"[{sc['id']}] {sc['title']}", flush=True)
         start = int(time.time() * 1000)
-        try:
-            _, out = ssh(a.target, sc["run"], sc.get("timeout_s", 120))
-        except subprocess.TimeoutExpired:
-            out = "timeout"
-        if sc.get("manual_trigger") == "rescan" and a.rescan_cmd:
-            subprocess.run(shlex.split(a.rescan_cmd.format(ip=pc_ip)), capture_output=True)
-        blocked = blocked_check(sc.get("blocked_if"), out)
-        detected, ev, when = False, "", None
-        deadline = time.time() + a.wait
-        while time.time() < deadline:
-            detected, ev, when = evidence_match(sc.get("expect", {}), ccc_results(a.api, token, pc_ip, start))
-            if detected:
-                break
-            time.sleep(1)
-        if sc.get("cleanup"):
+        try:   # the cleanup runs whatever happens below, even on Ctrl-C (I-EVAL-4)
             try:
-                ssh(a.target, sc["cleanup"], 60)
+                _, out = ssh(a.target, sc["run"], sc.get("timeout_s", 120))
             except subprocess.TimeoutExpired:
-                pass
+                out = "timeout"
+            if sc.get("manual_trigger") == "rescan" and a.rescan_cmd:
+                subprocess.run(shlex.split(a.rescan_cmd.format(ip=pc_ip)), capture_output=True)
+            blocked = blocked_check(sc.get("blocked_if"), out)
+            detected, ev, when, err = False, "", None, ""
+            deadline = time.time() + a.wait
+            while time.time() < deadline:
+                res, err = fetch_results(a.api, token, pc_ip, start)
+                if res is None:
+                    break   # the CCC did not answer 3 times: record "error", go on with the next scenario
+                detected, ev, when = evidence_match(sc.get("expect", {}), res)
+                if detected:
+                    break
+                time.sleep(1)
+        finally:
+            run_cleanup(a.target, sc.get("cleanup"))
         # CCC timestamps have 1 s resolution, so small negative differences are rounding: clamp to 0.
         ttd = max(0.0, (iso_ms(when) - start) / 1000) if when and iso_ms(when) else None
-        outcome = "blocked" if blocked else ("detected" if detected else "missed")
+        if err and not detected and not blocked:
+            outcome, ev = ERROR, f"CCC results unavailable ({err})"
+        else:
+            outcome = "blocked" if blocked else ("detected" if detected else "missed")
         results.append(Result(sc["id"], sc["layer"], sc["title"], outcome, blocked, detected,
                               round(ttd, 2) if ttd is not None else None, ev, out[-200:], start))
+        write(a.out, results)   # after every scenario: a later failure keeps what is done (I-EVAL-4)
         print(f"    -> {outcome.upper()} {ev} {'' if ttd is None else f'({ttd:.1f} s)'}", flush=True)
         time.sleep(a.pause)
     write(a.out, results)
@@ -195,14 +230,14 @@ def load(out: pathlib.Path) -> list[Result]:
 def summary(results: list[Result]) -> dict:
     by_layer: dict[str, dict[str, int]] = {}
     for r in results:
-        if r.outcome == "skipped":
+        if r.outcome in ("skipped", ERROR):
             continue
         d = by_layer.setdefault(r.layer, {o: 0 for o in OUTCOMES} | {"n": 0})
         d[r.outcome] += 1
         d["n"] += 1
     tot = {o: sum(d[o] for d in by_layer.values()) for o in OUTCOMES} | {"n": sum(d["n"] for d in by_layer.values())}
     ttd = sorted(r.time_to_detect_s for r in results if r.time_to_detect_s is not None)
-    return {"by_layer": by_layer, "total": tot,
+    return {"by_layer": by_layer, "total": tot, "errors": sum(r.outcome == ERROR for r in results),
             "ttd_median_s": ttd[len(ttd) // 2] if ttd else None, "ttd_max_s": ttd[-1] if ttd else None}
 
 
@@ -214,7 +249,8 @@ def table_markdown(results: list[Result]) -> str:
         lines.append(f"| {layer} | {d['n']} | {d['blocked']} | {d['detected']} | {d['missed']} | {rate:.0%} |")
     lines.append("")
     lines.append(f"Time to detect: median {s['ttd_median_s']} s, max {s['ttd_max_s']} s. "
-                 "Bypass = neither blocked nor detected.")
+                 "Bypass = neither blocked nor detected."
+                 + (f" {s['errors']} scenario(s) not counted: CCC results unavailable." if s["errors"] else ""))
     lines += ["", "| Scenario | Outcome | Evidence | TTD (s) |", "|---|---|---|---:|"]
     for r in results:
         lines.append(f"| {r.id} — {r.title} | {r.outcome} | {r.evidence} | {'' if r.time_to_detect_s is None else r.time_to_detect_s} |")

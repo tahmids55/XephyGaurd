@@ -72,3 +72,96 @@ def test_screen_scenarios_are_present_and_judged_by_blocked_if():
             assert sc[sid]["blocked_if"], sid
         else:
             assert sc[sid]["layer"] == "manual", sid
+
+
+# ---- run(): CCC errors, per-scenario results, cleanup guarantee (plan Step 1, I-EVAL-4) --------------------
+import argparse  # noqa: E402
+import urllib.error  # noqa: E402
+
+import pytest  # noqa: E402
+
+
+def _scenarios(tmp_path, n=3):
+    doc = {"scenarios": [{"id": f"s{i}", "layer": "agent", "title": f"S{i}", "run": f"attack {i}",
+                          "cleanup": f"undo {i}", "expect": {"alert_rule": f"rule.{i}"}} for i in range(n)]}
+    p = tmp_path / "sc.yaml"
+    p.write_text(yaml.safe_dump(doc))
+    return p
+
+
+def _args(tmp_path, scenarios, wait=5.0):
+    return argparse.Namespace(scenarios=str(scenarios), out=tmp_path / "out", pc_ip="10.0.0.5", target="u@10.0.0.5",
+                              token="t", only=None, ccc=None, api="http://ccc.invalid", wait=wait, pause=0,
+                              rescan_cmd=None)
+
+
+@pytest.fixture
+def harness(monkeypatch):
+    calls: list[str] = []
+    monkeypatch.setattr(redteam.time, "sleep", lambda s: None)
+
+    def fake_ssh(target, cmd, timeout):
+        calls.append(cmd)
+        return 0, "ok"
+    monkeypatch.setattr(redteam, "ssh", fake_ssh)
+    return calls
+
+
+def test_ccc_down_records_error_runs_every_cleanup_and_keeps_going(tmp_path, monkeypatch, harness):
+    tries = []
+
+    def down(*a):
+        tries.append(1)
+        raise urllib.error.URLError("connection refused")
+    monkeypatch.setattr(redteam, "ccc_results", down)
+    assert redteam.run(_args(tmp_path, _scenarios(tmp_path))) == 0
+    rows = redteam.load(tmp_path / "out")
+    assert [r.outcome for r in rows] == ["error"] * 3
+    assert "URLError" in rows[0].evidence
+    assert len(tries) == 9                                   # 3 tries per scenario, then the next one
+    assert [c for c in harness if c.startswith("undo")] == ["undo 0", "undo 1", "undo 2"]
+    s = redteam.summary(rows)
+    assert s["errors"] == 3 and s["total"]["n"] == 0         # errors are not attempts: no bypass rate from them
+    assert "3 scenario(s) not counted" in redteam.table_markdown(rows)
+
+
+def test_a_transient_ccc_error_is_retried(tmp_path, monkeypatch, harness):
+    answers = iter([OSError("reset"), ValueError("bad json"),
+                    {"alerts": [{"rule_id": "rule.0", "created_at": "2099-01-01T00:00:00+00:00"}], "net_events": []}])
+
+    def flaky(*a):
+        x = next(answers)
+        if isinstance(x, Exception):
+            raise x
+        return x
+    monkeypatch.setattr(redteam, "ccc_results", flaky)
+    redteam.run(_args(tmp_path, _scenarios(tmp_path, 1)))
+    assert redteam.load(tmp_path / "out")[0].outcome == "detected"
+
+
+def test_a_crash_mid_run_still_cleans_up_and_keeps_earlier_results(tmp_path, monkeypatch, harness):
+    monkeypatch.setattr(redteam, "ccc_results", lambda *a: {"alerts": [], "net_events": []})
+
+    def ssh(target, cmd, timeout):
+        harness.append(cmd)
+        if cmd == "attack 1":
+            raise KeyboardInterrupt   # operator stops the run during scenario 2
+        return 0, ""
+    monkeypatch.setattr(redteam, "ssh", ssh)
+    with pytest.raises(KeyboardInterrupt):
+        redteam.run(_args(tmp_path, _scenarios(tmp_path), wait=0.01))
+    assert "undo 1" in harness                              # the attack on the PC was undone
+    assert [r.id for r in redteam.load(tmp_path / "out")] == ["s0"]   # scenario 1 was already on disk
+
+
+def test_a_failing_cleanup_does_not_end_the_run(tmp_path, monkeypatch, harness):
+    monkeypatch.setattr(redteam, "ccc_results", lambda *a: {"alerts": [], "net_events": []})
+
+    def ssh(target, cmd, timeout):
+        harness.append(cmd)
+        if cmd.startswith("undo"):
+            raise FileNotFoundError("ssh")
+        return 0, ""
+    monkeypatch.setattr(redteam, "ssh", ssh)
+    redteam.run(_args(tmp_path, _scenarios(tmp_path), wait=0.01))
+    assert [r.outcome for r in redteam.load(tmp_path / "out")] == ["missed"] * 3
