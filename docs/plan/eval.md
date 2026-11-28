@@ -69,7 +69,14 @@ Do not run the simulator or the red-team harness against a real lab or the produ
   creds dir continues at 12 and stores everything; a server at last_seq 50 drops the first batch, the counter
   resyncs and the next batch is stored as 51-53; no ack; `loop()` with patched time reads back every batch);
   all 4 fail on the old simulator. Checked: pytest 31 passed, ruff clean. Not run against a CCC.
-- [ ] Step 5: Simulator fails the run on error rate > 1 % and reports error count in the JSON (fixes I-EVAL-3 part 1; touches F120)
+- [x] Step 5: Simulator fails the run on error rate > 1 % and reports error count in the JSON (fixes I-EVAL-3 part 1; touches F120)
+  Done 2026-11-29. `fake_agents.py`: `error_rate` = failed / (successful + failed) requests in the JSON (the
+  `errors` count was already there); new pure `verdict(res)` lists every reason to fail: error rate over
+  `MAX_ERROR_RATE` = 1 %, dropped events (Step 4), no successful request, p95 >= 1000 ms. The JSON gains `failed`
+  (the reasons) and `passed`; each reason is printed as `FAIL: ...` and the exit code is 1 if any. The target text
+  names the error limit. F120, EVALUATION.md, FEATURES.md updated. 2 new tests in `test_simulator.py` (0.99 %
+  passes, 50 % failed requests at p95 50 ms now fails with one reason; dropped events, p95 = 1000 ms, no
+  successful request). Checked: pytest 33 passed, ruff clean. Not run against a CCC.
 
 ## Phase 2: Tooling
 - [ ] Step 6: Ruff baseline clean for `eval/` (fixes none; touches F119-F122)

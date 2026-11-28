@@ -154,6 +154,25 @@ class VirtualPc:
             time.sleep(max(0.0, 5 - (time.perf_counter() - t0)) + random.uniform(-0.3, 0.3))
 
 
+MAX_ERROR_RATE = 0.01   # more than 1 % failed requests fails the run, whatever the latency (I-EVAL-3)
+
+
+def verdict(res: dict) -> list[str]:
+    """Why the run failed ([] = passed): failed requests over 1 %, dropped events, no successful request, p95 >= 1 s."""
+    why = []
+    if res["error_rate"] is not None and res["error_rate"] > MAX_ERROR_RATE:
+        why.append(f"{res['errors']} of {res['requests'] + res['errors']} requests failed "
+                   f"({100 * res['error_rate']:.1f} % > {100 * MAX_ERROR_RATE:.0f} %)")
+    if res["events_dropped"]:
+        why.append(f"{res['events_dropped']} of {res['events_sent']} events were acknowledged but not stored "
+                   "(seq not above the server's last one)")
+    if res["p95_ms"] is None:
+        why.append("no successful request")
+    elif res["p95_ms"] >= 1000:
+        why.append(f"p95 {res['p95_ms']} ms >= 1000 ms")
+    return why
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--ccc", required=True)
@@ -181,23 +200,25 @@ def main() -> int:
     for t in threads:
         t.join()
     lat = sorted(x for p in ok for x in p.latencies)
-    res = {"pcs": len(ok), "requests": len(lat), "errors": sum(p.errors for p in ok),
+    errors = sum(p.errors for p in ok)
+    res = {"pcs": len(ok), "requests": len(lat), "errors": errors,
+           "error_rate": round(errors / (len(lat) + errors), 4) if lat or errors else None,
            # read back from the acks: events the server stored, and ones it acknowledged but dropped (I-EVAL-2)
            "events_sent": sum(p.sent for p in ok), "events_stored": sum(p.stored for p in ok),
            "events_dropped": sum(p.dropped for p in ok),
            "p50_ms": round(1000 * statistics.median(lat), 1) if lat else None,
            "p95_ms": round(1000 * lat[int(0.95 * (len(lat) - 1))], 1) if lat else None,
            "max_ms": round(1000 * lat[-1], 1) if lat else None,
-           "target": "events reach the CCC (and the dashboard broadcast) in < 1000 ms"}
+           "target": "events reach the CCC (and the dashboard broadcast) in < 1000 ms, <= 1 % failed requests"}
+    res["failed"] = verdict(res)
+    res["passed"] = not res["failed"]
     print(json.dumps(res, indent=1))
     if a.out:
         a.out.parent.mkdir(parents=True, exist_ok=True)
         a.out.write_text(json.dumps(res, indent=1))
-    if res["events_dropped"]:
-        print(f"FAIL: {res['events_dropped']} of {res['events_sent']} events were acknowledged but not stored "
-              "(seq not above the server's last one)")
-        return 1
-    return 0 if res["p95_ms"] is not None and res["p95_ms"] < 1000 else 1
+    for why in res["failed"]:
+        print(f"FAIL: {why}")
+    return 0 if res["passed"] else 1
 
 
 if __name__ == "__main__":

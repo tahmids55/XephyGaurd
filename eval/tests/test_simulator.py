@@ -73,3 +73,22 @@ def test_loop_reads_back_every_batch(tmp_path, monkeypatch):
     monkeypatch.setattr(fake_agents.time, "time", lambda: 1_000_000 + next(ticks, 99) * 0.001)
     pc.loop(until=1_000_000 + 0.005)
     assert pc.sent > 0 and pc.sent == pc.stored == len(srv.stored) and pc.dropped == 0
+
+
+# ---- pass/fail: error rate, drops, latency (plan Step 5, I-EVAL-3 part 1) --------------------------------------
+def _res(requests=1000, errors=0, dropped=0, p95=200.0):
+    total = requests + errors
+    return {"requests": requests, "errors": errors, "error_rate": round(errors / total, 4) if total else None,
+            "events_sent": 3000, "events_dropped": dropped, "p95_ms": p95 if requests else None}
+
+
+def test_verdict_fails_on_more_than_one_percent_errors_even_when_fast():
+    assert fake_agents.verdict(_res(errors=10)) == []                      # 10 / 1010 = 0.99 %
+    why = fake_agents.verdict(_res(requests=500, errors=500, p95=50.0))    # the old code passed this
+    assert len(why) == 1 and "500 of 1000 requests failed (50.0 % > 1 %)" in why[0]
+
+
+def test_verdict_other_reasons():
+    assert "acknowledged but not stored" in fake_agents.verdict(_res(dropped=4))[0]
+    assert fake_agents.verdict(_res(p95=1000.0)) == ["p95 1000.0 ms >= 1000 ms"]
+    assert "no successful request" in fake_agents.verdict(_res(requests=0, errors=7))
