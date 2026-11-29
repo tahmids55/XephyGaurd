@@ -43,7 +43,7 @@ Gateway mode is not offered (code stays, untouched). The Docker `install.sh` pat
       an existing secret; tests.
 - [x] 1.3 install part 2: DB user/database, migrate, `ca:init`, `bootstrap`, network_mode=proxy_only, resume state
       file; tests (SQLite).
-- [ ] 1.4 `xephyguard:doctor`: DB, CA files + key permissions, queue, scheduler heartbeat, Reverb, analysis health,
+- [x] 1.4 `xephyguard:doctor`: DB, CA files + key permissions, queue, scheduler heartbeat, Reverb, analysis health,
       proxy :8080, PAC, mTLS handshake :8443; tests.
 - [ ] 1.5 `install.log` + error messages with fixes; commands into docs/DEVELOPMENT.md.
 

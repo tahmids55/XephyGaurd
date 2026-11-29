@@ -90,13 +90,17 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 - **Test:** 1. `php artisan xephyguard:ca:init --server-ip=127.0.0.1`. 2. `curl -s localhost:8000/ca.crt | openssl x509 -noout -subject -fingerprint -sha256`.
 
 ### F4. CCC doctor (self-check)
-- **What:** checks the CCC (DB, CA, Reverb, network state, services) and explains problems in plain
+- **What:** checks the CCC (DB, CA + key mode, queue, scheduler, Reverb, PAC, mTLS :8443, network state, services) and explains problems in plain
   language.
 - **Trigger:** `php artisan xephyguard:doctor [--json]`; `xephyguard-ccc doctor` (F113); shown on the
   Health page (F103).
 - **Code:** `S/Console/Commands/DoctorCommand.php`, `S/Services/Doctor.php::run`.
 - **In/out/side effects:** read-only checks; prints a list or JSON.
-- **Status:** unclear (no test).
+- **Status:** works (`DoctorChecksTest`, 6 tests). Also checks: CA key mode 0600 (error; POSIX only, Windows ACLs
+  later), queue worker (job waiting > 5 min), scheduler heartbeat (`xg-heartbeat` every minute, stale > 3 min),
+  Reverb port, PAC on `http://<ccc_ip>/proxy.pac` (proxy_only only), TLS 1.3 handshake to `:8443` with the server
+  cert checked against the lab CA (no client cert sent; run by hand against `openssl s_server`, not against nginx).
+  Exit 1 only on errors; network checks are warnings.
 - **Test:** 1. `php artisan xephyguard:doctor`. 2. Stop Reverb and run it again; it should report it.
 
 ### F5. Network state writer
@@ -1143,7 +1147,7 @@ Defined in `server/routes/console.php`.
   User CLI `xephyguard-server setup|doctor|backup|restore`. Gateway mode is not offered (DECISIONS #33).
 - **Code:** `server/app/Console/Commands/PreflightCommand.php`, `server/app/Services/Setup/` (Preflight, Linux/Windows
   HostProbe, EnvWriter, InstallState, MysqlProvisioner), `server/app/Console/Commands/InstallCommand.php`,
-  `server/resources/setup/native.env`. Planned: install log, `xephyguard:doctor`, `ccc-deploy/native/`, `installers/linux-ccc/`, `installers/windows-ccc/`.
+  `server/resources/setup/native.env`. `xephyguard:doctor` checks (F4). Planned: install log, `ccc-deploy/native/`, `installers/linux-ccc/`, `installers/windows-ccc/`.
 - **Status:** in progress (docs/plan/ccc-installer.md). `php artisan xephyguard:preflight [--data-dir=] [--json]` works
   on Linux (read-only: admin, OS, 64-bit, RAM, disk, ports with owner, Docker/native install, DHCP warning; exit 1
   on any error). Windows probe: not run. `php artisan xephyguard:install --ccc-ip= --lab-subnet= [--lab-name=]
