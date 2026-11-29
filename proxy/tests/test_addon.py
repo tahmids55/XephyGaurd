@@ -147,3 +147,34 @@ def _client_hello_bytes(sni: str) -> bytes:
     body = (b"\x03\x03" + b"\x00" * 32 + b"\x00" + struct.pack("!H", 2) + b"\x13\x01" + b"\x01\x00"
             + struct.pack("!H", len(ext)) + ext)
     return body
+
+
+@pytest.mark.parametrize("address", [("127.0.0.1", 8953), ("127.0.0.1", 443), ("localhost", 443),
+                                     ("192.168.10.2", 443), ("93.184.216.34", 22)])
+def test_server_connect_refuses_local_and_odd_ports_for_every_client(addon, address):
+    import asyncio
+
+    from mitmproxy.proxy import server_hooks
+
+    for ip in ("192.168.10.99", "192.168.10.22", "192.168.10.21"):   # no group, exempt, test
+        client = tflow.tclient_conn()
+        client.peername = (ip, 40000)
+        server = tflow.tserver_conn()
+        server.address = address
+        server.error = None
+        asyncio.run(addon.server_connect(server_hooks.ServerConnectionHookData(server=server, client=client)))
+        assert server.error and server.error.startswith("blocked by XephyGuard")
+
+
+def test_server_connect_allows_public_web(addon):
+    import asyncio
+
+    from mitmproxy.proxy import server_hooks
+
+    client = tflow.tclient_conn()
+    client.peername = ("192.168.10.99", 40000)
+    server = tflow.tserver_conn()
+    server.address = ("93.184.216.34", 443)
+    server.error = None
+    asyncio.run(addon.server_connect(server_hooks.ServerConnectionHookData(server=server, client=client)))
+    assert server.error is None
