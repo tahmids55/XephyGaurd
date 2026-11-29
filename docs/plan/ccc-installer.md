@@ -39,7 +39,7 @@ Gateway mode is not offered (code stays, untouched). The Docker `install.sh` pat
 
 ### Phase 1: setup engine, server/ (Opus)
 - [x] 1.1 `xephyguard:preflight`: all checks above, human + `--json` output, exit code; tests with fakes.
-- [ ] 1.2 `xephyguard:install` part 1: write `.env` from template with random secrets, idempotent, never overwrite
+- [x] 1.2 `xephyguard:install` part 1: write `.env` from template with random secrets, idempotent, never overwrite
       an existing secret; tests.
 - [ ] 1.3 install part 2: DB user/database, migrate, `ca:init`, `bootstrap`, network_mode=proxy_only, resume state
       file; tests (SQLite).
