@@ -20,7 +20,7 @@ spaces (e.g. `C:/XephyGuard`, not `Program Files`). In `winsw/` files it also re
 | `@@PROGRAM_DIR@@` | read-only program dir `/opt/xephyguard` (`server/`, `analysis/`, `proxy/`, `services/`) |
 | `@@APP_DIR@@` | Laravel root `@@PROGRAM_DIR@@/server` |
 | `@@DATA_DIR@@` | `/var/lib/xephyguard` (`.env`, `analysis.env`, `ca/`, `mysql/`, `nginx/`, `php/`, `net/`, `mitmproxy/`, `storage/`, `logs/`) |
-| `@@SERVICE_USER@@` | `xephyguard` (system user, no login, owns the data dir) |
+| `@@SERVICE_USER@@` | `xephyguard` (system user, no login; owns the writable data sub-folders; the data dir itself is `root:xephyguard` 0750) |
 | `@@MYSQL_DIR@@` | bundled MySQL 8.4 `@@PROGRAM_DIR@@/mysql` |
 | `@@PHP@@`, `@@PHP_FPM@@` | `/usr/bin/php8.3`, `/usr/sbin/php-fpm8.3` |
 | `@@NGINX@@`, `@@NGINX_CONF_DIR@@` | `/usr/sbin/nginx`, `/etc/nginx` |

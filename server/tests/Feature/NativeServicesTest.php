@@ -111,6 +111,11 @@ class NativeServicesTest extends TestCase
             '--initialize-insecure', "--init-file={$this->dir}/mysql-init.sql", '--user=xephyguard']);
         Process::assertRan(fn ($p) => array_slice($p->command, 0, 5) === ['chown', '-R', '-P', 'xgtest:xgtest', '--']);
         Process::assertRan(fn ($p) => $p->command === ['systemctl', 'start', 'xephyguard-mysql']);
+        Process::assertRan(fn ($p) => $p->command === ['systemctl', 'reset-failed', 'xephyguard-mysql']);
+        // The service account must be able to enter the data folder, without owning it.
+        Process::assertRan(fn ($p) => $p->command === ['chgrp', '--', 'xgtest', $this->dir]);
+        clearstatcache();
+        $this->assertSame('0750', substr(sprintf('%o', fileperms($this->dir)), -4));
 
         touch($this->dir.'/mysql/mysql.ibd');
         $this->assertStringStartsWith('datadir already initialized', NativeRuntime::mysql($m, $v, $env, fn () => true));

@@ -9,7 +9,7 @@ use RuntimeException;
 final class NativeRuntime
 {
     /** Folders the services write (README: ccc-deploy/native/), handed to the service account. */
-    public const WRITABLE = ['mysql', 'logs', 'ca', 'net', 'nginx', 'php', 'mitmproxy', 'storage',
+    public const WRITABLE = ['mysql', 'logs', 'ca', 'net', 'nginx', 'nginx/tmp', 'php', 'mitmproxy', 'storage',
         'storage/app', 'storage/framework/cache/data', 'storage/framework/sessions', 'storage/framework/views', 'storage/logs'];
 
     public static function prepare(ServiceManager $m, string $dataDir): void
@@ -19,6 +19,7 @@ final class NativeRuntime
                 throw new RuntimeException("Cannot create $dataDir/$d");
             }
         }
+        $m->enter($dataDir);
         $m->grant(array_map(fn ($d) => "$dataDir/$d", array_filter(self::WRITABLE, fn ($d) => ! str_contains($d, '/'))));
     }
 
