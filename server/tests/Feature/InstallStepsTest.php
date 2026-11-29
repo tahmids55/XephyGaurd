@@ -32,6 +32,15 @@ class InstallStepsTest extends TestCase
             {
                 return array_keys($files);
             }
+
+            public array $started = [];
+
+            public function grant(array $paths): void {}
+
+            public function start(array $ids): void
+            {
+                $this->started = [...$this->started, ...$ids];
+            }
         });
     }
 
@@ -61,7 +70,7 @@ class InstallStepsTest extends TestCase
     {
         $this->install()->expectsOutputToContain('[database] not MySQL; skipped')
             ->doesntExpectOutputToContain('base64:')->assertSuccessful();
-        $this->assertSame(['services', 'database', 'migrate', 'proxy_only', 'ca', 'bootstrap'], $this->state());
+        $this->assertSame(['services', 'mysql', 'database', 'migrate', 'proxy_only', 'ca', 'bootstrap', 'start'], $this->state());
         $this->assertSame('0600', substr(sprintf('%o', fileperms($this->dir.'/install-state.json')), -4));
         $this->assertSame('proxy_only', Setting::get('network_mode'));
         $this->assertSame('192.168.10.1', Setting::get('ccc_ip'));
@@ -73,6 +82,11 @@ class InstallStepsTest extends TestCase
         $this->assertSame('0600', substr(sprintf('%o', fileperms($this->dir.'/ca/ca.key')), -4));
         $net = json_decode((string) file_get_contents($this->dir.'/net/state.json'), true);
         $this->assertSame('proxy_only', $net['network_mode']);
+        $this->assertSame(file_get_contents($this->dir.'/ca/ca.key').file_get_contents($this->dir.'/ca/ca.crt'),
+            file_get_contents($this->dir.'/mitmproxy/mitmproxy-ca.pem'));
+        $this->assertSame('0600', substr(sprintf('%o', fileperms($this->dir.'/mitmproxy/mitmproxy-ca.pem')), -4));
+        $this->assertCount(9, $this->app->make(ServiceManager::class)->started);
+        $this->assertDirectoryExists($this->dir.'/storage/framework/views');
     }
 
     public function test_rerun_skips_finished_steps(): void
@@ -88,14 +102,14 @@ class InstallStepsTest extends TestCase
         touch($this->dir.'/ca');                          // a file where the CA folder should go
         $this->install()->expectsOutputToContain('Install stopped at [ca]')->expectsOutputToContain('Fix: Could not create the lab CA')
             ->assertFailed();
-        $this->assertSame(['services', 'database', 'migrate', 'proxy_only'], $this->state());
+        $this->assertSame(['services', 'mysql', 'database', 'migrate', 'proxy_only'], $this->state());
         $log = (string) file_get_contents($this->dir.'/install.log');
         $this->assertMatchesRegularExpression('/ INFO \\[migrate\\] ok\n/', $log);
         $this->assertMatchesRegularExpression('/ ERROR \\[ca\\] .*\n.* FIX Could not create the lab CA/', $log);
         $this->assertSame('0600', substr(sprintf('%o', fileperms($this->dir.'/install.log')), -4));
         unlink($this->dir.'/ca');
         $this->install()->expectsOutputToContain('[migrate] already done')->assertSuccessful();
-        $this->assertSame(['services', 'database', 'migrate', 'proxy_only', 'ca', 'bootstrap'], $this->state());
+        $this->assertSame(['services', 'mysql', 'database', 'migrate', 'proxy_only', 'ca', 'bootstrap', 'start'], $this->state());
         $this->assertStringContainsString('INFO install steps complete', (string) file_get_contents($this->dir.'/install.log'));
     }
 

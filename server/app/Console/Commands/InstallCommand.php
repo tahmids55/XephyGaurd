@@ -8,6 +8,7 @@ use App\Services\Setup\InstallFix;
 use App\Services\Setup\InstallLog;
 use App\Services\Setup\InstallState;
 use App\Services\Setup\MysqlProvisioner;
+use App\Services\Setup\NativeRuntime;
 use App\Services\Setup\NativeTemplates;
 use App\Services\Setup\Preflight;
 use App\Services\Setup\ServiceManager;
@@ -22,8 +23,8 @@ use InvalidArgumentException;
 
 /**
  * Native CCC install (DECISIONS #33). Part 1: data-folder `.env` with random secrets. Part 2: render ccc-deploy/native/
- * configs + register and enable the 9 services (not started), MySQL database + user,
- * migrate, proxy_only settings, CA + server cert, bootstrap. Safe to re-run: finished steps are recorded in
+ * configs + register and enable the 9 services, MySQL datadir init + start, database + user,
+ * migrate, proxy_only settings, CA + server cert, bootstrap, mitmproxy CA file + start all services. Safe to re-run: finished steps are recorded in
  * `{data_dir}/install-state.json` and skipped, so a failed run resumes where it stopped. Every run appends to
  * `{data_dir}/install.log` (0600, secrets masked) with a plain-English fix for each error.
  */
@@ -41,6 +42,8 @@ class InstallCommand extends Command
     protected $description = 'Install the CCC without Docker (proxy_only): writes the .env with random secrets, keeps existing values';
 
     private ?InstallLog $log = null;
+
+    private ?array $native = null;
 
     public function handle(): int
     {
@@ -86,11 +89,14 @@ class InstallCommand extends Command
         $this->log->maskFrom($e);
         $step = 'setup';
         $steps = [
-            'services' => function () use ($dataDir, $e) {
-                $p = (string) ($this->option('program-dir') ?: dirname(base_path()));
-                $m = $this->services($p, $dataDir);
+            'services' => fn () => NativeTemplates::install(...$this->native($dataDir, $e)),
+            'mysql' => function () use ($dataDir, $e) {
+                if (($e['DB_CONNECTION'] ?? '') !== 'mysql') {
+                    return 'not MySQL; skipped';
+                }
+                [$m, , $v] = $this->native($dataDir, $e);
 
-                return NativeTemplates::install($m, $p.'/ccc-deploy/native', NativeTemplates::values($m->kind(), $p, $dataDir, $e));
+                return NativeRuntime::mysql($m, $v, $e, fn () => NativeRuntime::portOpen('127.0.0.1', (int) ($e['DB_PORT'] ?? 3306), 60));
             },
             'database' => fn () => ($e['DB_CONNECTION'] ?? '') === 'mysql' ? MysqlProvisioner::run($e) : 'not MySQL; skipped',
             'migrate' => fn () => $this->sub('migrate', ['--force' => true]),
@@ -104,6 +110,11 @@ class InstallCommand extends Command
             },
             'ca' => fn () => $this->sub('xephyguard:ca:init', ['--server-ip' => [(string) $e['XG_CCC_IP']]]),
             'bootstrap' => fn () => $this->sub('xephyguard:bootstrap'),
+            'start' => function () use ($dataDir, $e) {
+                [$m, $root] = $this->native($dataDir, $e);
+
+                return NativeRuntime::start($m, $root, $dataDir);
+            },
         ];
         try {
             $this->useEnv($e);
@@ -159,6 +170,18 @@ class InstallCommand extends Command
         app()->forgetInstance('encrypter');
         Facade::clearResolvedInstance('encrypter');
         Cache::setDefaultDriver('array');   // the cache table does not exist before migrate
+    }
+
+    /** @return array{0: ServiceManager, 1: string, 2: array<string, string>} adapter, template root, placeholder values */
+    private function native(string $dataDir, array $e): array
+    {
+        if ($this->native === null) {
+            $p = (string) ($this->option('program-dir') ?: dirname(base_path()));
+            $m = $this->services($p, $dataDir);
+            $this->native = [$m, $p.'/ccc-deploy/native', NativeTemplates::values($m->kind(), $p, $dataDir, $e)];
+        }
+
+        return $this->native;
     }
 
     private function services(string $programDir, string $dataDir): ServiceManager

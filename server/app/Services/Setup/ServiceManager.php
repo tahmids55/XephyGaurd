@@ -15,4 +15,10 @@ interface ServiceManager
      * @return list<string> service ids
      */
     public function register(array $files): array;
+
+    /** @param  list<string>  $paths  data folders / files the services must own (Linux chown; Windows ACLs: plan 5.3) */
+    public function grant(array $paths): void;
+
+    /** @param  list<string>  $ids  start the services; already running is fine */
+    public function start(array $ids): void;
 }

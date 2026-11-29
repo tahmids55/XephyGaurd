@@ -37,4 +37,17 @@ final class WinswServiceManager implements ServiceManager
 
         return $ids;
     }
+
+    /** Windows: folder ACLs for the NT SERVICE accounts come from firstrun.ps1 (plan step 5.3). */
+    public function grant(array $paths): void {}
+
+    public function start(array $ids): void
+    {
+        foreach ($ids as $id) {
+            $r = Process::timeout(60)->run(['sc.exe', 'start', $id]);
+            if ($r->failed() && $r->exitCode() !== 1056) {   // 1056: already running
+                throw new \RuntimeException("sc.exe start $id failed: ".trim($r->output()));
+            }
+        }
+    }
 }
