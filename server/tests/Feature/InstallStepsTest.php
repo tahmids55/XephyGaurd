@@ -35,6 +35,8 @@ class InstallStepsTest extends TestCase
 
             public array $started = [];
 
+            public function enter(string $dataDir): void {}
+
             public function grant(array $paths): void {}
 
             public function start(array $ids): void
@@ -87,6 +89,7 @@ class InstallStepsTest extends TestCase
         $this->assertSame('0600', substr(sprintf('%o', fileperms($this->dir.'/mitmproxy/mitmproxy-ca.pem')), -4));
         $this->assertCount(9, $this->app->make(ServiceManager::class)->started);
         $this->assertDirectoryExists($this->dir.'/storage/framework/views');
+        $this->assertDirectoryExists($this->dir.'/nginx/tmp');   // nginx creates its temp folders only one level deep
     }
 
     public function test_rerun_skips_finished_steps(): void

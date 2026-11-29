@@ -39,6 +39,8 @@ final class WinswServiceManager implements ServiceManager
     }
 
     /** Windows: folder ACLs for the NT SERVICE accounts come from firstrun.ps1 (plan step 5.3). */
+    public function enter(string $dataDir): void {}
+
     public function grant(array $paths): void {}
 
     public function start(array $ids): void
