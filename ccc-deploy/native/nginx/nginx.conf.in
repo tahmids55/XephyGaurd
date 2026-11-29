@@ -8,7 +8,7 @@
 # Client-supplied X-SSL-* and fingerprint headers are always overwritten or emptied, so they cannot be spoofed.
 # All upstreams are loopback (127.0.0.1) or a local socket.
 #
-# Placeholders (renderer replaces every @@NAME@@ and refuses values with ; { } " ' $ # spaces or newlines;
+# Placeholders (the renderer replaces each one and refuses values with ; { } " ' $ # spaces or newlines;
 # paths use forward slashes on Windows too):
 #   @@APP_DIR@@         Laravel root (read-only program dir), public/ is the web root
 #   @@DATA_DIR@@        data dir (ca/, nginx/, logs/)
