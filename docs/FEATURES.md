@@ -1278,7 +1278,7 @@ pseudonymisation flag.
 | mitmproxy ≥ 11 | proxy | SNI blocking, selective inspection, Google rewrite |
 | Unbound | proxy | DNS sinkhole with per-PC views |
 | nftables | proxy, agent (Linux) | gateway rules, PC isolation |
-| pandas, numpy, scikit-learn, pyarrow, pymysql | analysis | scoring, Isolation Forest (pyarrow unused since analysis Step 13; drop in Step 27) |
+| pandas, numpy, scikit-learn, pymysql | analysis | scoring, Isolation Forest (pyarrow removed, ccc-installer step 0.2) |
 | Go: coder/websocket, golang-jwt/jwt v5 | screen gateway | WebSocket relay, JWT check |
 | SQLite3, nlohmann/json, toml++, Catch2 | agent | event queue, JSON, config, tests |
 | X11 (Xfixes, XShm, XDamage, XRandR), evdev, systemd, D-Bus | agent (Linux) | window, input, capture, service |
