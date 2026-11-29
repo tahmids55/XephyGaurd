@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\Setting;
+use App\Models\User;
 use App\Services\Setup\EnvWriter;
 use App\Services\Setup\InstallFix;
 use App\Services\Setup\InstallLog;
@@ -139,9 +140,24 @@ class InstallCommand extends Command
             return self::FAILURE;
         }
         $this->log->info('install steps complete');
-        $this->info('Install steps complete. Next: open https://'.$e['XG_CCC_IP'].'/setup to create the admin account.');
+        $this->nextStep($e);
 
         return self::SUCCESS;
+    }
+
+    /** What to do next. The setup token goes to the console only, never to install.log. */
+    private function nextStep(array $e): void
+    {
+        $url = 'https://'.$e['XG_CCC_IP'];
+        if (User::query()->where('role', 'admin')->exists()) {
+            $this->info("Install steps complete. Open $url and sign in.");
+
+            return;
+        }
+        $this->info('Install steps complete. Next: create the admin account.');
+        $this->line('  On this PC: open https://127.0.0.1/setup');
+        $token = (string) ($e['XG_SETUP_TOKEN'] ?? '');
+        $token !== '' && $this->line("  From another PC: open $url/setup and enter the setup token $token");
     }
 
     /** Points this process at the data-folder `.env` (DB, CA, net state, lab values); nothing is printed. */
