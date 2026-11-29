@@ -43,7 +43,9 @@
       <section class="fgroup">
         <div class="fhead"><b>3. Network mode</b></div>
         <div class="fbody cols-2">
+          @unless(config('xephyguard.native'))
           <label class="opt"><input type="radio" name="network_mode" value="gateway" @checked(old('network_mode', $defaults['network_mode']) === 'gateway')><div><b>Gateway (recommended)</b><div class="small muted">This computer has two network cards and is the lab's default gateway. Students cannot bypass it by changing proxy settings.</div></div></label>
+          @endunless
           <label class="opt"><input type="radio" name="network_mode" value="proxy_only" @checked(old('network_mode', $defaults['network_mode']) === 'proxy_only')><div><b>Proxy only</b><div class="small muted">The lab router forwards web traffic to this computer. Weaker; use only if gateway mode is impossible.</div></div></label>
         </div>
       </section>

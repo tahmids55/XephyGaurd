@@ -26,6 +26,7 @@ return [
     'data_dir' => env('XG_DATA_DIR', base_path('../data')),
     'internal_token' => env('XG_INTERNAL_TOKEN'),            // proxy -> CCC net event shipping
     'internal_url' => env('XG_INTERNAL_URL', 'http://app'),
+    'native' => (bool) env('XG_NATIVE', false),             // native install, no Docker: proxy_only only (DECISIONS #33)
     'setup_token' => env('XG_SETUP_TOKEN'),                  // first-run wizard from the LAN (install.sh prints it)
     'analysis_url' => env('XG_ANALYSIS_URL', 'http://analysis:8090'),
 
