@@ -1,0 +1,107 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Lab;
+use App\Models\Setting;
+use App\Services\Setup\MysqlProvisioner;
+use Illuminate\Testing\PendingCommand;
+use InvalidArgumentException;
+use Tests\TestCase;
+
+/** Install part 2 on SQLite: a pre-seeded `.env` keeps DB_CONNECTION=sqlite (EnvWriter never overwrites values). */
+class InstallStepsTest extends TestCase
+{
+    private string $dir;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->dir = sys_get_temp_dir().'/xg-steps-'.bin2hex(random_bytes(4));
+        mkdir($this->dir);
+        file_put_contents($this->dir.'/.env', "DB_CONNECTION=sqlite\nDB_DATABASE=:memory:\n");
+    }
+
+    protected function tearDown(): void
+    {
+        $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($this->dir, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::CHILD_FIRST);
+        foreach ($it as $f) {
+            $f->isDir() && ! $f->isLink() ? rmdir($f->getPathname()) : unlink($f->getPathname());
+        }
+        rmdir($this->dir);
+        parent::tearDown();
+    }
+
+    private function install(): PendingCommand
+    {
+        return $this->artisan('xephyguard:install', ['--data-dir' => $this->dir, '--ccc-ip' => '192.168.10.1',
+            '--lab-subnet' => '192.168.10.0/24', '--lab-name' => 'CSE Lab 3', '--timezone' => 'Asia/Dhaka']);
+    }
+
+    private function state(): array
+    {
+        return json_decode((string) file_get_contents($this->dir.'/install-state.json'), true)['done'];
+    }
+
+    public function test_full_install_migrates_creates_ca_bootstraps_proxy_only(): void
+    {
+        $this->install()->expectsOutputToContain('[database] not MySQL; skipped')
+            ->doesntExpectOutputToContain('base64:')->assertSuccessful();
+        $this->assertSame(['database', 'migrate', 'proxy_only', 'ca', 'bootstrap'], $this->state());
+        $this->assertSame('0600', substr(sprintf('%o', fileperms($this->dir.'/install-state.json')), -4));
+        $this->assertSame('proxy_only', Setting::get('network_mode'));
+        $this->assertSame('192.168.10.1', Setting::get('ccc_ip'));
+        $this->assertSame('CSE Lab 3', Lab::query()->first()->name);
+        $this->assertNotNull(Lab::query()->first()->enroll_key_hash);
+        foreach (['ca.crt', 'ca.key', 'server.crt', 'server.key'] as $f) {
+            $this->assertFileExists($this->dir.'/ca/'.$f);
+        }
+        $this->assertSame('0600', substr(sprintf('%o', fileperms($this->dir.'/ca/ca.key')), -4));
+        $net = json_decode((string) file_get_contents($this->dir.'/net/state.json'), true);
+        $this->assertSame('proxy_only', $net['network_mode']);
+    }
+
+    public function test_rerun_skips_finished_steps(): void
+    {
+        $this->install()->assertSuccessful();
+        $crt = file_get_contents($this->dir.'/ca/server.crt');
+        $this->install()->expectsOutputToContain('[ca] already done')->assertSuccessful();
+        $this->assertSame($crt, file_get_contents($this->dir.'/ca/server.crt'));
+    }
+
+    public function test_failed_step_stops_and_next_run_resumes(): void
+    {
+        touch($this->dir.'/ca');                          // a file where the CA folder should go
+        $this->install()->expectsOutputToContain('Install stopped')->assertFailed();
+        $this->assertSame(['database', 'migrate', 'proxy_only'], $this->state());
+        unlink($this->dir.'/ca');
+        $this->install()->expectsOutputToContain('[migrate] already done')->assertSuccessful();
+        $this->assertSame(['database', 'migrate', 'proxy_only', 'ca', 'bootstrap'], $this->state());
+    }
+
+    public function test_unknown_db_connection_fails_before_any_step(): void
+    {
+        file_put_contents($this->dir.'/.env', "DB_CONNECTION=oracle\n");
+        $this->install()->expectsOutputToContain('not a known connection')->assertFailed();
+        $this->assertFileDoesNotExist($this->dir.'/install-state.json');
+    }
+
+    public function test_mysql_statements_quote_password_and_reject_bad_names(): void
+    {
+        $q = fn (string $s) => "'".str_replace("'", "''", $s)."'";
+        $sql = MysqlProvisioner::statements('xephyguard', 'xephyguard', "p'w", $q);
+        $this->assertSame('CREATE DATABASE IF NOT EXISTS `xephyguard` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci', $sql[0]);
+        $this->assertContains("CREATE USER IF NOT EXISTS 'xephyguard'@'127.0.0.1' IDENTIFIED BY 'p''w'", $sql);
+        $this->assertContains("GRANT ALL PRIVILEGES ON `xephyguard`.* TO 'xephyguard'@'localhost'", $sql);
+        $this->assertCount(7, $sql);
+        foreach ([['x`; DROP', 'u', 'p'], ['db', "u'@'%", 'p'], ['db', 'u', ''], ['db', 'u', "p\n"]] as [$d, $u, $p]) {
+            try {
+                MysqlProvisioner::statements($d, $u, $p, $q);
+                $this->fail("accepted $d / $u");
+            } catch (InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+}
