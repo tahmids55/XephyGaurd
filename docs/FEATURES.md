@@ -1160,11 +1160,16 @@ Defined in `server/routes/console.php`.
   failed step plus a plain-English `Fix:` (MySQL down / wrong password / missing rights, unwritable data folder, CA).
   MySQL step: not run against a real MySQL (SQL unit-tested only).
   `python -m xg_netpolicy.generate` takes its paths from `XG_NET_STATE` when `--state`/`--out` are omitted (output
-  beside the state file); `--native` never calls nft or Unbound. No native service runs it yet (plan step 2.2).
+  beside the state file); `--native` never calls nft or Unbound.
+  `python -m xg_netpolicy.launcher [--data-dir=]` is the native proxy service: mitmdump `regular@0.0.0.0:8080`
+  plus that generator in one process (`proxy.json` 0600); exits 1 unless `<data-dir>/mitmproxy/mitmproxy-ca.pem`
+  holds the lab CA key + certificate. The installer does not create that file or register the service yet. Launcher:
+  unit-tested with a stand-in mitmdump only, never run with real mitmproxy or on Windows.
 - **Test:** 1. `php artisan test --filter=PreflightTest` (8 tests, stub host) and `--filter=HostProbeParseTest` (2).
   2. `--filter=InstallEnvTest` (6 tests, temp dir). 3. `--filter=InstallStepsTest` (5 tests, SQLite, temp dir).
   4. `--filter=InstallLogTest` (3 tests: log masking + 0600, fix messages).
   5. `python3 -m pytest -q proxy/tests -k "default_paths or native"` (4 tests).
+  6. `python3 -m pytest -q proxy/tests/test_launcher.py` (8 tests, temp dir, no mitmproxy needed).
 
 ---
 
