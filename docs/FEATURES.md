@@ -1173,6 +1173,12 @@ Defined in `server/routes/console.php`.
   `ccc-deploy/native/nginx/nginx.conf.in` + `xg-php.conf.in`: native nginx (same :80/:443/:8443 mTLS/127.0.0.1:8000
   rules as Docker, loopback upstreams, client `X-SSL-*`/fingerprint headers emptied, temp + logs in the data dir,
   `/screen-gw/` 404 since there is no native screen gateway). Not rendered by the installer yet.
+  `ccc-deploy/native/mysql/my.cnf.in` (MySQL 8.4, 127.0.0.1:3306 only, no X protocol, no file import/export),
+  `php/php-fpm.conf.in` and 9 systemd units `systemd/xephyguard-*.service.in` + shared hardening drop-in `xephyguard-.service.d/hardening.conf` (non-root service user,
+  read-only system, no capabilities except `CAP_NET_BIND_SERVICE` for nginx, `@system-service` syscalls, mysql/reverb/
+  analysis localhost-only by `IPAddressDeny`, `.env` + CA key hidden from services that do not need them);
+  placeholders in `ccc-deploy/native/README.md`. Checked with `systemd-analyze verify`/`security --offline` and
+  `php-fpm -t` only; never started; not rendered by the installer yet.
 - **Test:** 1. `php artisan test --filter=PreflightTest` (8 tests, stub host) and `--filter=HostProbeParseTest` (2).
   2. `--filter=InstallEnvTest` (6 tests, temp dir). 3. `--filter=InstallStepsTest` (5 tests, SQLite, temp dir).
   4. `--filter=InstallLogTest` (3 tests: log masking + 0600, fix messages).

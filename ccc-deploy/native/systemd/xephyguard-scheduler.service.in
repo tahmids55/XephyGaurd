@@ -1,0 +1,19 @@
+# XephyGuard native CCC (Linux), rendered by `xephyguard:install`; placeholders: ccc-deploy/native/README.md
+[Unit]
+Description=XephyGuard CCC: scheduler
+After=network.target xephyguard-mysql.service
+Wants=xephyguard-mysql.service
+[Service]
+Type=exec
+ExecStart=@@PHP@@ artisan schedule:work
+EnvironmentFile=@@DATA_DIR@@/.env
+Environment=LARAVEL_STORAGE_PATH=@@DATA_DIR@@/storage
+WorkingDirectory=@@APP_DIR@@
+Restart=on-failure
+RestartSec=2
+User=@@SERVICE_USER@@
+Group=@@SERVICE_USER@@
+CapabilityBoundingSet=
+ReadWritePaths=@@DATA_DIR@@
+[Install]
+WantedBy=multi-user.target

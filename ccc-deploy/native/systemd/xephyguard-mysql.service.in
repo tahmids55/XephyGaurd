@@ -1,0 +1,21 @@
+# XephyGuard native CCC (Linux), rendered by `xephyguard:install`; placeholders: ccc-deploy/native/README.md
+[Unit]
+Description=XephyGuard CCC: MySQL 8.4 (127.0.0.1:3306)
+After=network.target
+[Service]
+Type=exec
+ExecStart=@@MYSQL_DIR@@/bin/mysqld --defaults-file=@@DATA_DIR@@/mysql.cnf
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=120
+LimitNOFILE=10000
+User=@@SERVICE_USER@@
+Group=@@SERVICE_USER@@
+CapabilityBoundingSet=
+MemoryDenyWriteExecute=yes
+ReadWritePaths=@@DATA_DIR@@/mysql @@DATA_DIR@@/logs
+InaccessiblePaths=-@@DATA_DIR@@/.env -@@DATA_DIR@@/ca/ca.key
+IPAddressDeny=any
+IPAddressAllow=localhost
+[Install]
+WantedBy=multi-user.target

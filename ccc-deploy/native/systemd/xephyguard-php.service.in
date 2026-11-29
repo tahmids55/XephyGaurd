@@ -1,0 +1,24 @@
+# XephyGuard native CCC (Linux), rendered by `xephyguard:install`; placeholders: ccc-deploy/native/README.md
+[Unit]
+Description=XephyGuard CCC: php-fpm (unix socket for nginx)
+After=network.target xephyguard-mysql.service
+Wants=xephyguard-mysql.service
+[Service]
+Type=exec
+ExecStart=@@PHP_FPM@@ -F -y @@DATA_DIR@@/php/php-fpm.conf
+ExecReload=/bin/kill -USR2 $MAINPID
+EnvironmentFile=@@DATA_DIR@@/.env
+Environment=LARAVEL_STORAGE_PATH=@@DATA_DIR@@/storage
+WorkingDirectory=@@APP_DIR@@
+RuntimeDirectory=xephyguard
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+Restart=on-failure
+RestartSec=2
+User=@@SERVICE_USER@@
+Group=@@SERVICE_USER@@
+CapabilityBoundingSet=
+# PHP's PCRE JIT needs writable+executable memory, so no MemoryDenyWriteExecute; may call out (analysis, LMS).
+ReadWritePaths=@@DATA_DIR@@
+[Install]
+WantedBy=multi-user.target
