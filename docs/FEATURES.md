@@ -1179,6 +1179,9 @@ Defined in `server/routes/console.php`.
   analysis localhost-only by `IPAddressDeny`, `.env` + CA key hidden from services that do not need them);
   placeholders in `ccc-deploy/native/README.md`. Checked with `systemd-analyze verify`/`security --offline` and
   `php-fpm -t` only; never started; not rendered by the installer yet.
+  Windows: 9 WinSW 2.x service files `ccc-deploy/native/winsw/xephyguard-*.xml.in` (same commands; php-cgi on
+  127.0.0.1:9000; per-service `NT SERVICE\` logon and ACLs set by the installer; env values inline, analysis XML holds
+  its two secrets). Checked with `xmllint` and a sample render only; never run on Windows; not rendered yet.
 - **Test:** 1. `php artisan test --filter=PreflightTest` (8 tests, stub host) and `--filter=HostProbeParseTest` (2).
   2. `--filter=InstallEnvTest` (6 tests, temp dir). 3. `--filter=InstallStepsTest` (5 tests, SQLite, temp dir).
   4. `--filter=InstallLogTest` (3 tests: log masking + 0600, fix messages).

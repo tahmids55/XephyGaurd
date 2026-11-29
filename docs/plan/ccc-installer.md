@@ -54,7 +54,7 @@ Gateway mode is not offered (code stays, untouched). The Docker `install.sh` pat
 ### Phase 3: native configs, ccc-deploy/native/ (Opus for 3.1)
 - [x] 3.1 nginx template: 80/443/8443, mTLS, strips client `X-SSL-*`/fingerprint headers, loopback upstreams.
 - [x] 3.2 MySQL config template (127.0.0.1, datadir) + 9 hardened systemd units.
-- [ ] 3.3 9 WinSW XML service files.
+- [x] 3.3 9 WinSW XML service files.
 - [ ] 3.4 server: install renders the templates and registers services through the adapter (systemctl / WinSW); tests.
 
 ### Phase 4: Linux .deb, installers/linux-ccc/ (Sonnet)
