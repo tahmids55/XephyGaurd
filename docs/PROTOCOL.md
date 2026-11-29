@@ -41,6 +41,14 @@ one issued with that token (`AuthenticateAgent`). Per-agent rate limit: 120 requ
 `policy.version` is a deterministic CRC of the policy. Agents refuse signature bundles whose signature
 does not verify against the lab CA and report a `tamper/signature_invalid` event.
 
+`policy.interception_ca_sha256` (lowercase hex SHA-256 of the DER, the same format as the lab CA fingerprint;
+absent while the CCC has none) names the web proxy's own interception CA, a separate self-signed root the PC's
+browsers and OS store must trust for the inspected hosts. The response's top-level `interception_ca` carries its
+PEM (`null` while there is none), so the agent gets it over this pinned mTLS channel; it installs it only when the
+PEM's SHA-256 equals `interception_ca_sha256`, and never uses it to trust the CCC itself (that stays the lab CA).
+An absent field means no interception CA: the agent removes one it installed earlier. The same certificate is
+public at `GET /interception-ca.crt` (404 while there is none).
+
 `policy.screen.privacy_rules` (optional, at most 128 entries) lists windows the live screen view must never show:
 `[{"process": "keepassxc", "title_regex": "bank|incognito"}]`. A window matches an entry when every field that is set
 matches (`process` = executable name, case-insensitive; `title_regex` = case-insensitive regex search over the first
@@ -128,7 +136,7 @@ and a listed field with the wrong type, is dropped before storage; strings are c
 
 ### Actions (policy per mode)
 `log` (always) → `warn` (notice on the PC) → `kill` (opt-in per rule) → `alert` (CCC raises an alert) →
-`isolate` (CCC moves the PC to the isolated nftables set). Default Test mode: log + warn + alert.
+`isolate` (CCC moves the PC to the isolated nftables set; not for a hit replayed from a session that has ended). Default Test mode: log + warn + alert.
 
 ## Commands (CCC → agent)
 Reverb (Pusher protocol 7) over `wss://<ccc>:8443/app/<key>`, mTLS required. The agent subscribes to
@@ -271,9 +279,25 @@ no network connection for the screen.
 
 ## Proxy → CCC (internal)
 `POST http://127.0.0.1:8000/api/internal/net-events` with `Authorization: Bearer $XG_INTERNAL_TOKEN`,
-`{events:[{client_ip, host, path?, layer: sni|http|path|search-ai, action: blocked|allowed|rewritten|observed, category?, matched?, ts}]}`.
+`{events:[{client_ip, host, path?, layer: sni|http|path|search-ai, action: blocked|allowed|rewritten|observed, category?, matched?, reason?, ts}]}`.
+The proxy sends (a test keeps this list, the addon and `NetEventsController` equal):
+
+| action | layer | when |
+|---|---|---|
+| `blocked` | `sni` | TLS ClientHello to a blocked host (no decryption); `category`, `matched`, `reason` |
+| `blocked` | `http` / `path` | plain-HTTP request to a blocked host, or an inspected HTTPS request matching a path rule (403); `category`, `matched`, `reason` |
+| `blocked` | `search-ai` | Google AI path (`google_ai_paths`, answered 204); `category: search_ai` |
+| `rewritten` | `search-ai` | Google search forced to `udm=14`; `path: /search`, `category: search_ai` |
+| `observed` | `sni` / `http` / `path` | only with `log_urls.enabled` and for a PC in a session; `path` is the first segment only; see below |
+| `allowed` | `sni` / `http` | only with `log_urls.enabled` and for a PC in a session (like `observed`), not for AI/IDE hosts; `path` without query string or fragment (the CCC strips them again on arrival, for every action) |
+
+`reason` (the block page text) is sent with `blocked` events but not stored: the CCC keeps only the fields listed above.
 Limits: ≤ 1000 events, `host` ≤ 255, `path` ≤ 512, `layer` ≤ 16, `category` ≤ 24, `matched` ≤ 255 chars, `ts` in ms.
+The CCC files each event (and its alert) under the lab session that was running at its `ts`, not the one running when it
+arrives, so a replayed spill event from an earlier session stays there; an event from between sessions has none (server S-61).
 `observed` = a passed (not blocked) connection or request to a known AI (`category: ai`) or IDE-AI backend
-(`category: ide`) domain or path; the proxy sends it at most once per (client IP, matched domain) per 30 s. For a known
+(`category: ide`) domain or path; the proxy sends it only with `log_urls.enabled` and for a PC in a session (listed in
+`session_clients`, which the CCC fills with every non-isolated PC in a running session, or, without that list, in the `test`, `block_ai` or `exempt` group), with only the first path segment
+(`/search/<query-slug>` is sent as `/search`), at most once per (client IP, matched domain) per 30 s. For a known
 PC the CCC raises a `proxy.ai_observed` / `proxy.ide_ai_observed` alert (high, at most one unreviewed per PC, session and title
 per 30 min); other categories and unknown IPs are only stored in `net_events`.

@@ -41,7 +41,19 @@ class PublicController extends Controller
         ]);
     }
 
-    /** `curl -fsSL http://<ccc>/install/linux.sh | sudo bash -s -- --key <KEY>` */
+    /** The proxy's interception CA (public, like ca.crt); agents get it over mTLS in the policy response instead (S-75). */
+    public function interceptionCaCert(): Response
+    {
+        $pem = CertificateAuthority::fromConfig()->interceptionCertPem();
+        abort_if($pem === null, 404);
+
+        return response($pem, 200, [
+            'Content-Type' => 'application/x-pem-file',
+            'Content-Disposition' => 'attachment; filename="xephyguard-interception-ca.crt"',
+        ]);
+    }
+
+    /** Run as `curl --cacert xg-ca.crt https://<ccc>/install/linux.sh | sudo bash -s -- --key <KEY> --ca-fingerprint <FP>`; see InstallCommand. */
     public function linuxInstaller(): Response
     {
         $ccc = $this->resolveCccHost();
@@ -73,7 +85,7 @@ class PublicController extends Controller
     {
         $lab = Lab::current();
         $ca = CertificateAuthority::fromConfig();
-        $ccc = $this->resolveCccHost($lab?->ccc_ip);
+        $ccc = $this->resolveCccHost($lab->ccc_ip);
         $setupFile = self::resolveWindowsInstallerName();
         $files = collect(glob(storage_path('app/public/downloads/*')) ?: [])
             ->filter(fn ($p) => is_file($p))
@@ -93,6 +105,7 @@ class PublicController extends Controller
         return response()->view('public.downloads', [
             'ccc' => $ccc,
             'fingerprint' => $ca->exists() ? $ca->fingerprint() : null,
+            'interceptionFingerprint' => $ca->interceptionFingerprint(),
             'setupFile' => $setupFile,
             'files' => $files,
         ]);
@@ -124,9 +137,15 @@ class PublicController extends Controller
         return (string) ($fallback ?: Setting::get('ccc_ip', $reqHost) ?: $reqHost);
     }
 
-    /** Dynamic Proxy Auto-Config (PAC) script for proxy_only lab PCs. */
+    /**
+     * Dynamic Proxy Auto-Config (PAC) script for proxy_only lab PCs.
+     * HTTPS only (lab CA): over plain HTTP any LAN host could answer instead of the CCC (S-52).
+     */
     public function proxyPac(Request $request): Response
     {
+        if (! $request->isSecure()) {
+            return response("PAC is served over HTTPS only.\n", 404, ['Content-Type' => 'text/plain; charset=utf-8']);
+        }
         $mode = (string) Setting::get('network_mode', config('xephyguard.network_mode', 'gateway'));
         $host = (string) (Setting::get('ccc_ip') ?: $request->getHost());
         $port = (int) config('xephyguard.proxy_port', 8080);

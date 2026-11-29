@@ -7,12 +7,15 @@ namespace Tests\Feature;
 use App\Models\Lab;
 use App\Models\LabSession;
 use App\Models\Pc;
+use App\Models\Setting;
 use App\Services\NetworkPolicyWriter;
+use App\Services\NetworkSeed;
 use App\Services\PolicyService;
 use App\Services\SessionManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Symfony\Component\Yaml\Yaml;
 use Tests\Concerns\BuildsLab;
 use Tests\TestCase;
 
@@ -66,6 +69,27 @@ class NetworkPolicyWriterTest extends TestCase
         $this->assertSame(['192.168.10.23'], $state['groups']['block_ai']);
     }
 
+    /** Proxy Step 27 (I-PROXY-10): session_clients lists every session PC, also one whose profile blocks nothing. */
+    public function test_session_clients_lists_every_pc_in_a_running_session(): void
+    {
+        Queue::fake();
+        $lab = $this->bootLab();
+        $this->pcs(21, 3);
+        $this->assertSame([], app(NetworkPolicyWriter::class)->build()['session_clients']);   // no session
+
+        $sm = app(SessionManager::class);
+        $session = $sm->start($lab, $this->profile('Practice: AI allowed, logged'), 'CS101');
+        Pc::where('name', 'PC-23')->firstOrFail()->update(['isolated' => true]);
+        $state = app(NetworkPolicyWriter::class)->build();
+        $this->assertSame([], $state['groups']['test']);       // nothing blocked, so in no group ...
+        $this->assertSame([], $state['groups']['block_ai']);
+        $this->assertSame(['192.168.10.21', '192.168.10.22'], $state['session_clients']);   // ... but in the session
+        $this->assertSame(['192.168.10.23'], $state['groups']['isolated']);
+
+        $sm->stop($session);
+        $this->assertSame([], app(NetworkPolicyWriter::class)->build()['session_clients']);
+    }
+
     public function test_effective_many_matches_effective(): void
     {
         Queue::fake();
@@ -84,6 +108,64 @@ class NetworkPolicyWriterTest extends TestCase
         }
         $this->assertSame(LabSession::activeFor($lab->id)->id, $many[$pc->id]['session']->id);
         $this->assertNotNull($many[$pc->id]['override']);
+    }
+
+    /** Proxy Step 14 (I-PROXY-21): AI-endpoint signatures come from data/network/proxy.yaml, never from settings. */
+    public function test_google_signatures_come_from_the_yaml_only(): void
+    {
+        $this->bootLab();
+        $seed = Yaml::parseFile(config('xephyguard.data_dir').'/network/proxy.yaml');
+        Setting::put('google_ai_paths', ['/not-a-setting']);   // a stray row must not override the file
+        $google = app(NetworkPolicyWriter::class)->build()['google'];
+        $this->assertSame($seed['google_search_hosts'], $google['search_hosts']);
+        $this->assertSame($seed['google_ai_paths'], $google['ai_paths']);
+        $this->assertSame($seed['search_css_hosts'], $google['css_hosts']);
+        $this->assertSame(['/async/folwr'], $google['ai_paths']);
+        Setting::put('vpn_ports', ['9999/tcp']);   // proxy Step 18: vpn_ports is a signature too, top-level
+        $vpn = app(NetworkPolicyWriter::class)->build()['vpn_ports'];
+        $this->assertSame($seed['vpn_ports'], $vpn);
+        $this->assertContains('51820/udp', $vpn);
+        $this->assertNotContains('9999/tcp', $vpn);
+        foreach (NetworkSeed::SIGNATURE_KEYS as $key) {
+            $this->assertNotContains($key, NetworkSeed::KEYS);
+        }
+        NetworkSeed::importSeed();   // bootstrap leaves non-setting rows alone
+        $this->assertSame(['/not-a-setting'], Setting::get('google_ai_paths'));
+    }
+
+    /** S-64 (proxy Step 25): the admin's raw-event retention reaches the proxy, so its spill purge follows /settings. */
+    public function test_state_json_carries_the_raw_retention_setting(): void
+    {
+        $this->bootLab();
+        $writer = app(NetworkPolicyWriter::class);
+        Setting::forget('retention_days_raw');
+        config(['xephyguard.retention_days_raw' => 140]);
+        $this->assertSame(140, $writer->build()['retention_days_raw']);   // no setting yet: the env/config default
+        Setting::put('retention_days_raw', 30);
+        $this->assertSame(30, $writer->build()['retention_days_raw']);
+        Setting::put('retention_days_raw', '2');                           // clamped like /settings validates
+        $this->assertSame(7, $writer->build()['retention_days_raw']);
+
+        $payload = ['lab_name' => 'Lab', 'network_mode' => 'gateway', 'lab_subnet' => '192.168.10.0/24', 'ccc_ip' => '192.168.10.2',
+            'retention_days_raw' => 45, 'retention_days_reports' => 730, 'paste_alert_chars' => 800,
+            'title_capture_always_on' => 'off', 'title_capture_practice' => 'app_only', 'title_capture_test' => 'app_only',
+            'notice_text' => 'Monitored.'];
+        $this->actingAs($this->user('admin'))->post('/settings', $payload)->assertRedirect()->assertSessionHasNoErrors();
+        $written = json_decode((string) file_get_contents(config('xephyguard.net_state_path')), true);
+        $this->assertSame(45, $written['retention_days_raw']);              // saving /settings rewrites state.json
+    }
+
+    /** Proxy Step 13 (I-PROXY-13): the proxy's bearer comes from env XG_INTERNAL_TOKEN, never from state.json. */
+    public function test_state_json_holds_no_events_token(): void
+    {
+        $this->bootLab();
+        config(['xephyguard.internal_token' => 'secret-internal-token-1234']);
+        $state = app(NetworkPolicyWriter::class)->write();
+        $this->assertArrayNotHasKey('events_token', $state);
+        $this->assertStringEndsWith('/api/internal/net-events', $state['events_url']);
+        $json = (string) file_get_contents(config('xephyguard.net_state_path'));
+        $this->assertStringNotContainsString('secret-internal-token-1234', $json);
+        $this->assertStringNotContainsString('events_token', $json);
     }
 
     public function test_write_is_atomic_and_mode_0640(): void

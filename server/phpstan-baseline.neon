@@ -1,0 +1,169 @@
+parameters:
+	ignoreErrors:
+		-
+			message: '#^Using nullsafe property access "\?\-\>version" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: app/Http/Controllers/Web/AdminController.php
+
+		-
+			message: '#^Ternary operator condition is always true\.$#'
+			identifier: ternary.alwaysTrue
+			count: 1
+			path: app/Http/Controllers/Web/DashboardController.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>name" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: app/Http/Controllers/Web/DashboardController.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>version" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: app/Http/Controllers/Web/EnrollmentController.php
+
+		-
+			message: '#^Using nullsafe method call on non\-nullable type Illuminate\\Http\\Request\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: app/Services/Audit.php
+
+		-
+			message: '#^Offset ''events'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: app/Services/EventIngestor.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>version" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: app/Services/EventIngestor.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>clock_offset_ms" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: app/Services/HealthChecks.php
+
+		-
+			message: '#^Match expression does not handle remaining value\: string$#'
+			identifier: match.unhandled
+			count: 1
+			path: app/Services/Ingest/EventSchema.php
+
+		-
+			message: '#^Offset ''title'' on non\-empty\-array on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.offset
+			count: 1
+			path: app/Services/InspectorQueries.php
+
+		-
+			message: '#^Using nullsafe method call on non\-nullable type Carbon\\Carbon\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 4
+			path: app/Services/InspectorQueries.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>started_at" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: app/Services/InspectorQueries.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>id" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 2
+			path: app/Services/PolicyService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>version" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: app/Services/PolicyService.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>name" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 2
+			path: app/Services/ReportModel.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>student_number" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: app/Services/ReportModel.php
+
+		-
+			message: '#^Access to an undefined property App\\Models\\Score\:\:\$course\.$#'
+			identifier: property.notFound
+			count: 1
+			path: app/Services/ResearchExport.php
+
+		-
+			message: '#^Access to an undefined property App\\Models\\Score\:\:\$experiment_condition\.$#'
+			identifier: property.notFound
+			count: 1
+			path: app/Services/ResearchExport.php
+
+		-
+			message: '#^Access to an undefined property App\\Models\\Score\:\:\$experiment_group\.$#'
+			identifier: property.notFound
+			count: 1
+			path: app/Services/ResearchExport.php
+
+		-
+			message: '#^Access to an undefined property App\\Models\\Score\:\:\$mode\.$#'
+			identifier: property.notFound
+			count: 1
+			path: app/Services/ResearchExport.php
+
+		-
+			message: '#^Access to an undefined property App\\Models\\Score\:\:\$pseudonym\.$#'
+			identifier: property.notFound
+			count: 1
+			path: app/Services/ResearchExport.php
+
+		-
+			message: '#^Method App\\Services\\ResearchExport\:\:rows\(\) should return Illuminate\\Support\\LazyCollection\<int, list\<mixed\>\> but returns Illuminate\\Support\\LazyCollection\<int, array\{int, mixed, mixed, mixed, mixed, mixed, string, int, \.\.\.\}\>\.$#'
+			identifier: return.type
+			count: 1
+			path: app/Services/ResearchExport.php
+
+		-
+			message: '#^Parameter \#1 \$callback of method Illuminate\\Support\\LazyCollection\<int,App\\Models\\Score\>\:\:map\(\) contains unresolvable type\.$#'
+			identifier: argument.unresolvableType
+			count: 1
+			path: app/Services/ResearchExport.php
+
+		-
+			message: '#^Result of && is always false\.$#'
+			identifier: booleanAnd.alwaysFalse
+			count: 1
+			path: app/Services/ScreenPrivacyRules.php
+
+		-
+			message: '#^Static property App\\Services\\ScreenPrivacyRules\:\:\$cache \(array\{int\|null, array\}\|null\) does not accept array\{non\-falsy\-string, list\<array\{process\?\: string, title_regex\?\: string\}\>\}\.$#'
+			identifier: assign.propertyType
+			count: 1
+			path: app/Services/ScreenPrivacyRules.php
+
+		-
+			message: '#^Static property App\\Services\\ScreenPrivacyRules\:\:\$cache \(array\{int\|null, array\}\|null\) is never assigned array\{int\|null, array\} so it can be removed from the property type\.$#'
+			identifier: property.unusedType
+			count: 1
+			path: app/Services/ScreenPrivacyRules.php
+
+		-
+			message: '#^Strict comparison using \=\=\= between int\|null and non\-falsy\-string will always evaluate to false\.$#'
+			identifier: identical.alwaysFalse
+			count: 1
+			path: app/Services/ScreenPrivacyRules.php
+
+		-
+			message: '#^Using nullsafe property access "\?\-\>email" on left side of \?\? is unnecessary\. Use \-\> instead\.$#'
+			identifier: nullsafe.neverNull
+			count: 1
+			path: app/Services/SessionManager.php

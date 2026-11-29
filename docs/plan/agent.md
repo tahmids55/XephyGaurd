@@ -72,10 +72,59 @@ The audit has no performance finding. No step until one is measured.
 ## Phase 9: Dependency updates
 - [x] Step 40: Check that FetchContent pins (nlohmann/json, toml++, Catch2) are exact tags; report only, ask before updating (fixes none; touches none) — pins exact (json URL+SHA256, toml++ v3.4.0, Catch2 v3.7.1 tags); nothing updated
 
+## Interception CA (ccc-deploy Step 7, approved by the owner 2026-11-27)
+- [x] Step 41: When the policy's `interception_ca_sha256` differs from the installed one, take the PEM from the
+  policy response's `interception_ca` (same mTLS channel, pinned to `ca_file`; server S-75),
+  refuse it unless its SHA-256 equals the policy value and it is a CA cert, write it atomically to
+  `<ca dir>/interception-ca.crt` and install it into the OS trust: Linux
+  `/usr/local/share/ca-certificates/xephyguard-interception-ca.crt` + `update-ca-certificates` + the NSS script;
+  Windows `CertAddEncodedCertificateToStore` (Root), removing the previous one by thumbprint. null removes it. The
+  CA tamper check covers the file too. The agent's own TLS keeps trusting only `ca_file`. Tests for the
+  fetch/verify/replace logic with a fake fetcher (fixes I-CCC-3 with server S-75 and ccc-deploy Step 7; touches F14,
+  F72) [CROSS: server S-75, ccc-deploy Step 7]
+  Done 2026-11-27. New `xg/interception_ca.hpp`: pure `ica::decide(installed_sha, policy_sha, pem)` (keep /
+  install / remove / reject: install only when the PEM's SHA-256 equals the policy value, case-insensitive, and
+  `crypto::cert_is_ca` (new, `X509_check_ca`); an absent field removes an installed one) and `ica::path_for`.
+  New platform `ITrustStore` (`ServicePlatform::trust`, nullptr allowed): Linux `trust_store.cpp` writes
+  `/usr/local/share/ca-certificates/xephyguard-interception-ca.crt`, runs `/usr/sbin/update-ca-certificates` and
+  (best effort) `install-browser-ca.sh <file> "XephyGuard Interception CA"`; its `remove` acts only when that
+  file still holds the named hash (after a replace it holds the new one), then `--fresh` and `--remove <nick>`
+  (the script arguments are Step 42). Windows `trust_store_win.cpp`: Local Machine Root store,
+  `CertAddEncodedCertificateToStore` (replace existing) and removal by SHA-256 of the DER. `Agent::apply_
+  interception_ca` runs after `apply_policy` in `on_policy_fetched` with `policy.interception_ca_sha256` and the
+  response's `interception_ca`: trust install first, previous one removed, the copy
+  `interception-ca.crt` next to `ca_file` written last (a failed install leaves no file, so the next policy
+  retries); `ca_file` and the agent's own TLS are never touched. The integrity check reports `ca_changed` when the
+  copy's content changes and `ca_removed` once when it disappears. **Changed from the plan line:** the PEM comes
+  in the mTLS policy response (server S-75), so there is no second HTTPS fetch. F14, F85, FEATURES.md updated.
+  New `test_interception_ca.cpp` (decision table; install with a failing then working fake trust store,
+  unchanged, mismatching PEM, replace, remove, lab CA untouched). Checked: MSVC (VS 2026, vcpkg OpenSSL static)
+  Debug build of `xg_tests` and `xephyguard-agent`, new tests pass (24 assertions); whole suite 89 of 92 cases,
+  and the same 3 fail on HEAD on this machine (87 of 90: `config round trip` save twice, and a locked temp dir
+  in `agent pushes proxy_pac_url to helper in proxy_only mode`, Windows only). Linux `trust_store.cpp`: MinGW
+  g++ 15 `-fsyntax-only` only; no Linux build or run here (no WSL/Docker), and the store calls themselves were
+  never run against a real Root store or update-ca-certificates.
+- [x] Step 42: installers: `postrm` removes `xephyguard-interception-ca.crt` and runs `update-ca-certificates
+  --fresh`; `install-browser-ca.sh` takes the certificate path and NSS nickname as arguments; the NSIS uninstaller
+  removes the interception CA from Root by its thumbprint (fixes none; touches F14) [CROSS: ccc-deploy Step 7]
+  Done 2026-11-27. `install-browser-ca.sh [CERT [NICKNAME]]` (no arguments: the lab CA as before) and
+  `--remove NICKNAME`; `prerm` (remove) runs `--remove "XephyGuard Interception CA"` while the script still
+  exists; `postrm` (remove and purge, not only purge: a PC without the agent must not keep trusting the proxy)
+  deletes `xephyguard-interception-ca.crt` and runs `update-ca-certificates --fresh`; `firefox.json`
+  `Certificates.Install` also lists the Linux interception CA path (Windows Firefox already reads Root through
+  `ImportEnterpriseRoots`). NSIS uninstall: PowerShell takes the thumbprint of
+  `%ProgramData%\XephyGuard\interception-ca.crt` and removes `Cert:\LocalMachine\Root\<thumbprint>`, then the copy.
+  F115, F116, FEATURES.md updated (touches F115/F116 rather than F14). Checked: `sh -n` and shellcheck 0.10.0 on
+  the LF form of the three scripts (0, as HEAD); firefox.json parses; the PowerShell line (with NSIS `$$` → `$`)
+  parses with 0 errors and PS 5.1 `X509Certificate2` gives the same SHA-1 thumbprint as openssl for a PEM file;
+  makensis 3 compiles the script (rc 0, only the existing optional-file warnings; test exe deleted). Not run:
+  the .deb scripts on a PC and the uninstaller on Windows.
+
 ## Cross-component order (agent side)
 1. screen/ccc-deploy: gateway behind nginx mTLS (I-CCC-1, I-CCC-7) → agent Step 9.
 2. screen Steps 59-61 (helper→service IPC, service relay, helper drops its WS client) → agent Step 10; server Step 1 (`pc_id`-bound viewer JWT, I-SERVER-1) is independent of the agent.
 3. data/ signature schema (Step 18) → agent Step 19 → Step 35.
+4. server S-75 (publish the interception CA) → agent Steps 41-42 → ccc-deploy Step 7 (mitmproxy switches to it).
 
 ## Alternative architecture proposals (not scheduled; each needs owner approval before any step is written)
 

@@ -7,7 +7,7 @@ All tools live in `eval/` and write into `eval/results/<run>/` (git-ignored).
 | Bypass rate per layer and overall, time-to-detect | `eval/harness/redteam.py run` + `table` | `results.csv`, `bypass_table.md/.tex`, `summary.json` |
 | Detection sensitivity / specificity, false-positive rate on honest sessions, ROC-AUC | `eval/export/metrics.py detection --labels labels.csv` | `detection.json` |
 | Agent CPU / RAM / uplink | `eval/harness/agent_overhead.sh` (on a PC) and `metrics.py overhead` (all PCs) | JSON vs. targets (CPU < 1 %, RSS < 30 MB, < 5 MB/h) |
-| Load: 100 PCs, events < 1 s | `eval/simulator/fake_agents.py --n 100` | p50/p95/max ingest latency |
+| Load: 100 PCs, events < 1 s | `eval/simulator/fake_agents.py --n 100` | p50/p95/max ingest latency; events sent / stored / dropped (from the acks); error rate (> 1 % fails the run) |
 | Google AI Overview still suppressed | `eval/live_checks/google_ai_overview.py` (weekly cron) | exit code |
 | Research data export | dashboard *Reports → Research export* | pseudonymized CSV, consenting students only (convert to Parquet with pandas if needed) |
 | Results table for the paper | `eval/export/metrics.py table --out eval/results/<run>` | `results_table.md` |
@@ -23,7 +23,14 @@ python3 eval/harness/redteam.py table --out eval/results/run1
 ```
 Outcome per scenario: **blocked** (the attempt failed on the PC), **detected** (the CCC recorded a
 matching alert or blocked network event within `--wait` seconds), **missed** (bypass). Times have
-1-second resolution.
+1-second resolution. **error**: the CCC did not answer 3 tries in a row; not an attempt, so left out of the bypass rate.
+`run` first checks with the CCC that the PC is enrolled and in a Test session and stops (exit 2) otherwise,
+since every network scenario would then show as missed; `--force` runs anyway, and `<out>/preflight.json`
+records what the CCC reported.
+Scenarios marked `destructive: true` (clock, `/etc/hosts`, stopping the agent, a tun device) are skipped unless
+`--allow-destructive` is given. Each first runs its `save` command on the PC (the old value is also kept in
+`<out>/saved/<id>.txt`); if that fails the attack is not run, and the cleanup restores the saved state, e.g. the
+clock to the saved time plus the elapsed seconds when NTP cannot step it.
 The `screen.*` scenarios attack the screen gateway from the PC and need `--ccc <host the PC reaches the CCC at>` (skipped without it); they raise no CCC
 alert by design (`expect: blocked_only`), so their outcome is blocked or missed. The checked-in gateway tests cover the ones that need a token or certificate.
 Not run against a real stack yet: the curl and JWT parts were only tried against a local gateway (forged token 401, correctly signed 101).

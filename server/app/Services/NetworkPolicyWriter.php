@@ -15,10 +15,6 @@ use RuntimeException;
  */
 class NetworkPolicyWriter
 {
-    public const DEFAULT_INSPECT_HOSTS = ['google.com', 'www.google.com', 'google.co.uk', 'google.ca', 'google.com.au',
-        'google.co.in', 'google.de', 'google.fr', 'bing.com', 'www.bing.com', 'huggingface.co', 'duckduckgo.com',
-        'search.brave.com'];
-
     public function __construct(private readonly PolicyService $policies) {}
 
     public function build(): array
@@ -26,6 +22,7 @@ class NetworkPolicyWriter
         $groups = ['test' => [], 'block_ai' => [], 'isolated' => [], 'exempt' => []];
         $groupCats = ['test' => [], 'block_ai' => []];
         $udm14Clients = [];
+        $sessionClients = [];   // every PC in a running session, whatever its profile blocks (proxy Step 27, I-PROXY-10)
         $udm14 = true;
         $pcs = Pc::query()->active()->whereNotNull('ip')->get();
         $effective = $this->policies->effectiveMany($pcs->reject(fn ($pc) => $pc->isolated));   // fixed query count (S-24)
@@ -44,6 +41,7 @@ class NetworkPolicyWriter
             if (! $session) {
                 continue;
             }
+            $sessionClients[] = $pc->ip;
             if ($override && ! $cats) {
                 $groups['exempt'][] = $pc->ip;          // accommodation: profile without blocking
 
@@ -92,18 +90,28 @@ class NetworkPolicyWriter
             'google' => [
                 'force_udm14' => $forceUdm14,
                 'udm14_clients' => $udm14Clients,
-                'hide_selectors' => Setting::get('google_hide_selectors', []),
+                'hide_selectors' => NetworkSeed::get('google_hide_selectors'),   // data/network/proxy.yaml (S-53)
+                // AI-endpoint signatures from data/network/proxy.yaml, not settings (proxy Step 14, I-PROXY-21)
+                'search_hosts' => NetworkSeed::defaults('google_search_hosts'),
+                'ai_paths' => NetworkSeed::defaults('google_ai_paths'),
+                'css_hosts' => NetworkSeed::defaults('search_css_hosts'),
             ],
-            'inspect_hosts' => Setting::get('inspect_hosts', self::DEFAULT_INSPECT_HOSTS),
+            'inspect_hosts' => NetworkSeed::get('inspect_hosts'),
+            // "port/proto" strings block_ai PCs may not reach through the gateway, from data/ (proxy Step 18, I-PROXY-18)
+            'vpn_ports' => NetworkSeed::defaults('vpn_ports'),
+            // the proxy records `observed` AI/IDE events only for these PCs (and only with log_urls on); isolated PCs are not listed
+            'session_clients' => array_values(array_unique($sessionClients)),
             'log_urls' => $logUrls,
+            // the admin's raw-event retention, so the proxy's spill file never outlives the CCC's purge (S-64)
+            'retention_days_raw' => max(7, min(1095, (int) Setting::get('retention_days_raw', config('xephyguard.retention_days_raw')))),
+            // no events_token: the proxy reads env XG_INTERNAL_TOKEN (proxy Step 13, I-PROXY-13; S-60)
             'events_url' => rtrim(config('xephyguard.internal_url'), '/').'/api/internal/net-events',
-            'events_token' => config('xephyguard.internal_token'),
         ];
     }
 
     /**
-     * Atomic write, mode 0640: the file holds `events_token`, so only the owner (app) and its group may read
-     * it; the sidecars read it as root. A unique temp file in the same directory, then rename (S-24, I-SERVER-17).
+     * Atomic write, mode 0640: no secret in it since S-60 (the proxy's token comes from env), but lab IPs and
+     * policy stay readable only by the owner (app) and its group; the sidecars read it as root. A unique temp file in the same directory, then rename (S-24, I-SERVER-17).
      */
     public function write(): array
     {
