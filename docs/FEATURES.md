@@ -1141,10 +1141,12 @@ Defined in `server/routes/console.php`.
 - **What:** installs the CCC in `proxy_only` mode without Docker: preflight checks, `.env` with random
   secrets, DB + migrate + CA + bootstrap, 9 native services, `doctor`; Linux `.deb`, then Windows `.exe`.
   User CLI `xephyguard-server setup|doctor|backup|restore`. Gateway mode is not offered (DECISIONS #33).
-- **Code:** planned: `server/` (`xephyguard:preflight|install|doctor`), `ccc-deploy/native/`,
-  `installers/linux-ccc/`, `installers/windows-ccc/`.
-- **Status:** planned (docs/plan/ccc-installer.md); nothing built yet.
-- **Test:** none yet.
+- **Code:** `server/app/Console/Commands/PreflightCommand.php`, `server/app/Services/Setup/` (Preflight, Linux/Windows
+  HostProbe). Planned: `xephyguard:install|doctor`, `ccc-deploy/native/`, `installers/linux-ccc/`, `installers/windows-ccc/`.
+- **Status:** in progress (docs/plan/ccc-installer.md). `php artisan xephyguard:preflight [--data-dir=] [--json]` works
+  on Linux (read-only: admin, OS, 64-bit, RAM, disk, ports with owner, Docker/native install, DHCP warning; exit 1
+  on any error). Windows probe: not run.
+- **Test:** 1. `php artisan test --filter=PreflightTest` (8 tests, stub host) and `--filter=HostProbeParseTest` (2).
 
 ---
 
