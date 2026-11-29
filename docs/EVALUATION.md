@@ -138,3 +138,24 @@ Moving content is unchanged (scrolling, video-like stay near 44 %): its cost is 
 | 2 | 5.0 | 27.2 ms | 50.8 ms/frame |
 
 Pinned to 2 cores that also run the bench workload (`taskset -c 0,1`) 2 workers gave no gain (build p50 41.7 -> 42.1 ms) and 1.8x CPU: idle-priority helpers only help when a core is really free, so the agent must switch to 2 only while the governor has headroom (M5-4b). Per-frame allocation savings of the reused state are within noise (encode time dominates).
+
+## Native CCC install on a clean Ubuntu 24.04 VM (plan ccc-installer 4.2, 2026-11-29)
+Setup: Ubuntu 24.04 cloud image in QEMU/KVM on the dev PC (4 GB, 4 vCPU), `xephyguard-server_0.1.0_amd64.deb` from
+4.1, proxy_only. The lab network is QEMU user-mode net 10.77.0.0/24 with the CCC at 10.77.0.2. The dev PC plays the
+lab PC (10.77.0.254) through port forwards.
+
+Fixes found and committed: `58e112e` (data dir 0750 root:xephyguard, nginx tmp dir, `reset-failed` before start),
+`257b8c8` (untouched stock nginx held :80, as expected), `28999bf` (wizard offered Gateway mode), `de112e5` (install
+and doctor messages).
+
+| Check | Result |
+|---|---|
+| install, then reboot | all 9 `xephyguard-*` services active, `xephyguard-server doctor` exit 0 |
+| wizard from another PC | wrong setup token refused, right token goes on to /enroll, /setup is 404 afterwards, Gateway not offered |
+| agent enrolls (this PC, non-root config) | registered with key + CA fingerprint, approved on /enroll, policy received over mTLS |
+| proxy_only, Test session "Test: AI blocked" | chatgpt.com and claude.ai refused by the proxy (curl gets no response), example.com 200 |
+| after the session stops | chatgpt.com 200, claude.ai 403 (Cloudflare challenge page, not the proxy), example.com 200 |
+
+Not covered: agent and CCC on one PC (both use `/var/lib/xephyguard`; the expected problem still stands), the agent's
+root .deb install against this CCC, real lab PCs. A blocked site gets a refused connection, not a block page.
+Note for testing on a dev PC: an agent in a Test session kills the Claude Code CLI (`proc.cli.claude_code`) as designed.
