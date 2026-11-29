@@ -41,7 +41,7 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 16. [Public pages](#16-public-pages) — F98–F102
 17. [Admin: health, settings, audit](#17-admin-health-settings-audit) — F103–F106
 18. [Background jobs](#18-background-jobs) — F107–F111
-19. [Packaging and deployment tools](#19-packaging-and-deployment-tools) — F112–F118
+19. [Packaging and deployment tools](#19-packaging-and-deployment-tools) — F112–F118, F124
 20. [Evaluation tools](#20-evaluation-tools) — F119–F122
 - [Environment variables](#environment-variables)
 - [Config options](#config-options)
@@ -1136,6 +1136,15 @@ Defined in `server/routes/console.php`.
 - **Code:** `scripts/release.sh`, `scripts/gen_analysis_schema.sh` (analysis test schema from migrations).
 - **Status:** unclear.
 - **Test:** 1. Read the script first; it may build and tag.
+
+### F124. Native CCC installer (no Docker) ⚠SEC
+- **What:** installs the CCC in `proxy_only` mode without Docker: preflight checks, `.env` with random
+  secrets, DB + migrate + CA + bootstrap, 9 native services, `doctor`; Linux `.deb`, then Windows `.exe`.
+  User CLI `xephyguard-server setup|doctor|backup|restore`. Gateway mode is not offered (DECISIONS #33).
+- **Code:** planned: `server/` (`xephyguard:preflight|install|doctor`), `ccc-deploy/native/`,
+  `installers/linux-ccc/`, `installers/windows-ccc/`.
+- **Status:** planned (docs/plan/ccc-installer.md); nothing built yet.
+- **Test:** none yet.
 
 ---
 
