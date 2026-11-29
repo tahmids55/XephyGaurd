@@ -3,8 +3,12 @@
     python -m xg_netpolicy.generate --state /var/lib/xephyguard/policy/state.json --out /var/lib/xephyguard/net
     python -m xg_netpolicy.generate --state ... --out ... --watch --apply     # sidecar mode
 
---apply runs `nft -f <out>/sets.nft` and `unbound-control reload` after every change. Files are
-written atomically; a broken state document never replaces a working configuration.
+Without --state the path is $XG_NET_STATE, else /var/lib/xephyguard/net/state.json; without --out
+the files go beside the state file.
+
+--apply runs `nft -f <out>/sets.nft` and `unbound-control reload` after every change. --native (native
+CCC install, proxy_only) never runs either command. Files are written atomically; a broken state
+document never replaces a working configuration.
 """
 from __future__ import annotations
 
@@ -22,6 +26,13 @@ import time
 from .state import GROUPS, State
 
 log = logging.getLogger("xg-netpolicy")
+
+DEFAULT_STATE = "/var/lib/xephyguard/net/state.json"
+
+
+def default_state_path() -> pathlib.Path:
+    """The file the CCC writes: XG_NET_STATE (native installs point it into their data dir)."""
+    return pathlib.Path(os.environ.get("XG_NET_STATE", "").strip() or DEFAULT_STATE)
 
 
 def unbound_conf(s: State) -> str:
@@ -121,7 +132,11 @@ def _nft_table_present() -> bool:
         return False
 
 
-def apply(out: pathlib.Path, changed: dict[str, bool], network_mode: str | None = None) -> None:
+def apply(out: pathlib.Path, changed: dict[str, bool], network_mode: str | None = None,
+          native: bool = False) -> None:
+    if native:  # no gateway on a native install: leave any Unbound / nftables on the host alone
+        log.info("native install: skipping nft and unbound")
+        return
     if changed.get("nft"):
         mode = (network_mode or os.environ.get("XG_NETWORK_MODE", "")).strip()
         if mode == "proxy_only" or not _nft_table_present():
@@ -143,12 +158,15 @@ def apply(out: pathlib.Path, changed: dict[str, bool], network_mode: str | None 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--state", required=True, type=pathlib.Path)
-    ap.add_argument("--out", required=True, type=pathlib.Path)
+    ap.add_argument("--state", type=pathlib.Path, help="default: $XG_NET_STATE or " + DEFAULT_STATE)
+    ap.add_argument("--out", type=pathlib.Path, help="default: the state file's folder")
     ap.add_argument("--watch", action="store_true")
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--native", action="store_true", help="native install: never call nft or unbound")
     ap.add_argument("--interval", type=float, default=1.0)
     a = ap.parse_args(argv)
+    a.state = a.state or default_state_path()
+    a.out = a.out or a.state.parent
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     last = None
     while True:
@@ -159,7 +177,7 @@ def main(argv: list[str] | None = None) -> int:
                 log.info("state %s -> %s", digest[:12], {k: v for k, v in changed.items() if v} or "no changes")
                 if a.apply:
                     raw_mode = json.loads(a.state.read_text()).get("network_mode")
-                    apply(a.out, changed, network_mode=raw_mode)
+                    apply(a.out, changed, network_mode=raw_mode, native=a.native)
                 last = digest
         except (ValueError, KeyError, json.JSONDecodeError) as e:
             log.error("invalid state document, keeping previous configuration: %s", e)

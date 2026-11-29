@@ -1159,9 +1159,12 @@ Defined in `server/routes/console.php`.
   Each run appends to `<data-dir>/install.log` (0600, `.env` secrets masked): one line per step, and per error the
   failed step plus a plain-English `Fix:` (MySQL down / wrong password / missing rights, unwritable data folder, CA).
   MySQL step: not run against a real MySQL (SQL unit-tested only).
+  `python -m xg_netpolicy.generate` takes its paths from `XG_NET_STATE` when `--state`/`--out` are omitted (output
+  beside the state file); `--native` never calls nft or Unbound. No native service runs it yet (plan step 2.2).
 - **Test:** 1. `php artisan test --filter=PreflightTest` (8 tests, stub host) and `--filter=HostProbeParseTest` (2).
   2. `--filter=InstallEnvTest` (6 tests, temp dir). 3. `--filter=InstallStepsTest` (5 tests, SQLite, temp dir).
   4. `--filter=InstallLogTest` (3 tests: log masking + 0600, fix messages).
+  5. `python3 -m pytest -q proxy/tests -k "default_paths or native"` (4 tests).
 
 ---
 
@@ -1213,7 +1216,7 @@ Defined in `server/routes/console.php`.
 | `XG_RETENTION_RAW_DAYS`, `XG_RETENTION_REPORT_DAYS` | 140, 1825 | initial retention |
 | `XG_CA_DIR` | storage/app/private/ca | CA files |
 | `XG_DATA_DIR` | ../data | signatures and blocklists |
-| `XG_NET_STATE` | storage/app/net/state.json | network state file |
+| `XG_NET_STATE` | storage/app/net/state.json | network state file; `xg_netpolicy` default (else /var/lib/xephyguard/net/state.json) |
 | `XG_DISCOVERY_PORT` | 47474 | UDP discovery |
 | `XG_ANALYSIS_URL` | http://analysis:8090 | scoring service |
 | `XG_INTERNAL_TOKEN` | — | proxy → CCC internal API |
