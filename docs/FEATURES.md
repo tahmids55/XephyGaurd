@@ -1387,7 +1387,7 @@ Defined in `server/routes/console.php`.
   127.0.0.1:9000; per-service `NT SERVICE\` logon and ACLs set by the installer; env values inline, analysis XML holds
   its two secrets). Checked with `xmllint` and a sample render only; never run on Windows.
   Install step `services` (first step) renders all of them from `<program-dir>/ccc-deploy/native/` (configs into the
-  data dir, Linux `analysis.env` 0600) and registers + enables the services without starting them: Linux writes
+  data dir, Linux `analysis.env` (DB URL, `XG_ANALYSIS_TOKEN`) and `proxy.env` (`XG_INTERNAL_TOKEN`) 0600) and registers + enables the services without starting them: Linux writes
   `/etc/systemd/system/` + `systemctl daemon-reload` / `enable`; Windows copies `<program-dir>/winsw/WinSW-x64.exe` per
   service, `install` if `sc.exe query` fails, then `sc.exe config obj= NT SERVICE\<id>`. Windows services load `.env`
   via `XG_ENV_DIR` (`bootstrap/app.php`). Step `mysql` (MySQL only): creates the writable data folders and hands them to

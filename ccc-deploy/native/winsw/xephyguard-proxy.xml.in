@@ -8,6 +8,8 @@
   <executable>@@PYTHON@@</executable>
   <arguments>-m xg_netpolicy.launcher --data-dir=@@DATA_DIR@@</arguments>
   <env name="XG_NETWORK_MODE" value="proxy_only"/>
+  <!-- Secret: the bearer for /api/internal/net-events (the Windows proxy.env). ACL like the analysis XML. -->
+  <env name="XG_INTERNAL_TOKEN" value="@@INTERNAL_TOKEN@@"/>
   <workingdirectory>@@PROGRAM_DIR@@/proxy</workingdirectory>
   <startmode>Automatic</startmode>
   <onfailure action="restart" delay="2 sec"/>

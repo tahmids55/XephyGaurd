@@ -6,7 +6,7 @@ Wants=xephyguard-mysql.service
 [Service]
 Type=exec
 ExecStart=@@PYTHON@@ -m xg_analysis serve
-# XG_DB_URL + XG_INTERNAL_TOKEN only (0600, written by the installer); not the whole .env.
+# XG_DB_URL + XG_ANALYSIS_TOKEN only (0600, written by the installer); not the whole .env.
 EnvironmentFile=@@DATA_DIR@@/analysis.env
 WorkingDirectory=@@PROGRAM_DIR@@/analysis
 Restart=on-failure

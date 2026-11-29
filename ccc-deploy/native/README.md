@@ -19,7 +19,7 @@ spaces (e.g. `C:/XephyGuard`, not `Program Files`). In `winsw/` files it also re
 |---|---|
 | `@@PROGRAM_DIR@@` | read-only program dir `/opt/xephyguard` (`server/`, `analysis/`, `proxy/`, `services/`) |
 | `@@APP_DIR@@` | Laravel root `@@PROGRAM_DIR@@/server` |
-| `@@DATA_DIR@@` | `/var/lib/xephyguard` (`.env`, `analysis.env`, `ca/`, `mysql/`, `nginx/`, `php/`, `net/`, `mitmproxy/`, `storage/`, `logs/`) |
+| `@@DATA_DIR@@` | `/var/lib/xephyguard` (`.env`, `analysis.env`, `proxy.env`, `ca/`, `mysql/`, `nginx/`, `php/`, `net/`, `mitmproxy/`, `storage/`, `logs/`) |
 | `@@SERVICE_USER@@` | `xephyguard` (system user, no login; owns the writable data sub-folders; the data dir itself is `root:xephyguard` 0750) |
 | `@@MYSQL_DIR@@` | bundled MySQL 8.4 `@@PROGRAM_DIR@@/mysql` |
 | `@@PHP@@`, `@@PHP_FPM@@` | `/usr/bin/php8.3`, `/usr/sbin/php-fpm8.3` |
@@ -27,7 +27,8 @@ spaces (e.g. `C:/XephyGuard`, not `Program Files`). In `winsw/` files it also re
 | `@@PYTHON@@` | venv with the wheelhouse `@@PROGRAM_DIR@@/venv/bin/python` |
 | `@@PHP_UPSTREAM@@`, `@@REVERB_PORT@@` | `unix:/run/xephyguard/php-fpm.sock`, `8081` (Windows: `127.0.0.1:9000`) |
 | `@@PHP_CGI@@` (Windows) | bundled `php-cgi.exe`; `php.ini` sits beside it and `php.exe` (`@@PHP@@`) |
-| `@@ANALYSIS_DB_URL@@`, `@@INTERNAL_TOKEN@@` (Windows) | the `XG_DB_URL` / `XG_INTERNAL_TOKEN` values of Linux `analysis.env` |
+| `@@ANALYSIS_DB_URL@@`, `@@ANALYSIS_TOKEN@@` (Windows) | the `XG_DB_URL` / `XG_ANALYSIS_TOKEN` values of Linux `analysis.env` |
+| `@@INTERNAL_TOKEN@@` (Windows) | the `XG_INTERNAL_TOKEN` value of Linux `proxy.env` |
 | `@@CCC_IP@@`, `@@LAB_NAME@@` (Windows) | `XG_CCC_IP`, `XG_LAB_NAME` from `.env` |
 
 Windows services (WinSW has no env file, no sandbox): the installer sets each service's logon to its virtual account

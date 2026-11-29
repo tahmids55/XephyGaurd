@@ -17,7 +17,7 @@ class NativeServicesTest extends TestCase
     private string $dir;
 
     private array $env = ['DB_USERNAME' => 'xephyguard', 'DB_PASSWORD' => 'ab12', 'DB_DATABASE' => 'xephyguard',
-        'XG_INTERNAL_TOKEN' => 'cd34', 'XG_CCC_IP' => '192.168.10.1', 'XG_LAB_NAME' => 'CSE Lab 3'];
+        'XG_INTERNAL_TOKEN' => 'cd34', 'XG_ANALYSIS_TOKEN' => 'ef56', 'XG_CCC_IP' => '192.168.10.1', 'XG_LAB_NAME' => 'CSE Lab 3'];
 
     protected function setUp(): void
     {
@@ -67,9 +67,14 @@ class NativeServicesTest extends TestCase
         }
         $this->assertStringContainsString("ExecStart=/opt/xephyguard/venv/bin/python -m xg_analysis serve\n",
             (string) file_get_contents($this->dir.'/units/xephyguard-analysis.service'));
-        $this->assertSame("XG_DB_URL=mysql://xephyguard:ab12@127.0.0.1:3306/xephyguard\nXG_INTERNAL_TOKEN=cd34\n",
+        $this->assertSame("XG_DB_URL=mysql://xephyguard:ab12@127.0.0.1:3306/xephyguard\nXG_ANALYSIS_TOKEN=ef56\n",
             file_get_contents("$data/analysis.env"));
         $this->assertSame('0600', substr(sprintf('%o', fileperms("$data/analysis.env")), -4));
+        // the proxy gets only the internal token (I-PROXY-13), analysis never sees it (I-ANALYSIS-17)
+        $this->assertSame("XG_INTERNAL_TOKEN=cd34\n", file_get_contents("$data/proxy.env"));
+        $this->assertSame('0600', substr(sprintf('%o', fileperms("$data/proxy.env")), -4));
+        $this->assertStringContainsString("EnvironmentFile=$data/proxy.env\n",
+            (string) file_get_contents($this->dir.'/units/xephyguard-proxy.service'));
         Process::assertRan(fn ($p) => $p->command === ['systemctl', 'daemon-reload']);
         Process::assertRan(fn ($p) => array_slice($p->command, 0, 3) === ['systemctl', 'enable', '--quiet'] && count($p->command) === 12);
     }
@@ -87,6 +92,12 @@ class NativeServicesTest extends TestCase
         $this->assertSame('C:/XephyGuard/python/python.exe', (string) $xml->executable);
         $this->assertSame('CSE Lab 3', (string) $xml->xpath('env[@name="XG_LAB_NAME"]')[0]['value']);
         $this->assertFileDoesNotExist("$data/analysis.env");
+        $this->assertFileDoesNotExist("$data/proxy.env");
+        $proxy = simplexml_load_file("$data/services/xephyguard-proxy.xml");
+        $this->assertSame('cd34', (string) $proxy->xpath('env[@name="XG_INTERNAL_TOKEN"]')[0]['value']);
+        $analysis = simplexml_load_file("$data/services/xephyguard-analysis.xml");
+        $this->assertSame('ef56', (string) $analysis->xpath('env[@name="XG_ANALYSIS_TOKEN"]')[0]['value']);
+        $this->assertSame([], $analysis->xpath('env[@name="XG_INTERNAL_TOKEN"]'));
         $this->assertStringContainsString('upstream php    { server 127.0.0.1:9000; }', (string) file_get_contents("$data/nginx/nginx.conf"));
         Process::assertRan(fn ($p) => $p->command === ["$data/services/xephyguard-mysql.exe", 'install']);
         Process::assertRan(fn ($p) => $p->command === ['sc.exe', 'config', 'xephyguard-mysql', 'obj=', 'NT SERVICE\\xephyguard-mysql']);
