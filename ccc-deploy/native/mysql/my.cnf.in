@@ -1,0 +1,28 @@
+# XephyGuard native CCC MySQL 8.4 (bundled tarball/zip, same file on Linux and Windows).
+# Template: `xephyguard:install` renders it to @@DATA_DIR@@/mysql.cnf (outside the datadir, which must start empty
+# for `mysqld --initialize-insecure`) and the xephyguard-mysql service runs `mysqld --defaults-file=<that file>`.
+# Same server settings as the Docker mysql service (ccc-deploy/docker-compose.yml); keep both in sync.
+# Placeholders (same renderer rules as nginx.conf.in; forward slashes on Windows too):
+#   @@MYSQL_DIR@@  unpacked MySQL 8.4 (bin/, lib/, share/), read-only
+#   @@DATA_DIR@@   data dir: mysql/ is the datadir, logs/ holds the error log
+# `socket` only names a pipe on Windows (named pipes and shared memory stay off there).
+
+[mysqld]
+basedir=@@MYSQL_DIR@@
+datadir=@@DATA_DIR@@/mysql
+socket=@@DATA_DIR@@/mysql/mysqld.sock
+pid-file=@@DATA_DIR@@/mysql/mysqld.pid
+log-error=@@DATA_DIR@@/logs/mysql-error.log
+bind-address=127.0.0.1
+port=3306
+mysqlx=OFF
+skip-name-resolve
+# No server-side file import/export and no LOAD DATA LOCAL.
+secure-file-priv=NULL
+local-infile=0
+character-set-server=utf8mb4
+collation-server=utf8mb4_0900_ai_ci
+innodb_buffer_pool_size=512M
+
+[client]
+socket=@@DATA_DIR@@/mysql/mysqld.sock

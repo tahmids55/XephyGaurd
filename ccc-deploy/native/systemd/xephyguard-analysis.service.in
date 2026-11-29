@@ -1,0 +1,23 @@
+# XephyGuard native CCC (Linux), rendered by `xephyguard:install`; placeholders: ccc-deploy/native/README.md
+[Unit]
+Description=XephyGuard CCC: behavioral scoring (127.0.0.1:8090)
+After=network.target xephyguard-mysql.service
+Wants=xephyguard-mysql.service
+[Service]
+Type=exec
+ExecStart=@@PYTHON@@ -m xg_analysis serve
+# XG_DB_URL + XG_INTERNAL_TOKEN only (0600, written by the installer); not the whole .env.
+EnvironmentFile=@@DATA_DIR@@/analysis.env
+WorkingDirectory=@@PROGRAM_DIR@@/analysis
+Restart=on-failure
+RestartSec=2
+User=@@SERVICE_USER@@
+Group=@@SERVICE_USER@@
+CapabilityBoundingSet=
+ReadWritePaths=@@DATA_DIR@@/logs
+InaccessiblePaths=-@@DATA_DIR@@/.env -@@DATA_DIR@@/ca/ca.key
+# Loopback only: no LAN traffic in or out, even if the program binds 0.0.0.0.
+IPAddressDeny=any
+IPAddressAllow=localhost
+[Install]
+WantedBy=multi-user.target
