@@ -1170,11 +1170,15 @@ Defined in `server/routes/console.php`.
   plus that generator in one process (`proxy.json` 0600); exits 1 unless `<data-dir>/mitmproxy/mitmproxy-ca.pem`
   holds the lab CA key + certificate. The installer does not create that file or register the service yet. Launcher:
   unit-tested with a stand-in mitmdump only, never run with real mitmproxy or on Windows.
+  `ccc-deploy/native/nginx/nginx.conf.in` + `xg-php.conf.in`: native nginx (same :80/:443/:8443 mTLS/127.0.0.1:8000
+  rules as Docker, loopback upstreams, client `X-SSL-*`/fingerprint headers emptied, temp + logs in the data dir,
+  `/screen-gw/` 404 since there is no native screen gateway). Not rendered by the installer yet.
 - **Test:** 1. `php artisan test --filter=PreflightTest` (8 tests, stub host) and `--filter=HostProbeParseTest` (2).
   2. `--filter=InstallEnvTest` (6 tests, temp dir). 3. `--filter=InstallStepsTest` (5 tests, SQLite, temp dir).
   4. `--filter=InstallLogTest` (3 tests: log masking + 0600, fix messages).
   5. `python3 -m pytest -q proxy/tests -k "default_paths or native"` (4 tests).
   6. `python3 -m pytest -q proxy/tests/test_launcher.py` (8 tests, temp dir, no mitmproxy needed).
+  7. Render the nginx templates with sed into a temp dir with a self-signed cert, then `nginx -t -c` as a non-root user.
 
 ---
 
