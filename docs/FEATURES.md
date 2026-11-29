@@ -1178,13 +1178,19 @@ Defined in `server/routes/console.php`.
   read-only system, no capabilities except `CAP_NET_BIND_SERVICE` for nginx, `@system-service` syscalls, mysql/reverb/
   analysis localhost-only by `IPAddressDeny`, `.env` + CA key hidden from services that do not need them);
   placeholders in `ccc-deploy/native/README.md`. Checked with `systemd-analyze verify`/`security --offline` and
-  `php-fpm -t` only; never started; not rendered by the installer yet.
+  `php-fpm -t` only; never started.
   Windows: 9 WinSW 2.x service files `ccc-deploy/native/winsw/xephyguard-*.xml.in` (same commands; php-cgi on
   127.0.0.1:9000; per-service `NT SERVICE\` logon and ACLs set by the installer; env values inline, analysis XML holds
-  its two secrets). Checked with `xmllint` and a sample render only; never run on Windows; not rendered yet.
+  its two secrets). Checked with `xmllint` and a sample render only; never run on Windows.
+  Install step `services` (first step) renders all of them from `<program-dir>/ccc-deploy/native/` (configs into the
+  data dir, Linux `analysis.env` 0600) and registers + enables the services without starting them: Linux writes
+  `/etc/systemd/system/` + `systemctl daemon-reload` / `enable`; Windows copies `<program-dir>/winsw/WinSW-x64.exe` per
+  service, `install` if `sc.exe query` fails, then `sc.exe config obj= NT SERVICE\<id>`. Windows services load `.env`
+  via `XG_ENV_DIR` (`bootstrap/app.php`). systemctl / sc.exe / WinSW faked in tests; never run for real.
 - **Test:** 1. `php artisan test --filter=PreflightTest` (8 tests, stub host) and `--filter=HostProbeParseTest` (2).
   2. `--filter=InstallEnvTest` (6 tests, temp dir). 3. `--filter=InstallStepsTest` (5 tests, SQLite, temp dir).
   4. `--filter=InstallLogTest` (3 tests: log masking + 0600, fix messages).
+  6. `--filter=NativeServicesTest` (3 tests: render rules, Linux + Windows registration with faked commands).
   5. `python3 -m pytest -q proxy/tests -k "default_paths or native"` (4 tests).
   6. `python3 -m pytest -q proxy/tests/test_launcher.py` (8 tests, temp dir, no mitmproxy needed).
   7. Render the nginx templates with sed into a temp dir with a self-signed cert, then `nginx -t -c` as a non-root user.

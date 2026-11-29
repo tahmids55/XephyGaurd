@@ -1,6 +1,7 @@
 # Native CCC templates (no Docker, proxy_only; DECISIONS #33)
 
-`xephyguard:install` renders these files (plan step 3.4). It replaces every `@@NAME@@` and refuses values with
+`xephyguard:install` (step `services`) renders these files from `<program-dir>/ccc-deploy/native/`
+(`server/app/Services/Setup/NativeTemplates.php`). It replaces every `@@NAME@@` and refuses values with
 `; { } " ' $ #`, spaces or newlines. Paths use forward slashes on Windows too, so the Windows program dir has no
 spaces (e.g. `C:/XephyGuard`, not `Program Files`). In `winsw/` files it also refuses `& < > %` (XML, WinSW expands
 `%VAR%`); there only `@@LAB_NAME@@` may contain spaces.

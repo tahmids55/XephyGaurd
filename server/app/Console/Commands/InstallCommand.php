@@ -8,7 +8,11 @@ use App\Services\Setup\InstallFix;
 use App\Services\Setup\InstallLog;
 use App\Services\Setup\InstallState;
 use App\Services\Setup\MysqlProvisioner;
+use App\Services\Setup\NativeTemplates;
 use App\Services\Setup\Preflight;
+use App\Services\Setup\ServiceManager;
+use App\Services\Setup\SystemdServiceManager;
+use App\Services\Setup\WinswServiceManager;
 use Dotenv\Dotenv;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
@@ -17,7 +21,8 @@ use Illuminate\Support\Facades\Facade;
 use InvalidArgumentException;
 
 /**
- * Native CCC install (DECISIONS #33). Part 1: data-folder `.env` with random secrets. Part 2: MySQL database + user,
+ * Native CCC install (DECISIONS #33). Part 1: data-folder `.env` with random secrets. Part 2: render ccc-deploy/native/
+ * configs + register and enable the 9 services (not started), MySQL database + user,
  * migrate, proxy_only settings, CA + server cert, bootstrap. Safe to re-run: finished steps are recorded in
  * `{data_dir}/install-state.json` and skipped, so a failed run resumes where it stopped. Every run appends to
  * `{data_dir}/install.log` (0600, secrets masked) with a plain-English fix for each error.
@@ -26,6 +31,7 @@ class InstallCommand extends Command
 {
     protected $signature = 'xephyguard:install
         {--data-dir= : data folder (default /var/lib/xephyguard or C:\ProgramData\XephyGuard)}
+        {--program-dir= : read-only program folder with server/, ccc-deploy/native/ (default: parent of the Laravel app)}
         {--ccc-ip= : this PC\'s fixed IP on the lab network}
         {--lab-subnet= : lab network, e.g. 192.168.10.0/24}
         {--lab-name=Computer Lab}
@@ -80,6 +86,12 @@ class InstallCommand extends Command
         $this->log->maskFrom($e);
         $step = 'setup';
         $steps = [
+            'services' => function () use ($dataDir, $e) {
+                $p = (string) ($this->option('program-dir') ?: dirname(base_path()));
+                $m = $this->services($p, $dataDir);
+
+                return NativeTemplates::install($m, $p.'/ccc-deploy/native', NativeTemplates::values($m->kind(), $p, $dataDir, $e));
+            },
             'database' => fn () => ($e['DB_CONNECTION'] ?? '') === 'mysql' ? MysqlProvisioner::run($e) : 'not MySQL; skipped',
             'migrate' => fn () => $this->sub('migrate', ['--force' => true]),
             'proxy_only' => function () use ($e) {
@@ -147,6 +159,16 @@ class InstallCommand extends Command
         app()->forgetInstance('encrypter');
         Facade::clearResolvedInstance('encrypter');
         Cache::setDefaultDriver('array');   // the cache table does not exist before migrate
+    }
+
+    private function services(string $programDir, string $dataDir): ServiceManager
+    {
+        if ($this->laravel->bound(ServiceManager::class)) {
+            return $this->laravel->make(ServiceManager::class);
+        }
+
+        return PHP_OS_FAMILY === 'Windows' ? new WinswServiceManager($programDir.'/winsw/WinSW-x64.exe', $dataDir.'/services')
+            : new SystemdServiceManager;
     }
 
     private function sub(string $command, array $args = []): string
