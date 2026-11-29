@@ -168,3 +168,35 @@ def test_apply_skips_nft_in_proxy_only_or_without_table(state_file, tmp_path, mo
     monkeypatch.setattr(generate.subprocess, "run", lambda cmd, **kw: (calls.append(cmd) or Res(0)))
     generate.apply(out, changed, network_mode="gateway")
     assert ["nft", "-f", str(out / "sets.nft")] in calls
+
+
+def test_default_paths_come_from_env(state_file, tmp_path, monkeypatch):
+    monkeypatch.delenv("XG_NET_STATE", raising=False)
+    assert generate.default_state_path().as_posix() == "/var/lib/xephyguard/net/state.json"
+    monkeypatch.setenv("XG_NET_STATE", "  ")
+    assert generate.default_state_path().as_posix() == "/var/lib/xephyguard/net/state.json"
+
+    state = tmp_path / "data dir" / "net" / "state.json"
+    state.parent.mkdir(parents=True)
+    state.write_text(state_file.read_text())
+    monkeypatch.setenv("XG_NET_STATE", str(state))
+    assert generate.main([]) == 0
+    assert (state.parent / "proxy.json").exists()
+
+    # explicit arguments still win over the environment
+    assert generate.main(["--state", str(state_file), "--out", str(tmp_path / "explicit")]) == 0
+    assert (tmp_path / "explicit" / "proxy.json").exists()
+
+
+@pytest.mark.parametrize("mode", ["proxy_only", "gateway", None])
+def test_native_never_calls_nft_or_unbound(state_dict, tmp_path, monkeypatch, mode):
+    def forbidden(*args, **kwargs):
+        raise AssertionError(f"native mode ran a command: {args}")
+
+    monkeypatch.setattr(generate.subprocess, "run", forbidden)
+    if mode:
+        state_dict["network_mode"] = mode
+    state = tmp_path / "state.json"
+    state.write_text(json.dumps(state_dict))
+    assert generate.main(["--state", str(state), "--apply", "--native"]) == 0
+    assert (tmp_path / "proxy.json").exists()

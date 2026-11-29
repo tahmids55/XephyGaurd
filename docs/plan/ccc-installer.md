@@ -48,7 +48,7 @@ Gateway mode is not offered (code stays, untouched). The Docker `install.sh` pat
 - [x] 1.5 `install.log` + error messages with fixes; commands into docs/DEVELOPMENT.md.
 
 ### Phase 2: proxy/ (Sonnet)
-- [ ] 2.1 xg_netpolicy: data dir from env (default unchanged); native proxy_only skips Unbound/nft calls; tests.
+- [x] 2.1 xg_netpolicy: data dir from env (default unchanged); native proxy_only skips Unbound/nft calls; tests.
 - [ ] 2.2 cross-platform launcher for mitmdump `regular@0.0.0.0:8080` (replaces proxy-entrypoint.sh in native mode); tests.
 
 ### Phase 3: native configs, ccc-deploy/native/ (Opus for 3.1)
