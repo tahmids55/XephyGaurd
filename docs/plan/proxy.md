@@ -10,7 +10,7 @@ Steps that touch `xephyguard.nft` or `unbound.conf` are "config-checked only" un
 
 ## Phase 1: Critical/High security and bugs
 - [x] Step 1: `server_connect` refuses loopback, link-local, CCC-own addresses and non-80/443 ports for every client (fixes I-PROXY-1; touches F64, F67, F68, F70)
-- [ ] Step 2: Unbound remote control on a unix socket (0660) or cert-protected; keys only in the netpolicy container (fixes I-PROXY-2; touches F65) [CROSS: ccc-deploy compose volumes]
+- [x] Step 2: Unbound remote control on a unix socket (0660) or cert-protected; keys only in the netpolicy container (fixes I-PROXY-2; touches F65) [CROSS: ccc-deploy compose volumes]
 - [ ] Step 3: `input` chain: drop proxy/DNS/other ports arriving on `@WAN_IF@`, accept established and required ports only (fixes I-PROXY-3; touches F66) [CROSS: ccc-deploy I-CCC-4 covers `proxy_only` mode]
 - [ ] Step 4: Put isolated/test drops before `ct state established,related accept`; flush conntrack (`conntrack -D -s <ip>`) for IPs added to test/isolated sets (fixes I-PROXY-4; touches F66, F65)
 - [ ] Step 5: Re-apply `sets.nft` on startup and on nftables reload even if file content is unchanged (fixes I-PROXY-5; touches F66)
