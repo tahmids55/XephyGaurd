@@ -7,8 +7,11 @@ namespace App\Services;
 use App\Models\Pc;
 use App\Models\Setting;
 use App\Models\SignatureVersion;
+use App\Models\User;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 
 /**
@@ -18,6 +21,9 @@ use Illuminate\Support\Str;
  */
 class HealthChecks
 {
+    /** Cache key the scheduler refreshes every minute (routes/console.php `xg-heartbeat`). */
+    public const HEARTBEAT_KEY = 'xg:scheduler_heartbeat';
+
     /** @var Collection<int, Pc>|null */
     private ?Collection $pcs = null;
 
@@ -44,7 +50,7 @@ class HealthChecks
             $r[] = ['check' => $check, 'ok' => $ok, 'level' => $ok ? 'ok' : $level, 'detail' => $detail, 'fix' => $ok ? '' : $fix];
         };
 
-        $add('Database', 'Check the mysql container: docker compose ps mysql', 'error', function () {
+        $add('Database', $this->hint('mysql', 'Check the mysql container: docker compose ps mysql'), 'error', function () {
             DB::select('select 1');
 
             return [true, 'Connected to '.DB::connection()->getDriverName()];
@@ -61,50 +67,67 @@ class HealthChecks
                 'Plan a CA rotation and re-install the CA on lab PCs', 'warning'];
         });
 
+        if (DIRECTORY_SEPARATOR === '/') {   // Windows ACLs are checked by the installer adapter
+            $add('CA key permissions', 'Run: chmod 600 <data folder>/ca/ca.key (only the CCC service user may read it)', 'error', function () {
+                $ca = CertificateAuthority::fromConfig();
+                if (! $ca->exists()) {
+                    return [true, 'No CA yet'];
+                }
+                clearstatcache(true, $ca->keyPath());
+                $mode = fileperms($ca->keyPath()) & 0777;
+
+                return [($mode & 0077) === 0, sprintf('ca.key mode %04o', $mode),
+                    'Run: chmod 600 '.$ca->keyPath().' (only the CCC service user may read it)'];
+            });
+        }
+
         $add('Detection signatures', 'Open Signatures and press "Publish", or run php artisan xephyguard:signatures:publish', 'error', function () {
             $sig = SignatureVersion::active();
 
             return [(bool) $sig, $sig ? "Active version {$sig->version}" : 'No signature bundle published'];
         });
 
-        $add('Network policy file', 'Run php artisan xephyguard:net:write and check the netpolicy container logs', 'error', function () {
+        $add('Network policy file', $this->hint('proxy', 'Run php artisan xephyguard:net:write and check the netpolicy container logs'), 'error', function () {
             $state = (string) config('xephyguard.net_state_path');
             $fresh = is_file($state);
 
             return [$fresh, $fresh ? 'Written '.date('Y-m-d H:i:s', (int) filemtime($state)) : "Missing: $state"];
         });
 
-        $add('Proxy reachable', 'docker compose logs proxy', 'warning', function () {
+        $add('Proxy reachable', $this->hint('proxy', 'docker compose logs proxy'), 'warning', function () {
             $ok = $this->tcp(Setting::get('ccc_ip'), (int) config('xephyguard.proxy_port'));
 
             return [$ok, $ok ? 'Transparent proxy is listening' : 'Nothing listens on the proxy port'];
         });
 
-        $add('Lab DNS resolver', 'docker compose logs dns; make sure systemd-resolved does not hold port 53 (install.sh disables its stub listener)', 'warning', function () {
-            $ok = $this->tcp(Setting::get('ccc_ip'), 53);
+        // The native install has no lab DNS resolver and no gateway firewall (proxy_only, DECISIONS #34).
+        if (! config('xephyguard.native')) {
+            $add('Lab DNS resolver', 'docker compose logs dns; make sure systemd-resolved does not hold port 53 (install.sh disables its stub listener)', 'warning', function () {
+                $ok = $this->tcp(Setting::get('ccc_ip'), 53);
 
-            return [$ok, $ok ? 'Resolver answers on port 53' : 'Resolver not reachable on port 53'];
-        });
+                return [$ok, $ok ? 'Resolver answers on port 53' : 'Resolver not reachable on port 53'];
+            });
 
-        $add('Gateway firewall sets', 'docker compose logs netpolicy; check the gateway ruleset with: nft list table inet xephyguard', 'error', function () {
-            $h = $this->readJson($this->netHealthPath());
-            if ($h === null) {
-                return [false, 'No health.json from netpolicy yet', 'docker compose logs netpolicy', 'warning'];
-            }
-            $at = is_string($h['nft_checked_at'] ?? null) ? ' (checked '.$h['nft_checked_at'].')' : '';
-            if (($h['nft_ok'] ?? null) === false) {
-                $since = is_string($h['nft_failed_since'] ?? null) ? ' since '.$h['nft_failed_since'] : '';
+            $add('Gateway firewall sets', 'docker compose logs netpolicy; check the gateway ruleset with: nft list table inet xephyguard', 'error', function () {
+                $h = $this->readJson($this->netHealthPath());
+                if ($h === null) {
+                    return [false, 'No health.json from netpolicy yet', 'docker compose logs netpolicy', 'warning'];
+                }
+                $at = is_string($h['nft_checked_at'] ?? null) ? ' (checked '.$h['nft_checked_at'].')' : '';
+                if (($h['nft_ok'] ?? null) === false) {
+                    $since = is_string($h['nft_failed_since'] ?? null) ? ' since '.$h['nft_failed_since'] : '';
 
-                return [false, "Loading the firewall sets fails{$since}: ".Str::limit((string) ($h['nft_error'] ?? 'no message'), 200)];
-            }
-            if (($h['nft_ok'] ?? null) === true) {
-                return [true, 'Firewall sets loaded'.$at];
-            }
+                    return [false, "Loading the firewall sets fails{$since}: ".Str::limit((string) ($h['nft_error'] ?? 'no message'), 200)];
+                }
+                if (($h['nft_ok'] ?? null) === true) {
+                    return [true, 'Firewall sets loaded'.$at];
+                }
 
-            return [true, 'Not used: '.Str::limit((string) ($h['nft_skipped'] ?? 'not loaded'), 100).$at];
-        });
+                return [true, 'Not used: '.Str::limit((string) ($h['nft_skipped'] ?? 'not loaded'), 100).$at];
+            });
+        }
 
-        $add('Proxy event delivery', 'docker compose logs proxy; check the CCC answers on /api/internal/net-events', 'warning', function () {
+        $add('Proxy event delivery', $this->hint('proxy', 'docker compose logs proxy; check the CCC answers on /api/internal/net-events'), 'warning', function () {
             $s = $this->readJson($this->proxyStatsPath());
             if ($s === null) {
                 return [false, 'No proxy-stats.json from the proxy yet'];
@@ -128,17 +151,63 @@ class HealthChecks
             return [$gb > 5, "$gb GB free"];
         });
 
-        $add('Analysis service', 'docker compose logs analysis', 'warning', function () {
+        $add('Analysis service', $this->hint('analysis', 'docker compose logs analysis'), 'warning', function () {
             $ok = app(AnalysisClient::class)->health();
 
             return [$ok, $ok ? 'Behavioral scoring service answers' : 'Behavioral scoring service does not answer'];
         });
 
-        $add('Background jobs', 'docker compose logs worker', 'warning', function () {
+        $add('Background jobs', $this->hint('queue', 'docker compose logs worker'), 'warning', function () {
             $backlog = DB::table('jobs')->count();
 
             return [$backlog < 100, "$backlog queued jobs"];
         });
+
+        $add('Queue worker', $this->hint('queue', 'Start the queue worker service (Docker: docker compose logs worker)'), 'warning', function () {
+            $oldest = DB::table('jobs')->min('available_at');
+            $stuck = $oldest !== null && now()->getTimestamp() - (int) $oldest > 300;
+
+            return [! $stuck, $stuck ? 'A job has waited more than 5 minutes: the worker is not running' : 'No job waiting more than 5 minutes'];
+        });
+
+        $add('Scheduler', $this->hint('scheduler', 'Start the scheduler service (Docker: docker compose logs scheduler)'), 'warning', function () {
+            $beat = Cache::get(self::HEARTBEAT_KEY);
+            $age = $beat === null ? null : now()->getTimestamp() - (int) $beat;
+
+            return [$age !== null && $age < 180, $age === null ? 'No scheduler heartbeat recorded' : "Last heartbeat $age s ago"];
+        });
+
+        $add('Live updates (Reverb)', $this->hint('reverb', 'Start the reverb service (Docker: docker compose logs reverb)'), 'warning', function () {
+            $host = (string) config('reverb.servers.reverb.host');
+            $host = in_array($host, ['', '0.0.0.0', '::'], true) ? '127.0.0.1' : $host;
+            $port = (int) config('reverb.servers.reverb.port');
+            $ok = $this->tcp($host, $port);
+
+            return [$ok, $ok ? "Listening on $host:$port" : "Nothing listens on $host:$port"];
+        });
+
+        if (Setting::get('network_mode', config('xephyguard.network_mode')) === 'proxy_only') {
+            $add('Proxy auto-config (PAC)', 'Check nginx serves /proxy.pac on port 80 and the CCC IP in Settings', 'warning', function () {
+                $ip = Setting::get('ccc_ip');
+                $ok = is_string($ip) && $ip !== '' && str_contains($this->httpBody("http://$ip/proxy.pac"), 'FindProxyForURL');
+
+                return [$ok, $ok ? "Served at http://$ip/proxy.pac" : "http://$ip/proxy.pac does not return a PAC file",
+                    User::query()->where('role', 'admin')->exists() ? null
+                        : 'Create the admin account first (https://127.0.0.1/setup on the CCC); until then every page redirects there'];
+            });
+        }
+
+        $ca = CertificateAuthority::fromConfig();
+        if ($ca->exists()) {   // without a CA the "Lab certificate authority" row already says so
+            $add('Agent endpoint (mTLS)', 'Check nginx listens on the agent port with the server certificate issued by the lab CA', 'warning', function () use ($ca) {
+                $ip = Setting::get('ccc_ip');
+                $port = (int) config('xephyguard.agent_port');
+                $err = $this->tls13Handshake(is_string($ip) ? $ip : null, $port, $ca->certPath());
+
+                return [$err === null, $err === null ? "TLS 1.3 on $ip:$port, server certificate signed by the lab CA" : "$ip:$port: $err",
+                    'Check nginx listens on :'.$port.' with the server certificate issued by the lab CA'];
+            });
+        }
 
         $add('Lab PCs reporting', 'Check those PCs are powered on and the agent service is running', 'warning', function () {
             $silent = Pc::query()->active()->where('last_seen_at', '<', now()->subMinutes(10))->count();
@@ -196,6 +265,47 @@ class HealthChecks
     public function proxyStatsPath(): string
     {
         return (string) config('xephyguard.proxy_stats_path');
+    }
+
+    /** The Docker fix text, or for a native install where that service logs. */
+    private function hint(string $service, string $docker): string
+    {
+        if (! config('xephyguard.native')) {
+            return $docker;
+        }
+
+        return PHP_OS_FAMILY === 'Windows' ? "Check the xephyguard-$service service and its log in the data folder"
+            : "Check the service: sudo journalctl -u xephyguard-$service -n 50";
+    }
+
+    private function httpBody(string $url): string
+    {
+        try {
+            $res = Http::timeout(3)->get($url);
+
+            return $res->ok() ? $res->body() : '';
+        } catch (\Throwable) {
+            return '';
+        }
+    }
+
+    /** Server-auth handshake only (no client cert): TLS 1.3, chain to the lab CA, IP/name match. Null = ok. */
+    private function tls13Handshake(?string $host, int $port, string $caFile): ?string
+    {
+        if (! $host) {
+            return 'CCC IP is not set';
+        }
+        $ctx = stream_context_create(['ssl' => ['cafile' => $caFile, 'verify_peer' => true, 'verify_peer_name' => true,
+            'peer_name' => $host, 'allow_self_signed' => false, 'crypto_method' => STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT]]);
+        $target = str_contains($host, ':') ? "[$host]" : $host;
+        $s = @stream_socket_client("tls://$target:$port", $errno, $errstr, 3.0, STREAM_CLIENT_CONNECT, $ctx);
+        if (! $s) {
+            return $errstr !== '' ? $errstr : 'TLS handshake failed';
+        }
+        $proto = stream_get_meta_data($s)['crypto']['protocol'] ?? '';
+        fclose($s);
+
+        return $proto === 'TLSv1.3' ? null : "negotiated $proto, expected TLSv1.3";
     }
 
     /** @return array<string, mixed>|null the decoded JSON object, or null when missing, unreadable or not an object */

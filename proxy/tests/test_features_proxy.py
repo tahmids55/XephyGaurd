@@ -7,7 +7,6 @@ import pytest
 from xg_netpolicy import generate
 from xg_netpolicy.domains import DomainSet, PathRules, normalize_domain, parse_list
 from xg_netpolicy.proxy_logic import PolicyCache
-from xg_netpolicy.state import State
 
 
 @pytest.fixture

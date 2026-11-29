@@ -41,7 +41,7 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 16. [Public pages](#16-public-pages) — F98–F102
 17. [Admin: health, settings, audit](#17-admin-health-settings-audit) — F103–F106
 18. [Background jobs](#18-background-jobs) — F107–F111
-19. [Packaging and deployment tools](#19-packaging-and-deployment-tools) — F112–F118
+19. [Packaging and deployment tools](#19-packaging-and-deployment-tools) — F112–F118, F124
 20. [Evaluation tools](#20-evaluation-tools) — F119–F122
 - [Environment variables](#environment-variables)
 - [Config options](#config-options)
@@ -96,19 +96,23 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 - **Test:** 1. `php artisan xephyguard:ca:init --server-ip=127.0.0.1`. 2. `curl -s localhost:8000/ca.crt | openssl x509 -noout -subject -fingerprint -sha256`.
 
 ### F4. CCC doctor (self-check)
-- **What:** checks the CCC (DB, CA, signatures, network state file, proxy and DNS ports, gateway firewall sets,
-  proxy event delivery, disk, analysis service, job backlog, PCs reporting, agent certificates, PC clocks) and explains problems
+- **What:** checks the CCC (DB, CA + key mode, signatures, network state file, proxy and DNS ports, gateway firewall sets,
+  proxy event delivery, disk, analysis service, job backlog, queue worker, scheduler, Reverb, PAC, mTLS :8443, PCs reporting, agent certificates, PC clocks) and explains problems
   in plain language. "Gateway firewall sets" reads netpolicy's `health.json` next to state.json (`XG_NET_HEALTH`; error while
   `nft -f` fails, with nft's message and since when); "Proxy event delivery" reads the proxy's `proxy-stats.json`
   (`XG_PROXY_STATS`, default `storage/logs/proxy/`, host `/var/log/xephyguard/proxy`; warning when events were lost or refused
-  or the counters are older than 5 minutes). Both are read-only, counts only (S-63, `sidecar_health_and_proxy_counters_are_shown`). Reverb and the other containers are checked only by `xephyguard-ccc doctor`.
+  or the counters are older than 5 minutes). Both are read-only, counts only (S-63, `sidecar_health_and_proxy_counters_are_shown`). The other containers are checked only by `xephyguard-ccc doctor`.
 - **Trigger:** `php artisan xephyguard:doctor [--json]`; `xephyguard-ccc doctor` (F113); shown on the
   Health page (F103) with the same rows (S-55).
 - **Code:** `S/Console/Commands/DoctorCommand.php`, `S/Services/HealthChecks.php::run`.
 - **In/out/side effects:** read-only checks; prints a list or JSON (`check`, `ok`, `level`, `detail`,
   `fix`); exit 1 when any row is `error`. A check that throws becomes an `error` row ("Check could not
   run") and the rest still run.
-- **Status:** working (`HealthChecksTest`).
+- **Status:** working (`HealthChecksTest`, `DoctorChecksTest`). Also checks: CA key mode 0600 (error; POSIX only, Windows ACLs
+  later), queue worker (job waiting > 5 min), scheduler heartbeat (`xg-heartbeat` every minute, stale > 3 min),
+  Reverb port, PAC on `http://<ccc_ip>/proxy.pac` (proxy_only only), TLS 1.3 handshake to `:8443` with the server
+  cert checked against the lab CA (no client cert sent; run by hand against `openssl s_server`, not against nginx).
+  Native install (`XG_NATIVE`): no lab DNS or gateway firewall rows, fix texts name the systemd services.
 - **Test:** 1. `php artisan xephyguard:doctor`. 2. Stop the analysis service and run it again; it should report it.
 
 ### F5. Network state writer
@@ -767,6 +771,8 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 - **Code:** `proxy/xg_netpolicy/` (`generate.py`, `domains.py`, `state.py`), `proxy/dns/unbound.conf`,
   `ccc-deploy/docker/netpolicy-run.sh`.
 - **Status:** working (`generate_outputs`, `state_groups`, `domain_suffix_matching`).
+- **Remote control:** `unbound-control` only over the unix socket `/run/unbound.ctl` inside the netpolicy
+  container (0660); no TCP control port (`unbound_remote_control_is_unix_socket_only`, I-PROXY-2).
 - **Test:** 1. Start a Test session. 2. On the PC `nslookup chatgpt.com <ccc-ip>` is blocked.
 
 ### F66. nftables gateway rules
@@ -779,8 +785,11 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 ### F67. SNI blocking without decryption
 - **What:** the proxy closes TLS connections to blocked hosts from the ClientHello alone.
 - **Code:** `proxy/addons/xephyguard_addon.py::tls_clienthello`.
-- **Status:** working (`tls_clienthello_blocks_without_decryption`).
+- **Status:** working (`tls_clienthello_blocks_without_decryption`). For every client the proxy
+  also refuses upstream ports other than 80/443 and loopback, link-local and CCC-own addresses
+  (`server_connect`, `upstream_refusal`; names are resolved, checked and pinned).
 - **Test:** 1. In a Test session, `curl https://chatgpt.com` via the proxy fails at TLS.
+  2. From any PC, `curl -p -x http://<ccc>:8080 http://127.0.0.1:8953/` is refused.
 
 ### F68. Path rules and selective inspection
 - **What:** for chosen hosts (`inspect_hosts`, seeded from `data/network/proxy.yaml`, editable on `/settings`)
@@ -1338,6 +1347,64 @@ Defined in `server/routes/console.php`.
 - **Status:** unclear.
 - **Test:** 1. Read the script first; it may build and tag.
 
+### F124. Native CCC installer (no Docker) ⚠SEC
+- **What:** installs the CCC in `proxy_only` mode without Docker: preflight checks, `.env` with random
+  secrets, DB + migrate + CA + bootstrap, 9 native services, `doctor`; Linux `.deb`, then Windows `.exe`.
+  User CLI `xephyguard-server setup|doctor|backup|restore`. Gateway mode is not offered (DECISIONS #34).
+- **Code:** `server/app/Console/Commands/PreflightCommand.php`, `server/app/Services/Setup/` (Preflight, Linux/Windows
+  HostProbe, EnvWriter, InstallState, InstallLog, InstallFix, MysqlProvisioner), `server/app/Console/Commands/InstallCommand.php`,
+  `server/resources/setup/native.env`. `xephyguard:doctor` checks (F4). `ccc-deploy/native/`, `installers/linux-ccc/` (.deb build). Planned: `installers/windows-ccc/`.
+- **Status:** in progress (docs/plan/ccc-installer.md). `installers/linux-ccc/build-deb.sh` builds
+  `xephyguard-server_<ver>_amd64.deb` (pinned MySQL 8.4.13 + 53 wheels, `composer --no-dev`, built web assets, wrapper
+  `sudo xephyguard-server setup|doctor`; postinst only creates the `xephyguard` user). Built and its MySQL, Python and
+  artisan run from an extracted copy; never installed. `php artisan xephyguard:preflight [--data-dir=] [--json]` works
+  on Linux (read-only: admin, OS, 64-bit, RAM, disk, ports with owner, Docker/native install, DHCP warning; exit 1
+  on any error). Windows probe: not run. `php artisan xephyguard:install --ccc-ip= --lab-subnet= [--lab-name=]
+  [--timezone=] [--data-dir=]` part 1 writes `<data-dir>/.env` (0600, proxy_only, random secrets); re-run keeps every
+  existing value, only appends missing keys and fills empty secrets; never prints secrets; exit 2 on bad input.
+  `--env-only` stops there. Part 2 then runs `database` (MySQL db + user via root over 127.0.0.1; sets
+  DB_ROOT_PASSWORD on a fresh empty-root server), `migrate`, `proxy_only` (settings), `ca` (`ca:init`), `bootstrap`;
+  finished steps go to `<data-dir>/install-state.json` (0600) and are skipped next run; exit 1 on a failed step.
+  Each run appends to `<data-dir>/install.log` (0600, `.env` secrets masked): one line per step, and per error the
+  failed step plus a plain-English `Fix:` (MySQL down / wrong password / missing rights, unwritable data folder, CA).
+  MySQL step: not run against a real MySQL (SQL unit-tested only).
+  `python -m xg_netpolicy.generate` takes its paths from `XG_NET_STATE` when `--state`/`--out` are omitted (output
+  beside the state file); `--native` never calls nft or Unbound.
+  `python -m xg_netpolicy.launcher [--data-dir=]` is the native proxy service: mitmdump `regular@0.0.0.0:8080`
+  plus that generator in one process (`proxy.json` 0600); exits 1 unless `<data-dir>/mitmproxy/mitmproxy-ca.pem`
+  holds the lab CA key + certificate. The installer does not create that file or register the service yet. Launcher:
+  unit-tested with a stand-in mitmdump only, never run with real mitmproxy or on Windows.
+  `ccc-deploy/native/nginx/nginx.conf.in` + `xg-php.conf.in`: native nginx (same :80/:443/:8443 mTLS/127.0.0.1:8000
+  rules as Docker, loopback upstreams, client `X-SSL-*`/fingerprint headers emptied, temp + logs in the data dir,
+  `/screen-gw/` 404 since there is no native screen gateway). Not rendered by the installer yet.
+  `ccc-deploy/native/mysql/my.cnf.in` (MySQL 8.4, 127.0.0.1:3306 only, no X protocol, no file import/export),
+  `php/php-fpm.conf.in` and 9 systemd units `systemd/xephyguard-*.service.in` + shared hardening drop-in `xephyguard-.service.d/hardening.conf` (non-root service user,
+  read-only system, no capabilities except `CAP_NET_BIND_SERVICE` for nginx, `@system-service` syscalls, mysql/reverb/
+  analysis localhost-only by `IPAddressDeny`, `.env` + CA key hidden from services that do not need them);
+  placeholders in `ccc-deploy/native/README.md`. Checked with `systemd-analyze verify`/`security --offline` and
+  `php-fpm -t` only; never started.
+  Windows: 9 WinSW 2.x service files `ccc-deploy/native/winsw/xephyguard-*.xml.in` (same commands; php-cgi on
+  127.0.0.1:9000; per-service `NT SERVICE\` logon and ACLs set by the installer; env values inline, analysis XML holds
+  its two secrets). Checked with `xmllint` and a sample render only; never run on Windows.
+  Install step `services` (first step) renders all of them from `<program-dir>/ccc-deploy/native/` (configs into the
+  data dir, Linux `analysis.env` (DB URL, `XG_ANALYSIS_TOKEN`) and `proxy.env` (`XG_INTERNAL_TOKEN`) 0600) and registers + enables the services without starting them: Linux writes
+  `/etc/systemd/system/` + `systemctl daemon-reload` / `enable`; Windows copies `<program-dir>/winsw/WinSW-x64.exe` per
+  service, `install` if `sc.exe query` fails, then `sc.exe config obj= NT SERVICE\<id>`. Windows services load `.env`
+  via `XG_ENV_DIR` (`bootstrap/app.php`). Step `mysql` (MySQL only): creates the writable data folders and hands them to
+  the service user (Linux `chown -R -P`; Windows ACLs: plan 5.3), initializes an empty datadir once with
+  `--initialize-insecure --init-file` (temporary 0600 file, removed after) that sets DB_ROOT_PASSWORD on root@localhost
+  and a new root@127.0.0.1 (skip-name-resolve: TCP logins match only that one), starts xephyguard-mysql, waits 60 s
+  for :3306. Last step `start`: `mitmproxy/mitmproxy-ca.pem` (lab CA key + cert, 0600) + `mitmproxy-ca-cert.pem`,
+  then starts all 9 services (Windows `sc.exe start`, "already running" is fine). systemctl / sc.exe / WinSW / mysqld /
+  chown faked in tests; never run for real.
+- **Test:** 1. `php artisan test --filter=PreflightTest` (8 tests, stub host) and `--filter=HostProbeParseTest` (2).
+  2. `--filter=InstallEnvTest` (6 tests, temp dir). 3. `--filter=InstallStepsTest` (5 tests, SQLite, temp dir).
+  4. `--filter=InstallLogTest` (3 tests: log masking + 0600, fix messages).
+  6. `--filter=NativeServicesTest` (3 tests: render rules, Linux + Windows registration with faked commands).
+  5. `python3 -m pytest -q proxy/tests -k "default_paths or native"` (4 tests).
+  6. `python3 -m pytest -q proxy/tests/test_launcher.py` (8 tests, temp dir, no mitmproxy needed).
+  7. Render the nginx templates with sed into a temp dir with a self-signed cert, then `nginx -t -c` as a non-root user.
+
 ---
 
 ## 20. Evaluation tools
@@ -1409,7 +1476,7 @@ Defined in `server/routes/console.php`.
 | `XG_RETENTION_RAW_DAYS`, `XG_RETENTION_REPORT_DAYS` | 140, 1825 | initial retention |
 | `XG_CA_DIR` | storage/app/private/ca | CA files |
 | `XG_DATA_DIR` | ../data | signatures and blocklists |
-| `XG_NET_STATE` | storage/app/net/state.json | network state file |
+| `XG_NET_STATE` | storage/app/net/state.json | network state file; `xg_netpolicy` default (else /var/lib/xephyguard/net/state.json) |
 | `XG_DISCOVERY_PORT` | 47474 | UDP discovery |
 | `XG_ANALYSIS_URL` | http://analysis:8090 | scoring service |
 | `XG_INTERNAL_TOKEN` | — | proxy → CCC internal API |
@@ -1493,7 +1560,7 @@ pseudonymisation flag.
 | mitmproxy ≥ 11 | proxy | SNI blocking, selective inspection, Google rewrite |
 | Unbound | proxy | DNS sinkhole with per-PC views |
 | nftables | proxy, agent (Linux) | gateway rules, PC isolation |
-| pandas, numpy, scikit-learn, pyarrow, pymysql | analysis | scoring, Isolation Forest (pyarrow unused since analysis Step 13; drop in Step 27) |
+| pandas, numpy, scikit-learn, pymysql | analysis | scoring, Isolation Forest (pyarrow removed, ccc-installer step 0.2) |
 | Go: coder/websocket, golang-jwt/jwt v5 | screen gateway | WebSocket relay, JWT check |
 | SQLite3, nlohmann/json, toml++, Catch2 | agent | event queue, JSON, config, tests |
 | X11 (Xfixes, XShm, XDamage, XRandR), evdev, systemd, D-Bus | agent (Linux) | window, input, capture, service |

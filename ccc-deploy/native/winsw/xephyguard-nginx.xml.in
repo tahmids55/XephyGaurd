@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- XephyGuard native CCC (Windows, WinSW 2.x), rendered by xephyguard:install; placeholders: ccc-deploy/native/README.md.
+     Logon account: NT SERVICE\xephyguard-nginx (set by the installer), never LocalSystem. -->
+<service>
+  <id>xephyguard-nginx</id>
+  <name>XephyGuard CCC: nginx</name>
+  <description>nginx on :80, :443 and :8443 (mTLS)</description>
+  <!-- Prefix = data dir, so nginx's built-in logs/ and temp paths stay out of the read-only program dir. -->
+  <executable>@@NGINX@@</executable>
+  <arguments>-p @@DATA_DIR@@/ -c @@DATA_DIR@@/nginx/nginx.conf</arguments>
+  <stopexecutable>@@NGINX@@</stopexecutable>
+  <stoparguments>-p @@DATA_DIR@@/ -c @@DATA_DIR@@/nginx/nginx.conf -s quit</stoparguments>
+  <depend>xephyguard-php</depend>
+  <startmode>Automatic</startmode>
+  <onfailure action="restart" delay="2 sec"/>
+  <resetfailure>1 hour</resetfailure>
+  <stoptimeout>30 sec</stoptimeout>
+  <logpath>@@DATA_DIR@@/logs</logpath>
+  <log mode="roll-by-size"><sizeThreshold>10240</sizeThreshold><keepFiles>5</keepFiles></log>
+</service>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- XephyGuard native CCC (Windows, WinSW 2.x), rendered by xephyguard:install; placeholders: ccc-deploy/native/README.md.
+     Logon account: NT SERVICE\xephyguard-scheduler (set by the installer), never LocalSystem. -->
+<service>
+  <id>xephyguard-scheduler</id>
+  <name>XephyGuard CCC: scheduler</name>
+  <description>Laravel scheduler</description>
+  <executable>@@PHP@@</executable>
+  <arguments>artisan schedule:work</arguments>
+  <env name="XG_ENV_DIR" value="@@DATA_DIR@@"/>
+  <env name="LARAVEL_STORAGE_PATH" value="@@DATA_DIR@@/storage"/>
+  <workingdirectory>@@APP_DIR@@</workingdirectory>
+  <depend>xephyguard-mysql</depend>
+  <startmode>Automatic</startmode>
+  <onfailure action="restart" delay="2 sec"/>
+  <resetfailure>1 hour</resetfailure>
+  <stoptimeout>15 sec</stoptimeout>
+  <logpath>@@DATA_DIR@@/logs</logpath>
+  <log mode="roll-by-size"><sizeThreshold>10240</sizeThreshold><keepFiles>5</keepFiles></log>
+</service>

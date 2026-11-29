@@ -1,0 +1,22 @@
+# XephyGuard native CCC (Linux), rendered by `xephyguard:install`; placeholders: ccc-deploy/native/README.md
+[Unit]
+Description=XephyGuard CCC: mitmproxy regular@0.0.0.0:8080 + policy generator
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=exec
+ExecStart=@@PYTHON@@ -m xg_netpolicy.launcher --data-dir=@@DATA_DIR@@
+Environment=XG_NETWORK_MODE=proxy_only
+# XG_INTERNAL_TOKEN only (0600, written by the installer): the bearer for /api/internal/net-events.
+EnvironmentFile=@@DATA_DIR@@/proxy.env
+WorkingDirectory=@@PROGRAM_DIR@@/proxy
+Restart=on-failure
+RestartSec=2
+User=@@SERVICE_USER@@
+Group=@@SERVICE_USER@@
+CapabilityBoundingSet=
+ReadWritePaths=@@DATA_DIR@@/net @@DATA_DIR@@/mitmproxy @@DATA_DIR@@/logs
+# Its lab CA copy is mitmproxy/mitmproxy-ca.pem; the CA dir key and .env stay out of reach.
+InaccessiblePaths=-@@DATA_DIR@@/.env -@@DATA_DIR@@/ca/ca.key
+[Install]
+WantedBy=multi-user.target

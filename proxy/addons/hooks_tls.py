@@ -74,7 +74,8 @@ class TlsHooks:
         if not server.address:
             return "no destination"
         host, port = server.address[0], server.address[1]
-        own = (self.cache.state.ccc_ip,)
+        # ccc_ip from the policy plus every address of this host's interfaces
+        own = tuple(str(a) for a in self.cache.own_addresses())
         if why := refused_destination(host, port, own):
             return why
         try:
@@ -84,7 +85,7 @@ class TlsHooks:
             pass
         try:
             infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
-        except OSError as e:
+        except (OSError, UnicodeError) as e:  # UnicodeError: name that IDNA cannot encode
             return f"cannot resolve {host}: {e}"
         addrs = [i[4][0] for i in infos]
         for a in addrs:

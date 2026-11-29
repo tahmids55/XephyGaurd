@@ -1,0 +1,83 @@
+# Native CCC installer (Linux .deb, then Windows .exe), proxy_only only
+
+Goal: install the server (CCC) without Docker in a few clicks, with no errors. Linux first (rehearsal), then Windows.
+Gateway mode is not offered (code stays, untouched). The Docker `install.sh` path stays unchanged.
+
+## Start a new chat with
+> Read CLAUDE.md and docs/plan/ccc-installer.md (and docs/DECISIONS.md #34 once it exists). Do only the first
+> unchecked step. Tick it here, commit, then tell me the next step and the /model to use for it.
+
+## Rules for each step
+- Branch `improve`. Plain commit messages, no attribution lines. Never commit CLAUDE.md, build/, *.zip, .env.
+- One step = one commit, one component, < 300 changed lines, tests in the same commit.
+- Run the touched component's lint + tests (CLAUDE.md Commands); shell: `bash -n` + `shellcheck`. PowerShell/NSIS on
+  Windows: say "not run". Never claim it works without running it.
+- [ASK] steps wait for the owner (new deps, VM, Windows PC). No sudo, Docker stack or push without asking.
+- Read only the line ranges needed; terse replies; no subagents.
+- Model: Sonnet high by default; **Opus** where marked (secrets, CA, mTLS, admin rights). Remind the owner to `/model`.
+
+## Design
+- **One setup engine in PHP** (`server/`): `xephyguard:preflight`, `xephyguard:install`, `xephyguard:doctor`
+  (later `backup`/`restore`). Same code on Linux and Windows; OS-specific parts behind a small adapter
+  (service manager, firewall, file permissions). Every external call uses argv arrays, never shell strings.
+- **Same layout on both:** program dir (read-only), data dir (DB, CA, `.env`, logs, net state), 9 services:
+  nginx, php (fpm on Linux / cgi on Windows), mysql, reverb, queue, scheduler, analysis, mitmproxy, discovery.
+- **Pinned bundle** (SHA-256 checked at build): MySQL 8.4 on both (Ubuntu 24.04 ships only 8.0, EOL 2026-04),
+  Python wheelhouse (analysis + mitmproxy, no pyarrow). Linux uses Ubuntu's php8.3-fpm + nginx; Windows bundles them.
+- **User-facing CLI** `xephyguard-server setup|doctor|backup|restore` (not `xephyguard-ccc`, which is the Docker CLI).
+- **No errors by design:** preflight before any change (admin/root, OS, 64-bit, RAM >= 4 GB, disk >= 20 GB, ports
+  80/443/8443/8080/3306/47474 free with owning program shown, no XephyGuard Docker/native install present, fixed-IP
+  warning); every step idempotent with a resume state file; `install.log` with a plain-English fix per error;
+  "Done" only after `doctor` is green.
+- **Safe defaults:** random secrets, internal ports on 127.0.0.1, firewall = lab subnet only, CA key 0600 / ACL,
+  mTLS on :8443 unchanged, proxy_only forced.
+
+## Steps
+### Phase 0: docs (Sonnet)
+- [x] 0.1 docs: DECISIONS #34 (native CCC installer, proxy_only only, layout, bundle), FEATURES entry, commit this plan.
+- [x] 0.2 analysis: remove unused `pyarrow` from requirements (grep Dockerfiles too); analysis tests.
+
+### Phase 1: setup engine, server/ (Opus)
+- [x] 1.1 `xephyguard:preflight`: all checks above, human + `--json` output, exit code; tests with fakes.
+- [x] 1.2 `xephyguard:install` part 1: write `.env` from template with random secrets, idempotent, never overwrite
+      an existing secret; tests.
+- [x] 1.3 install part 2: DB user/database, migrate, `ca:init`, `bootstrap`, network_mode=proxy_only, resume state
+      file; tests (SQLite).
+- [x] 1.4 `xephyguard:doctor`: DB, CA files + key permissions, queue, scheduler heartbeat, Reverb, analysis health,
+      proxy :8080, PAC, mTLS handshake :8443; tests.
+- [x] 1.5 `install.log` + error messages with fixes; commands into docs/DEVELOPMENT.md.
+
+### Phase 2: proxy/ (Sonnet)
+- [x] 2.1 xg_netpolicy: data dir from env (default unchanged); native proxy_only skips Unbound/nft calls; tests.
+- [x] 2.2 cross-platform launcher for mitmdump `regular@0.0.0.0:8080` (replaces proxy-entrypoint.sh in native mode); tests.
+
+### Phase 3: native configs, ccc-deploy/native/ (Opus for 3.1)
+- [x] 3.1 nginx template: 80/443/8443, mTLS, strips client `X-SSL-*`/fingerprint headers, loopback upstreams.
+- [x] 3.2 MySQL config template (127.0.0.1, datadir) + 9 hardened systemd units.
+- [x] 3.3 9 WinSW XML service files.
+- [x] 3.4 server: install renders the templates and registers services through the adapter (systemctl / WinSW); tests.
+- [x] 3.5 server: MySQL datadir init (`--initialize-insecure`) + start mysql before `database`; service-user ownership
+      of writable data dirs (Linux); `mitmproxy/mitmproxy-ca.pem` from the CA; start all services after `bootstrap`; tests.
+
+### Phase 4: Linux .deb, installers/linux-ccc/ (Sonnet)
+- [x] 4.1 [ASK] pin file (MySQL 8.4 tarball, wheel hashes) + `build-deb.sh` (stage, wheelhouse, `composer --no-dev`,
+      `npm run build`, `dpkg-deb`), Depends php8.3-fpm/nginx/python3; `xephyguard-server` wrapper.
+- [x] 4.2 [ASK] clean Ubuntu 24.04 VM test: install, doctor green, this PC's agent enrolls, proxy_only blocks an AI
+      site. Fixes as follow-up commits; result in docs/EVALUATION.md (native CCC install section).
+      Seen in the VM: stock nginx held :80 (fixed). Still open, not tested: the agent .deb uses `/var/lib/xephyguard`
+      too (postinst sets 0700 root, purge deletes it), so agent and CCC cannot share one PC yet.
+
+### Phase 5: Windows .exe, installers/windows-ccc/ (Opus)
+- [ ] 5.1 [ASK] Windows pins (PHP 8.3 NTS zip, nginx, MySQL 8.4 zip, Python embeddable, WinSW, vc_redist) + `build-exe.sh`
+      staging (win_amd64 wheels, embeddable `._pth`).
+- [ ] 5.2 NSIS script: pages (folder, lab IP from list, lab name), preflight, files, vc_redist, shortcuts, uninstaller.
+- [ ] 5.3 `firstrun.ps1`: ProgramData ACLs, MySQL init, artisan install, WinSW register, firewall, trust lab CA on
+      this PC only (THREAT_MODEL entry).
+- [ ] 5.4 Start menu: Dashboard, Start / Stop / Status (doctor).
+- [ ] 5.5 [ASK] Windows 10/11 test with WINDOWS_TEST_CHECKLIST.md; fixes as follow-up commits.
+
+### Phase 6: backup, import, docs (Sonnet; Opus for 6.1-6.2)
+- [ ] 6.1 server: `xephyguard:backup` / `restore` (DB dump, CA, `.env`); tests.
+- [ ] 6.2 server: import a Docker `xephyguard-ccc backup` archive (check its format first); tests.
+- [ ] 6.3 uninstall: deb remove keeps data, purge deletes; NSIS asks before deleting data.
+- [ ] 6.4 docs: RUNNING_THE_SERVER setup E, SETUP_CCC, README status.

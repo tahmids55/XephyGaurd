@@ -1,0 +1,23 @@
+# XephyGuard native CCC (Linux), rendered by `xephyguard:install`; placeholders: ccc-deploy/native/README.md
+[Unit]
+Description=XephyGuard CCC: nginx (:80, :443, :8443 mTLS)
+After=network-online.target xephyguard-php.service
+Wants=network-online.target xephyguard-php.service
+[Service]
+Type=exec
+ExecStartPre=@@NGINX@@ -t -q -c @@DATA_DIR@@/nginx/nginx.conf
+ExecStart=@@NGINX@@ -c @@DATA_DIR@@/nginx/nginx.conf -g 'daemon off;'
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=2
+User=@@SERVICE_USER@@
+Group=@@SERVICE_USER@@
+# Ports below 1024 without root: only this one capability.
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+MemoryDenyWriteExecute=yes
+ReadWritePaths=@@DATA_DIR@@/nginx @@DATA_DIR@@/logs
+# nginx needs ca.crt + server.key/crt, never the CA key or the secrets in .env.
+InaccessiblePaths=-@@DATA_DIR@@/.env -@@DATA_DIR@@/ca/ca.key
+[Install]
+WantedBy=multi-user.target

@@ -58,6 +58,28 @@ Baseline (2026-11-17, Linux, Go 1.27.4, Node 20, CMake 3.28): gateway vet clean,
 This is how the end-to-end tests in the project log were run (enrollment, mTLS, Reverb commands, mode
 switch in 0.55 s, process alert in < 0.1 s, machine-silent alert after ~15 s, tamper alerts).
 
+## Native CCC setup commands (no Docker, proxy_only; docs/plan/ccc-installer.md)
+Run in `server/` as root / Administrator (data dir default `/var/lib/xephyguard`, Windows `C:\ProgramData\XephyGuard`):
+- `php artisan xephyguard:preflight [--data-dir=] [--json]`: read-only checks; exit 1 on any error.
+- `php artisan xephyguard:install --ccc-ip=192.168.10.1 --lab-subnet=192.168.10.0/24 [--lab-name=] [--timezone=]
+  [--data-dir=] [--program-dir=] [--env-only]`: writes `<data-dir>/.env`, then services (renders `ccc-deploy/native/`,
+  registers + enables the 9 systemd units / WinSW services), mysql (init empty datadir, start, wait for :3306), database,
+  migrate, proxy_only, ca, bootstrap, start (`mitmproxy/mitmproxy-ca.pem`, start all services).
+  Re-run after a fix: finished steps (`install-state.json`) are skipped. Errors and their fixes go to
+  `<data-dir>/install.log` (secrets masked).
+- `php artisan xephyguard:doctor [--json]`: health checks after install.
+- In `proxy/`: `python3 -m xg_netpolicy.launcher [--data-dir=]`: native proxy on :8080 (needs mitmproxy and the lab CA
+  as `<data-dir>/mitmproxy/mitmproxy-ca.pem`).
+For tests, point `--data-dir` at a temp dir with a pre-seeded `.env` (`DB_CONNECTION=sqlite`), as `InstallStepsTest` does.
+
+## Native CCC .deb (installers/linux-ccc/)
+- `installers/linux-ccc/test.sh` (wrapper + pins), then `installers/linux-ccc/build-deb.sh [version]` on Ubuntu 24.04
+  (git, composer, npm, curl, python3.12 + pip; not root) → `dist/xephyguard-server_<version>_amd64.deb`. Packs tracked
+  files only; downloads are cached in `~/.cache/xephyguard-deb`; staging in `$XG_WORK_DIR` (default `/var/tmp`).
+- After changing `analysis/` or `proxy/requirements.txt`: `python3 -m pip download --only-binary=:all: -d <empty dir>
+  -r analysis/requirements.txt -r proxy/requirements.txt`, then rewrite `wheels.lock` as one
+  `name==version --hash=sha256:<sha256sum>` line per wheel in that folder. MySQL bumps: see `pins.env`.
+
 ## Conventions
 * Nothing about detections is hard-coded in the agent: rules are data (`data/signatures`), compiled
   and signed by the CCC.

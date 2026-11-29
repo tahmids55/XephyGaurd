@@ -3,6 +3,10 @@
     python -m xg_netpolicy.generate --state /var/lib/xephyguard/policy/state.json --out /var/lib/xephyguard/net
     python -m xg_netpolicy.generate --state ... --out ... --watch --apply     # sidecar mode
 
+Without --state the path is $XG_NET_STATE, else /var/lib/xephyguard/net/state.json; without --out
+the files go beside the state file. --native (native CCC install, proxy_only) never runs nft,
+unbound-control or conntrack, and writes proxy.json owner-only.
+
 --apply runs `nft -f <out>/sets.nft` (group and VPN-port sets), then `nft -f <out>/resolver-sets.nft` (DoH
 resolver sets, a separate transaction so a failing resolver list cannot keep the group sets old), and
 `unbound-control -c $XG_UNBOUND_CONF reload` after every change, and
@@ -34,6 +38,13 @@ from typing import Any, Union
 from .state import GROUPS, State
 
 log = logging.getLogger("xg-netpolicy")
+
+DEFAULT_STATE = "/var/lib/xephyguard/net/state.json"
+
+
+def default_state_path() -> pathlib.Path:
+    """The file the CCC writes: XG_NET_STATE (native installs point it into their data dir)."""
+    return pathlib.Path(os.environ.get("XG_NET_STATE", "").strip() or DEFAULT_STATE)
 
 # an nft set element as a collapsed network
 Net = Union[ipaddress.IPv4Network, ipaddress.IPv6Network]
@@ -139,27 +150,30 @@ def proxy_json(s: State) -> str:
     return json.dumps(doc, indent=1, sort_keys=True) + "\n"
 
 
-def _write(path: pathlib.Path, text: str) -> bool:
+def _write(path: pathlib.Path, text: str, mode: int = 0o644) -> bool:
     if path.exists() and path.read_text() == text:
         return False
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(text)
-    os.chmod(tmp, 0o644)
+    os.chmod(tmp, mode)
     tmp.replace(path)
     return True
 
 
-def generate(state_path: pathlib.Path, out: pathlib.Path) -> dict[str, bool]:
-    return generate_state(State.load(state_path), out)
+def generate(state_path: pathlib.Path, out: pathlib.Path, private_proxy: bool = False) -> dict[str, bool]:
+    return generate_state(State.load(state_path), out, private_proxy)
 
 
-def generate_state(s: State, out: pathlib.Path) -> dict[str, bool]:
+def generate_state(s: State, out: pathlib.Path, private_proxy: bool = False) -> dict[str, bool]:
+    """private_proxy: proxy.json (it holds events_token) owner-only, for a native install where the
+    proxy runs as the writer."""
     out.mkdir(parents=True, exist_ok=True)
     return {
         "unbound": _write_unbound(out / "unbound-xephyguard.conf", unbound_conf(s)),
         # both files written every time (no short-circuit); either change reloads both
         "nft": any([_write(out / "sets.nft", nft_sets(s)), _write(out / RESOLVER_SETS_FILE, nft_resolver_sets(s))]),
-        "proxy": _write(out / "proxy.json", proxy_json(s)),
+        "proxy": _write(out / "proxy.json", proxy_json(s), 0o600) if private_proxy
+        else _write(out / "proxy.json", proxy_json(s)),
     }
 
 
@@ -410,16 +424,42 @@ def _log_failure(consecutive: int, total: int, msg: str, exc: BaseException, tra
                   msg, total, consecutive, exc, exc_info=exc if trace else None)
 
 
+def sync(state: pathlib.Path, out: pathlib.Path, last: str | None, apply_changes: bool = False,
+         native: bool = False) -> str | None:
+    """One pass for the native launcher: regenerates if the state file differs from digest `last`;
+    returns the digest for the next call. On a native install the proxy runs as the writer, so
+    proxy.json (events_token) is owner-only. An invalid document is logged and skipped until it changes."""
+    data = state.read_bytes() if state.exists() else None
+    if data is None:
+        return last
+    digest = hashlib.sha256(data).hexdigest()
+    if digest == last:
+        return last
+    try:
+        changed = generate(state, out, private_proxy=native)
+        mode = _load(data).network_mode if apply_changes and not native else None
+    except (InvalidState, ValueError, KeyError, TypeError, AttributeError) as e:
+        log.error("invalid state document, keeping previous configuration: %s", e)
+        return digest
+    log.info("state %s -> %s", digest[:12], {k: v for k, v in changed.items() if v} or "no changes")
+    if apply_changes and not native:  # no gateway on a native install: leave the host's nft / Unbound alone
+        apply(out, changed, network_mode=mode)
+    return digest
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--state", required=True, type=pathlib.Path)
-    ap.add_argument("--out", required=True, type=pathlib.Path)
+    ap.add_argument("--state", type=pathlib.Path, help="default: $XG_NET_STATE or " + DEFAULT_STATE)
+    ap.add_argument("--out", type=pathlib.Path, help="default: the state file's folder")
     ap.add_argument("--watch", action="store_true")
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--native", action="store_true", help="native install: never call nft, unbound or conntrack")
     ap.add_argument("--interval", type=float, default=1.0)
     ap.add_argument("--resync", type=float, default=10.0,
                     help="seconds between checks that the live nft sets still match sets.nft")
     a = ap.parse_args(argv)
+    a.state = a.state or default_state_path()
+    a.out = a.out or a.state.parent
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     last = None
     restricted: set[str] | None = None  # None until the first apply: then every restricted IP is flushed
@@ -434,12 +474,14 @@ def main(argv: list[str] | None = None) -> int:
             digest = hashlib.sha256(data).hexdigest() if data is not None else None
             if data is not None and digest != last:
                 s = _load(data)
-                changed = generate_state(s, a.out)
+                changed = generate_state(s, a.out, private_proxy=a.native)
                 log.info("state %s -> %s", digest[:12], {k: v for k, v in changed.items() if v} or "no changes")
                 if redo:
                     # files written before the failure compare equal now, but were never applied
                     changed = dict.fromkeys(changed, True)
-                if a.apply:
+                if a.apply and a.native:
+                    log.info("native install: skipping nft and unbound")
+                elif a.apply:
                     now = restricted_ips(s)
                     if restricted is None:
                         # first pass: the files may predate this process (netpolicy-run.sh pre-generates

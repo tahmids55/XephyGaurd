@@ -11,6 +11,7 @@ import os
 import pathlib
 import queue
 import re
+import socket
 import threading
 import time
 import urllib.error
@@ -34,6 +35,71 @@ SEARCH_AI_DEFAULTS: dict[str, list[str]] = {
 }
 GOOGLE_HOST = re.compile(SEARCH_AI_DEFAULTS["search_hosts"][0])
 STYLE_NONCE_RE = re.compile(r"<(?:style|script)[^>]*\bnonce=[\"']([^\"']+)[\"']", re.IGNORECASE)
+
+# Upstream connections the proxy may open for any client (I-PROXY-1). Everything else is refused.
+ALLOWED_UPSTREAM_PORTS = frozenset({80, 443})
+_THIS_NET = ipaddress.ip_network("0.0.0.0/8")
+OWN_ADDR_REFRESH = 30.0
+
+IPAddr = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+
+def local_addresses() -> set[IPAddr]:
+    """Best-effort set of this host's own IP addresses (stdlib only, never raises).
+
+    Linux: LOCAL entries of /proc/net/fib_trie and /proc/net/if_inet6. Without /proc (Windows): the
+    host name's addresses. Loopback, link-local and unspecified are refused by category anyway.
+    """
+    out: set[IPAddr] = set()
+    try:
+        last = None
+        for line in pathlib.Path("/proc/net/fib_trie").read_text().splitlines():
+            t = line.strip()
+            if t.startswith("|-- "):
+                last = t[4:]
+            elif "/32 host LOCAL" in t and last:
+                out.add(ipaddress.ip_address(last))
+    except (OSError, ValueError):
+        pass
+    try:
+        for line in pathlib.Path("/proc/net/if_inet6").read_text().splitlines():
+            h = line.split()[0] if line.split() else ""
+            if len(h) == 32:
+                out.add(ipaddress.ip_address(int(h, 16)))
+    except (OSError, ValueError):
+        pass
+    if out:
+        return out
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None):
+            out.add(ipaddress.ip_address(str(info[4][0]).split("%", 1)[0]))
+    except (OSError, ValueError, UnicodeError):
+        pass
+    return out
+
+
+def upstream_refusal(addresses: list[str], port: int, own: set[IPAddr] | frozenset[IPAddr]) -> str | None:
+    """Why the proxy must not connect to `port` on `addresses` (all resolved IPs of the target), or None.
+
+    Refused for every client, whatever its group: ports other than 80/443, loopback, link-local,
+    unspecified/"this network", multicast and the CCC's own addresses (`own`). One bad address in a DNS
+    answer refuses the whole destination, so a name that mixes a public and a loopback IP cannot slip through.
+    """
+    if port not in ALLOWED_UPSTREAM_PORTS:
+        return f"port {port} is not allowed through the proxy"
+    if not addresses:
+        return "destination did not resolve"
+    for a in addresses:
+        try:
+            ip = ipaddress.ip_address(str(a).split("%", 1)[0])
+        except ValueError:
+            return "destination is not an IP address"
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        if (ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast
+                or (isinstance(ip, ipaddress.IPv4Address) and ip in _THIS_NET) or ip in own):
+            return f"destination {ip} is not allowed (loopback, link-local or CCC address)"
+    return None
 
 
 UPSTREAM_PORTS = frozenset({80, 443})
@@ -61,7 +127,7 @@ def refused_destination(host: str, port: int, own_ips: tuple[str, ...] = ()) -> 
         return "loopback destination"
     if ip.is_link_local:
         return "link-local destination"
-    if ip.is_unspecified or ip.is_multicast:
+    if ip.is_unspecified or ip.is_multicast or (isinstance(ip, ipaddress.IPv4Address) and ip in _THIS_NET):
         return "invalid destination"
     for own in own_ips:
         try:
@@ -155,6 +221,8 @@ class PolicyCache:
         self._ide_doms = DomainSet()
         self._ai_paths = PathRules()
         self._ide_paths = PathRules()
+        self._own: set[IPAddr] = set()
+        self._own_checked = -OWN_ADDR_REFRESH
         self.search_ai = SearchAi()
         self.reload(force=True)
 
@@ -226,6 +294,23 @@ class PolicyCache:
         return None
 
     # -- decisions ------------------------------------------------------------------------------
+    def own_addresses(self) -> set[IPAddr]:
+        """The CCC's own addresses: `ccc_ip` from the policy plus this host's interfaces (refreshed every 30 s)."""
+        self.reload()
+        now = time.monotonic()
+        if now - self._own_checked >= OWN_ADDR_REFRESH:
+            self._own_checked = now
+            self._own = local_addresses()
+        own = set(self._own)
+        try:
+            own.add(ipaddress.ip_address(self.state.ccc_ip))
+        except ValueError:
+            pass
+        return own
+
+    def upstream_refusal(self, addresses: list[str], port: int) -> str | None:
+        return upstream_refusal(addresses, port, self.own_addresses())
+
     def decide_tls(self, client_ip: str | None, sni: str | None) -> TlsDecision:
         self.reload()
         if not self.loaded:
