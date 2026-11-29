@@ -71,7 +71,9 @@ touch "$N/conf.d/site.conf"; postinst no "extra conf.d file" configure; rm "$N/c
 ln -s "$N/sites-available/other" "$N/sites-enabled/other"; postinst no "extra site" configure; rm "$N/sites-enabled/other"
 ln -sf "$N/sites-available/other" "$N/sites-enabled/default"; postinst no "default points elsewhere" configure
 
-for req in $(sed -E 's/[<>=!~ ;[].*//' "$HERE/../../analysis/requirements.txt" "$HERE/../../proxy/requirements.txt"); do
+# pyarrow is left out on purpose (wheels.lock header): only the research export's parquet output needs it.
+for req in $(sed -E '/^[[:space:]]*(#|$)/d; s/[<>=!~ ;[].*//' "$HERE/../../analysis/requirements.txt" "$HERE/../../proxy/requirements.txt"); do
+    [ "$req" = pyarrow ] && continue
     grep -qi "^$req==" "$HERE/wheels.lock" || { echo "FAIL: $req is not in wheels.lock"; fail=1; }
 done
 if grep -v '^#' "$HERE/wheels.lock" | grep -vqE '^[a-z0-9.-]+==[^ ]+ --hash=sha256:[0-9a-f]{64}$'; then
