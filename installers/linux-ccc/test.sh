@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Tests the xephyguard-server wrapper with a fake php and id, and that wheels.lock covers the requirements.
+# Tests the xephyguard-server wrapper with a fake php and id, postinst with fake system tools, and that wheels.lock
+# covers the requirements.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 T=$(mktemp -d)
@@ -43,6 +44,32 @@ PREFLIGHT_EXIT=1 run 1 setup; calls "xephyguard:preflight"
 touch "$T/data/.env"
 run 0 setup; calls "xephyguard:install"
 run 0 doctor --json; calls "xephyguard:doctor"
+
+# postinst: the stock nginx welcome site is switched off on first install, anything configured is left alone.
+for t in getent adduser; do printf '#!/bin/sh\nexit 0\n' > "$T/bin/$t"; done
+printf '#!/bin/sh\nprintf "%%s" "${DPKG_CHANGED:-}"\n' > "$T/bin/dpkg"
+printf '#!/bin/sh\necho "$*" >> "$CALLS"\n' > "$T/bin/systemctl"
+chmod +x "$T/bin/"*
+N=$T/nginx
+mkdir -p "$N/sites-enabled" "$N/sites-available" "$N/conf.d"
+touch "$N/sites-available/default" "$N/sites-available/other"
+ln -s "$N/sites-available/default" "$N/sites-enabled/default"
+sed "s|^NGINX_DIR=.*|NGINX_DIR=$N|" "$HERE/debian/postinst" > "$T/postinst"
+postinst() {   # postinst <yes|no: nginx disabled> <label> <args...>
+    local want=$1 label=$2 got=no
+    shift 2
+    : > "$CALLS"
+    sh "$T/postinst" "$@" > /dev/null 2>&1 || { echo "FAIL: postinst failed: $label"; fail=1; }
+    grep -q '^disable --now --quiet nginx$' "$CALLS" && got=yes
+    [ "$got" = "$want" ] || { echo "FAIL: postinst $label: nginx disabled=$got, want $want"; fail=1; }
+}
+postinst yes "stock nginx" configure
+postinst no "upgrade" configure 0.1.0
+postinst no "other action" abort-upgrade
+DPKG_CHANGED='??5?????? c /etc/nginx/nginx.conf' postinst no "edited config" configure
+touch "$N/conf.d/site.conf"; postinst no "extra conf.d file" configure; rm "$N/conf.d/site.conf"
+ln -s "$N/sites-available/other" "$N/sites-enabled/other"; postinst no "extra site" configure; rm "$N/sites-enabled/other"
+ln -sf "$N/sites-available/other" "$N/sites-enabled/default"; postinst no "default points elsewhere" configure
 
 for req in $(sed -E 's/[<>=!~ ;[].*//' "$HERE/../../analysis/requirements.txt" "$HERE/../../proxy/requirements.txt"); do
     grep -qi "^$req==" "$HERE/wheels.lock" || { echo "FAIL: $req is not in wheels.lock"; fail=1; }
