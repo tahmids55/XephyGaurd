@@ -5,7 +5,7 @@ Plan written 2026-11-17. Nothing run while planning.
 **Run order:** [server-implementation.md](server-implementation.md) merges these steps with the alternatives table (2026-11-18); follow it, not the numbering here.
 
 Rules for every step: one component, <300 changed lines, one kind of change, test added in the same step, then
-`cd server && APP_KEY="base64:$(openssl rand -base64 32)" php artisan test` and `./vendor/bin/pint --test <touched files>` (keep touched files clean).
+`cd server && APP_KEY="base64:$(openssl rand -base64 32)" php artisan test` and `./vendor/bin/pint --test <touched files>` (keep touched files clean), and since Step 21 `composer analyse` (Larastan level 5, no new findings outside `phpstan-baseline.neon`).
 **[APPROVAL]** = changes a documented feature or ETHICS item; wait for the owner. **[CROSS]** = another component's plan has the matching step; update docs/PROTOCOL.md in the same step if a message changes.
 Note: commit e9ded61 deliberately restored credentials on `/downloads`; Step 8 reverses part of that, so it needs your decision.
 
@@ -37,14 +37,14 @@ Privacy defaults (ETHICS):
 - [x] Step 18: Pint formatting only for `app/Services`, `app/Jobs`, `app/Http/Middleware` (fixes none; touches F20, F32, F108-F111)
 - [x] Step 19: Pint formatting only for `routes`, `config`, `database`, `tests` (fixes none; touches none)
 - [x] Step 20: Make the CI pint job blocking once Steps 17-19 are in (needs approval to edit CI) (fixes none) [APPROVAL]
-- [ ] Step 21: Larastan/PHPStan level 5 would be a new dev dependency: ask first. Until then use `declare(strict_types=1)` on files touched by later steps (fixes none)
+- [x] Step 21: Larastan/PHPStan level 5 would be a new dev dependency: ask first. Until then use `declare(strict_types=1)` on files touched by later steps (fixes none) [APPROVAL, approved by the owner 2026-11-27] (done as S-68)
 
 ## Phase 3: Config and secrets
-- [x] Step 22: `NetworkPolicyWriter` writes `state.json` with mode 0640 (umask), or pass the internal token to sidecars via env (fixes I-SERVER-17; touches F5) [CROSS: proxy I-PROXY-13] (done as S-24)
-- [ ] Step 23: Reverb `allowed_origins` limited to the dashboard origin from config (fixes I-SERVER-42; touches F13, F21)
-- [ ] Step 24: Serve PAC over HTTPS and remove the `DIRECT` fallback in Test mode (fixes I-SERVER-24; touches F71, F32) [CROSS: ccc-deploy nginx]
-- [ ] Step 25: Install script and CA fingerprint delivered over HTTPS/pinned fingerprint instructions (fixes I-SERVER-23; touches F100, F101, F99) [CROSS: ccc-deploy I-CCC-2]
-- [ ] Step 26: Move inspect hosts, Google hide selectors, port probe paths to `data/` YAML and seed them (fixes I-SERVER-36; touches F5, F59, F69) [CROSS: data/, proxy I-PROXY-21]
+- [x] Step 22: `NetworkPolicyWriter` writes `state.json` with mode 0640 (umask), or pass the internal token to sidecars via env (fixes I-SERVER-17; touches F5) [CROSS: proxy I-PROXY-13] (done as S-24; `events_token` dropped from state.json as S-60)
+- [x] Step 23: Reverb `allowed_origins` limited to the dashboard origin from config (fixes I-SERVER-42; touches F13, F21) (done as S-51)
+- [x] Step 24: Serve PAC over HTTPS and remove the `DIRECT` fallback in Test mode (fixes I-SERVER-24; touches F71, F32) [CROSS: ccc-deploy nginx] (done as S-52; main part in 031e644)
+- [x] Step 25: Install script and CA fingerprint delivered over HTTPS/pinned fingerprint instructions (fixes I-SERVER-23; touches F100, F101, F99) [CROSS: ccc-deploy I-CCC-2] (done as S-74, option A+B; the owner left the choice to me 2026-11-27; nginx part = ccc-deploy Step 6)
+- [x] Step 26: Move inspect hosts, Google hide selectors, port probe paths to `data/` YAML and seed them (fixes I-SERVER-36; touches F5, F59, F69) [CROSS: data/, proxy I-PROXY-21] (done as S-53; proxy signatures in state.json `google` done as S-57, `vpn_ports` as S-59)
 - [x] Step 27: Default notice text states live viewing and screenshots truthfully (fixes I-SERVER-12; touches F33, F98) [APPROVAL; same text as agent Step 38] (done as S-25)
 
 ## Phase 4: Structure (moves only)
@@ -83,7 +83,7 @@ Each step first adds a failing-budget test (query count via `DB::listen`) or an 
 - [x] Step 51: (done as S-41) Research export filters consent in SQL and streams with `lazy()` (fixes I-SERVER-33; touches F52)
 
 ## Phase 9: Dependency updates
-- [ ] Step 52: Caret ranges for `barryvdh/laravel-dompdf`, `firebase/php-jwt`, `symfony/yaml` matching `composer.lock` (fixes I-SERVER-29; touches F51, F44)
+- [x] Step 52: (done as S-56) Caret ranges for `barryvdh/laravel-dompdf`, `firebase/php-jwt`, `symfony/yaml` matching `composer.lock` (fixes I-SERVER-29; touches F51, F44)
 
 ## Cross-component order (server side)
 Server Steps 1-3 and ccc-deploy "screen-gateway behind nginx" land before agent Steps 9-10. Server Step 6 and ccc-deploy I-CCC-6 together. Server Step 13 and analysis Step "unify export" together.
@@ -96,7 +96,7 @@ Overall proposal: **policy as a versioned, cached, signed document, built by one
 |---|---|---|---|
 | F1, F2, F6 Setup/bootstrap/key | Open wizard, artisan commands | Wizard locked by one-time token printed by installer; same artisan commands | Closes first-user admin takeover |
 | F3 Internal CA | Lab CA key signs everything, copied to proxy | Offline root + online intermediate; separate interception CA for mitmproxy (DECISIONS #11) | Proxy compromise cannot mint agent certs |
-| F4, F103 Doctor / health page | CLI + page | One `HealthChecks` class used by both (CLI check and page) | No drift |
+| F4, F103 Doctor / health page | CLI + page | One `HealthChecks` class used by both (CLI check and page) (done as S-55) | No drift |
 | F5 Network-state writer | Rebuilt on web actions with per-PC queries | Event-driven writer from the policy service, atomic file, 0640 | Fewer queries, no secret in file (or env) |
 | F7, F58-F61, F110 Signatures | DB rules + publish command, auto-publish each minute | Git-like YAML in `data/` as source, DB as cache; signed bundle with version, expiry; publish is a transaction | Matches the "data/ YAML" invariant |
 | F10-F12 Login/roles/staff | Laravel session + roles | Keep; add lockout/throttle check and 2FA only if you ask | |
@@ -122,9 +122,9 @@ Overall proposal: **policy as a versioned, cached, signed document, built by one
 | F102 Text share | Public board | Remove, or instructor-only | Ethics (needs approval) |
 | F104 Settings | Key/value rows | Typed settings classes with defaults and validation | Fixes `full` default bug class |
 | F105 Audit log | Silent failure | Hash-chained rows (each row stores previous hash) | Tamper-evident (done as S-36) |
-| F106 Eval results endpoint | Internal endpoint | Keep; internal token separate | |
+| F106 Eval results endpoint | Internal endpoint | Keep; internal token separate (done as S-54) | |
 | F109 Retention | Partial purge | Table-driven retention registry (one place lists each table and its class) | New tables cannot be forgotten |
-| F111 Scoring queue | Job calls analysis HTTP | Keep; separate analysis token; retry with backoff | Matches I-ANALYSIS-17 |
+| F111 Scoring queue | Job calls analysis HTTP | Keep; separate analysis token; retry with backoff (done as S-54) | Matches I-ANALYSIS-17 |
 
 ## Screen work lives in plan/screen.md
 Server-side screen steps are 1-3 and 13 above (token, access, per-PC credential). The screen plan adds: call the gateway revoke endpoint on stop, logout and session end (screen S-5; done 2026-11-17, screen M2-5), send the token `mode` so wall uses thumbnails (S-13, S-37), and fetch a fresh viewer token on reconnect (S-33, S-40). Add these as server steps when the gateway side lands.

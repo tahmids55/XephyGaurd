@@ -57,6 +57,11 @@ if (-not $envMap["XG_INTERNAL_TOKEN"]) {
     $envRaw = Set-DotEnvKey -Content $envRaw -Key "XG_INTERNAL_TOKEN" -Value (New-RandomHex 24)
     $envChanged = $true
 }
+# Laravel -> analysis /score only (separate from the internal token, I-ANALYSIS-17).
+if (-not $envMap["XG_ANALYSIS_TOKEN"]) {
+    $envRaw = Set-DotEnvKey -Content $envRaw -Key "XG_ANALYSIS_TOKEN" -Value (New-RandomHex 24)
+    $envChanged = $true
+}
 # Laravel calls the gateway's loopback revoke on this port.
 $gwInternalUrl = "http://127.0.0.1:$GatewayPort"
 if ($envMap["SCREEN_GATEWAY_INTERNAL_URL"] -ne $gwInternalUrl) {
@@ -134,6 +139,9 @@ if (-not $pGateway) {
     $env:SCREEN_GATEWAY_ALLOWED_ORIGINS = "*:$AppPort"   # dashboard served by Laravel on its own port
     $env:SCREEN_GATEWAY_ISSUER       = $gwIssuer
     $env:SCREEN_GATEWAY_AUDIENCE     = $gwAudience
+    # nginx terminates the agent's mTLS on :8443 and forwards the client cert in X-SSL-Client-* headers.
+    # The gateway only trusts those headers from a listed loopback proxy; without this every agent gets 401.
+    $env:SCREEN_GATEWAY_TRUSTED_PROXY = "127.0.0.1"
 
     $goCmd = Get-Command go -ErrorAction SilentlyContinue
     if ($goCmd) {

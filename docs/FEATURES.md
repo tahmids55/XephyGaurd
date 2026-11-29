@@ -86,18 +86,30 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 - **In/out/side effects:** writes the CA key and cert to `XG_CA_DIR` (default
   `storage/app/private/ca`), server cert/key files.
 - **Status:** working (used by the enrollment and signature tests). ⚠SEC the same CA key also
-  signs bundles and sits in the proxy container (`docs/HISTORY.md`, batch 5).
+  signed bundles and sat in the proxy container until ccc-deploy Step 7 (`docs/HISTORY.md`, batch 5).
+  The proxy's own interception CA (`XG_CA_DIR/interception-ca.crt`, certificate only, a separate self-signed root
+  because the lab CA's `pathlen:0` allows no intermediate) is published when present: `interception_ca_sha256` in
+  the agent policy, its PEM as `interception_ca` in the policy response, `GET /interception-ca.crt`, and its
+  fingerprint on Downloads; a file that is not a CA certificate counts as none (S-75). ccc-deploy install.sh,
+  `xephyguard-ccc update` and bootstrap-local.sh create it, and mitmproxy signs with it instead of the lab CA
+  (ccc-deploy Step 7, DECISIONS #33).
 - **Test:** 1. `php artisan xephyguard:ca:init --server-ip=127.0.0.1`. 2. `curl -s localhost:8000/ca.crt | openssl x509 -noout -subject -fingerprint -sha256`.
 
 ### F4. CCC doctor (self-check)
-- **What:** checks the CCC (DB, CA, Reverb, network state, services) and explains problems in plain
-  language.
+- **What:** checks the CCC (DB, CA, signatures, network state file, proxy and DNS ports, gateway firewall sets,
+  proxy event delivery, disk, analysis service, job backlog, PCs reporting, agent certificates, PC clocks) and explains problems
+  in plain language. "Gateway firewall sets" reads netpolicy's `health.json` next to state.json (`XG_NET_HEALTH`; error while
+  `nft -f` fails, with nft's message and since when); "Proxy event delivery" reads the proxy's `proxy-stats.json`
+  (`XG_PROXY_STATS`, default `storage/logs/proxy/`, host `/var/log/xephyguard/proxy`; warning when events were lost or refused
+  or the counters are older than 5 minutes). Both are read-only, counts only (S-63, `sidecar_health_and_proxy_counters_are_shown`). Reverb and the other containers are checked only by `xephyguard-ccc doctor`.
 - **Trigger:** `php artisan xephyguard:doctor [--json]`; `xephyguard-ccc doctor` (F113); shown on the
-  Health page (F103).
-- **Code:** `S/Console/Commands/DoctorCommand.php`, `S/Services/Doctor.php::run`.
-- **In/out/side effects:** read-only checks; prints a list or JSON.
-- **Status:** unclear (no test).
-- **Test:** 1. `php artisan xephyguard:doctor`. 2. Stop Reverb and run it again; it should report it.
+  Health page (F103) with the same rows (S-55).
+- **Code:** `S/Console/Commands/DoctorCommand.php`, `S/Services/HealthChecks.php::run`.
+- **In/out/side effects:** read-only checks; prints a list or JSON (`check`, `ok`, `level`, `detail`,
+  `fix`); exit 1 when any row is `error`. A check that throws becomes an `error` row ("Check could not
+  run") and the rest still run.
+- **Status:** working (`HealthChecksTest`).
+- **Test:** 1. `php artisan xephyguard:doctor`. 2. Stop the analysis service and run it again; it should report it.
 
 ### F5. Network state writer
 - **What:** regenerates the JSON state the DNS, nftables and proxy containers read (groups, PC
@@ -106,6 +118,8 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
   blocklists, retiring a PC, setup.
 - **Code:** `S/Console/Commands/NetWrite.php`, `S/Services/NetworkPolicyWriter.php` (`build`, `write`).
 - **In/out/side effects:** writes `XG_NET_STATE` (default `storage/app/net/state.json`).
+  `inspect_hosts` and `google.hide_selectors` come from `data/network/proxy.yaml` unless an admin saved a
+  different list on `/settings` (`NetworkSeed`, S-53).
 - **Status:** working (`blocklist_edit_hot_reloads_network_state`,
   `always_on_udm14_populates_udm14_clients_and_saving_profile_writes_net_state`).
 - **Test:** 1. `php artisan xephyguard:net:write`. 2. `jq . storage/app/net/state.json | head`.
@@ -131,20 +145,30 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 - **What:** lets agents find the CCC on the LAN without a configured host.
 - **Trigger:** UDP broadcast to port `XG_DISCOVERY_PORT` (47474); Docker service `discovery`.
 - **Code:** `ccc-deploy/services/discovery.py`; agent side `A/core/src/discovery*` (reply parsing).
-- **In/out/side effects:** replies with CCC address and CA fingerprint; no writes.
-- **Status:** partly working (agent reply parsing tested; the service itself has no test).
+- **In/out/side effects:** replies with CCC address and CA fingerprint; no writes. `ca.crt` is read in a `with`
+  block (no file handle left open per reply); ruff clean, CI rules and ruff's defaults (ccc-deploy Step 9).
+  Only a JSON object with `"probe":"XEPHYGUARD_DISCOVER"` gets a reply (`reply_for`); `[]`, numbers, strings,
+  invalid JSON or UTF-8 are ignored, a missing or malformed `ca.crt` gives `"ca_fingerprint": ""`, and an error on
+  one datagram (e.g. `sendto`) is logged and the loop goes on (ccc-deploy Step 22, I-CCC-12).
+  Only sources in `XG_LAB_SUBNET` are answered (unset: every source, with a warning; invalid: the service stops at
+  start); the socket is bound to `XG_LAN_IF` with `SO_BINDTODEVICE` where the kernel allows it unprivileged
+  (Linux 5.7+, else a warning and the subnet filter alone); each source gets 5 replies, then one every 2 s
+  (token bucket, at most 4096 sources remembered). The reply (~200 bytes) is still larger than the probe
+  (37 bytes): that amplification is accepted, limited to the lab subnet and the rate (ccc-deploy Step 23, I-CCC-19).
+- **Status:** partly working (agent reply parsing tested; the service's reply, fingerprint and loop are unit-tested in `proxy/tests/test_ccc_deploy_scripts.py`, never run on a lab LAN).
 - **Test:** 1. Start `python3 ccc-deploy/services/discovery.py`. 2. From a lab PC, run the agent
   enroll without `--ccc` and check it finds the server.
 
 ### F9. Analysis scoring service (HTTP)
 - **What:** separate Python service the CCC calls to score a session.
-- **Trigger:** `python -m xg_analysis serve` (Docker service `analysis`, 127.0.0.1:8090);
-  `GET /health`, `POST /score`.
+- **Trigger:** `python -m xg_analysis serve` (Docker service `analysis`, 127.0.0.1:8090;
+  `XG_ANALYSIS_BIND`/`XG_ANALYSIS_PORT` change it); `GET /health`, `POST /score`.
 - **Code:** `analysis/xg_analysis/service.py`, `pipeline.py`, `scoring.py`, `features.py`, `db.py`;
   CCC side `S/Services/AnalysisClient.php`.
-- **In/out/side effects:** reads events from the DB (`XG_DB_URL`); returns scores and reasons.
+- **In/out/side effects:** reads events from the DB (`XG_DB_URL`, required: the service stops at
+  startup without it; `XG_ALLOW_SQLITE=1` uses `./xephyguard.sqlite` for local development); returns scores and reasons.
 - **Status:** working (analysis tests; `ending_a_session_survives_an_unreachable_analysis_service`).
-- **Test:** 1. `cd analysis && python -m xg_analysis serve`. 2. `curl localhost:8090/health`.
+- **Test:** 1. `cd analysis && XG_DB_URL=... python -m xg_analysis serve`. 2. `curl localhost:8090/health`.
 
 ---
 
@@ -178,8 +202,11 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
   PC channel.
 - **Trigger:** Reverb private channel `lab.{labId}`; `pc.{pcId}` always denied for users.
 - **Code:** `server/routes/channels.php`.
-- **Status:** working (`broadcast_auth_only_for_own_channel` covers the agent side).
+- **Status:** working (`broadcast_auth_only_for_own_channel` covers the agent side). Since S-51 Reverb
+  accepts a browser WebSocket only from the `APP_URL` host or a host in `REVERB_ALLOWED_ORIGINS`
+  (`App\Support\ReverbOrigins`, `ReverbOriginTest`).
 - **Test:** 1. Open the dashboard with dev tools. 2. The WebSocket subscribes to `private-lab.1`.
+  3. Open it by a name that is not in `APP_URL`/`REVERB_ALLOWED_ORIGINS`: the socket closes with "Origin not allowed".
 
 ---
 
@@ -194,6 +221,12 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 - **In/out/side effects:** writes `enrollments` (hostname, MACs, machine_uid, OS, CSR, IP);
   supersedes older pending requests for the same host. On approval the agent receives its cert,
   token and CA and stores them in its data dir.
+  After enrollment the policy response can carry the web proxy's interception CA (`interception_ca`, named by
+  `policy.interception_ca_sha256`; server S-75). The agent installs it only when the PEM's SHA-256 matches and it
+  is a CA: Linux `/usr/local/share/ca-certificates/xephyguard-interception-ca.crt` + `update-ca-certificates` +
+  `install-browser-ca.sh` (NSS), Windows the Local Machine Root store; it keeps a copy as
+  `interception-ca.crt` next to `ca_file`, replaces it when the hash changes and removes it when the field goes
+  away. The agent's own TLS keeps trusting only the lab CA (agent Step 41).
 - **Status:** working (`approve_dont_configure_flow`, `enroll_api_rejects_malformed_machine_uid`).
 - **Test:** 1. On a PC: `sudo xephyguard-agent enroll --key <key> --ccc <ip>`. 2. It appears on `/enroll`.
 
@@ -255,7 +288,9 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 - **What:** an agent may subscribe only to its own `private-pc.<id>` command channel.
 - **Trigger:** `POST /api/agent/v1/broadcasting/auth`.
 - **Code:** `S/Http/Controllers/Agent/AgentController.php::broadcastAuth`.
-- **Status:** working (`broadcast_auth_only_for_own_channel`).
+- **Status:** working (`broadcast_auth_only_for_own_channel`). Since S-51 nginx sets
+  `Origin: https://xg-agent.invalid` on the mTLS-only `:8443 /app/` path (agents send no `Origin`), and
+  Reverb allows that marker; an agent reaching Reverb without nginx is refused.
 - **Test:** covered by the test; by hand, request another PC's channel and expect 403.
 
 ### F22. Seat layout editor
@@ -446,6 +481,11 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 - **Code:** `S/Services/EventIngestor.php::ingest`, `refreshLiveScore`; `S/Models/Alert.php`.
 - **In/out/side effects:** writes `events`, `alerts`, `key_stats`, `paste_events`, `net_events`;
   updates `pcs` live score; broadcasts `AlertRaised`/`PcUpdated`; deletes older scan snapshots.
+  Each event and its alert go to the session running at the event's time (agent clock corrected; for agent events
+  only a session with the PC on its roster), not the one active on arrival, so a batch sent after a later session started
+  stays in its own session (S-61 net events, S-67 agent events); the live score uses the session active now.
+  A `rule_hit` with an `isolate` action that belongs to a session that has ended is filed (event, alert) but does
+  not isolate the PC now (S-70); a hit in the running session, or outside any session, isolates as before.
 - **Status:** working (`batch_ingest_alerts_dedup_and_ack`,
   `test_mode_extension_and_local_model_rule_hits_create_alerts`).
 - **Test:** 1. Start a Test session. 2. Open an AI app on a PC. 3. An alert appears on `/alerts`.
@@ -566,13 +606,18 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 
 ### F48. Session scoring (v1 rules + v2 Isolation Forest)
 - **What:** after a session, each student gets an explainable score with ranked reasons (v1) and an
-  anomaly score (v2) as flags for human review.
+  anomaly score (v2) as flags for human review. Exempt students get no v2 score and are left out of
+  the v2 cohort. Students are matched by OS login. A login that matches several roster students or
+  none is still scored, not linked to a student; a login used on several PCs is linked but flagged. Each
+  case adds a not-observable line (behaviour ignored if any match is exempt).
 - **Trigger:** session stop → job `ScoreSession`; `POST /reports/{session}/rescore`; CLI
   `python -m xg_analysis score`.
-- **Code:** `S/Jobs/ScoreSession.php`, `S/Services/AnalysisClient.php`, `analysis/xg_analysis/scoring.py`, `features.py`.
+- **Code:** `S/Jobs/ScoreSession.php`, `S/Services/AnalysisClient.php`, `analysis/xg_analysis/scoring.py`, `features.py`;
+  IDE/terminal apps and AI alert categories in `data/analysis/scoring.yaml`.
 - **In/out/side effects:** HTTP call to the analysis service; writes `scores`, `reports`.
 - **Status:** working (`v1_scores_are_explained_and_ranked`, `v2_isolation_forest_alongside_v1`,
-  `personal_baseline_z_scores`, `exempt_student_behavior_signals_ignored`).
+  `personal_baseline_z_scores`, `exempt_student_behavior_signals_ignored`, `v2_leaves_exempt_students_out`,
+  `duplicate_login_is_scored_unlinked_with_a_reason`).
 - **Test:** 1. Run a short Test session with some AI use. 2. Stop it. 3. `/reports` shows scores with reasons.
 
 ### F49. Session reports list and detail (HTML)
@@ -630,8 +675,8 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 ### F56. Exempt a student
 - **What:** marks a student as exempt (e.g. accommodations) so behaviour signals are ignored.
 - **Trigger:** `POST /roster/{student}/exempt`.
-- **Code:** `RosterController::exempt`; scoring honours it.
-- **Status:** working (`exempt_student_behavior_signals_ignored`).
+- **Code:** `RosterController::exempt`; scoring honours it (v1 drops behaviour reasons; no v2 score).
+- **Status:** working (`exempt_student_behavior_signals_ignored`, `v2_leaves_exempt_students_out`).
 - **Test:** 1. Exempt a student. 2. Rescore: their behaviour reasons disappear.
 
 ### F57. Pseudonymise roster
@@ -700,10 +745,20 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 ### F64. Gateway or proxy-only network mode
 - **What:** the CCC is either the lab's router (gateway: DNS + nftables + transparent proxy) or only a
   proxy reached by PAC (proxy_only).
+  In both modes mitmproxy (8080/8085) and Unbound (53) listen on `XG_CCC_IP` (Unbound also on 127.0.0.1), never
+  `0.0.0.0`, and mitmproxy runs with `block_global=true`, so clients with a public address are refused (a lab on a
+  public subnet needs that changed). proxy_only loads `proxy/nftables/xephyguard-proxy-only.nft` (table
+  `inet xephyguard_input`): 53/8080/8085 answer only `XG_LAB_SUBNET` and loopback (ccc-deploy Step 3, I-CCC-4).
+  One source for the mode: `network_mode` in state.json wins in the proxy entrypoint, xg_netpolicy and
+  `xephyguard-ccc doctor`; `XG_NETWORK_MODE` (.env) is only the default before the server has written state.json.
+  The proxy picks its listener modes at start, so after changing the mode in Settings restart it
+  (`docker compose restart proxy` in the deploy directory); the nft rules for the other mode come from install.sh
+  (ccc-deploy Step 14, I-CCC-9).
 - **Trigger:** setting `network_mode` (F104), `XG_NETWORK_MODE`; installer question.
 - **Code:** `NetworkPolicyWriter`, `proxy/xg_netpolicy/generate.py`, `ccc-deploy/docker/proxy-entrypoint.sh`.
+  The watcher reads the state document once per change and takes the generated files and the applied `network_mode` from that one read (`State.network_mode`); when the document has no or a null `network_mode`, `XG_NETWORK_MODE` decides (`watch_reads_state_once_and_uses_its_network_mode`).
 - **Status:** partly working (tests pass; gateway mode never run on a real two-NIC host).
-- **Test:** 1. Set proxy_only. 2. `curl localhost:8000/proxy.pac` returns a PAC pointing at the CCC.
+- **Test:** 1. Set proxy_only. 2. `curl --cacert ca.crt https://<ccc>/proxy.pac` returns a PAC pointing at the CCC.
 
 ### F65. DNS sinkhole with per-PC views (Unbound)
 - **What:** PCs in a blocking session get NXDOMAIN/sinkhole for blocklisted domains; others resolve
@@ -715,7 +770,8 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 - **Test:** 1. Start a Test session. 2. On the PC `nslookup chatgpt.com <ccc-ip>` is blocked.
 
 ### F66. nftables gateway rules
-- **What:** forwards lab traffic, redirects HTTP(S) to the proxy, blocks DoH/DoT IPs and VPN ports.
+- **What:** forwards lab traffic, redirects HTTP(S) to the proxy, blocks DoH/DoT IPs and QUIC, gives Test-mode PCs no forwarded egress, and drops VPN/tunnel ports (`vpn_ports` in `data/network/proxy.yaml`) for block_ai PCs only.
+  In `forward`, before the established accept, so an earlier tunnel stops too (`forward_drops_vpn_ports_for_block_ai_before_established`); `exempt_clients` is filled but no rule reads it. VPNs on 443/80 are not covered.
 - **Code:** `proxy/nftables/xephyguard.nft`, `xg_netpolicy` (`apply_skips_nft_in_proxy_only_or_without_table`).
 - **Status:** partly working (ruleset syntax checked in CI; never run on a real gateway).
 - **Test:** 1. On the CCC: `sudo nft list ruleset | grep xephyguard`.
@@ -727,16 +783,19 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 - **Test:** 1. In a Test session, `curl https://chatgpt.com` via the proxy fails at TLS.
 
 ### F68. Path rules and selective inspection
-- **What:** for chosen hosts (`inspect_hosts`) the proxy decrypts and blocks specific paths.
-- **Code:** addon `request`, `proxy_logic.py`.
+- **What:** for chosen hosts (`inspect_hosts`, seeded from `data/network/proxy.yaml`, editable on `/settings`)
+  the proxy decrypts and blocks specific paths.
+- **Code:** addon `request` (`proxy/addons/hooks_http.py`), `proxy_logic.py`.
 - **Status:** working (`path_rule_blocked`, `plain_http_blocked_domain`).
 - **Test:** 1. Add a host/path rule. 2. That path is blocked, the rest of the site works.
 
 ### F69. Google AI Overview suppression
 - **What:** forces Google Search to web results (`udm=14`), strips AI elements with CSS, sets
   browser policies on PCs.
+  A hide selector is used only if it passes `proxy_logic.valid_selector` (names, `#id`, `.class`, `[attr op "value"]`, combinators, `:pseudo(...)`; no `{ } ; @ <`, backslash or comment, balanced quotes/brackets, at most 256 characters); any other is left out, so a setting can't inject CSS or close the `<style>` (I-PROXY-26).
 - **Code:** addon `request`/`response` (CSS injection, CSP nonce relaxation),
-  `proxy_logic.py`; agent browser policy writer (F91); setting `google_hide_selectors`.
+  `proxy_logic.py`; agent browser policy writer (F91); setting `google_hide_selectors` (default list in
+  `data/network/proxy.yaml`, S-53; the proxy's AI-endpoint signatures, Google search-host regex, `/async/folwr` and `bing.com`, are `google_search_hosts`/`google_ai_paths`/`search_css_hosts` in the same file, read by the proxy from the policy's `google` object, with built-in copies kept equal by a test until the server sends them; proxy Step 14).
 - **Status:** working (`google_search_rewrite_sets_udm14_…`, `response_css_injection`,
   `csp_nonce_and_style_relaxation`). `eval/live_checks/google_ai_overview.py` checks it against the live site.
 - **Test:** 1. In a session, search Google on a PC. 2. The URL gets `udm=14` and no AI Overview shows.
@@ -744,8 +803,8 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 ### F70. Observe allowed AI/IDE traffic ⚠PRIV
 - **What:** when AI is allowed, the proxy still records host + path of AI/IDE requests and raises
   alerts.
-- **Code:** addon `tls_clienthello`, `request`; `S/Http/Controllers/Internal/NetEventsController.php`.
-- **Side effects:** `POST /api/internal/net-events` (internal token) → `net_events`, `alerts`.
+- **Code:** addon `tls_clienthello` (`hooks_tls.py`), `request` (`hooks_http.py`), event shipper set up in `hooks_shipper.py`; `S/Http/Controllers/Internal/NetEventsController.php`.
+- **Side effects:** `POST /api/internal/net-events` (internal token from the proxy container's env `XG_INTERNAL_TOKEN`; `proxy.json` no longer holds it, I-PROXY-13) → `net_events`, `alerts`.
 - **Status:** working (`tls_clienthello_observes_allowed_ai_and_ide_traffic`,
   `observed_ai_and_ide_net_events_raise_alert_and_surface_in_dashboard`). Logs even when `log_urls`
   is off, and raises high-severity alerts while AI is allowed.
@@ -753,11 +812,14 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 
 ### F71. Proxy auto-config (PAC)
 - **What:** PAC file pointing PCs at the CCC proxy, used in proxy_only mode.
-- **Trigger:** `GET /proxy.pac` (public); pushed to PCs as `proxy_pac_url`.
-- **Code:** `PublicController::proxyPac`; agent/helper writes it to the OS (F91).
+- **Trigger:** `GET https://<ccc>/proxy.pac` (public, HTTPS only); pushed to PCs as `proxy_pac_url` (`https://`).
+- **Code:** `PublicController::proxyPac`; agent/helper writes it to the OS (F91); the agent ignores a non-HTTPS
+  or foreign-host URL (`trusted_pac_url`).
 - **Status:** working (`proxy_pac_reflects_network_mode_and_policy_carries_pac_url`,
-  `agent pushes proxy_pac_url to helper in proxy_only mode`). ⚠SEC plain HTTP, falls back to DIRECT.
-- **Test:** 1. `curl localhost:8000/proxy.pac`.
+  `proxy_pac_has_no_direct_fallback_for_pcs_in_a_test_session`, `proxy_pac_is_refused_over_plain_http_and_linked_as_https`,
+  `agent pushes proxy_pac_url to helper in proxy_only mode`). Since S-52 plain HTTP gets 404 (nginx :80 redirects to
+  :443); a PC in a Test session or isolated gets no `DIRECT` fallback; other PCs keep `; DIRECT`.
+- **Test:** 1. `curl --cacert ca.crt https://<ccc>/proxy.pac`. 2. `curl http://<ccc>/proxy.pac` → 301 to HTTPS.
 
 ---
 
@@ -873,6 +935,8 @@ and queues events in a local SQLite queue (`A/core/src/event_queue*`), sent in b
 - **What:** reports helper termination, binary hash mismatch (manifest), unclean restarts.
 - **Events:** `tamper`, `helper_status`.
 - **Code:** agent core (`integrity_check_s`, manifest), service host.
+  The integrity check also watches the installed interception CA copy: `ca_changed` when its content changes,
+  `ca_removed` once when it disappears (the next policy that names it installs it again) (agent Step 41).
 - **Status:** partly working (`unclean_restart_and_command_results`). False "terminated by user" on
   every helper disconnect, including logoff.
 - **Test:** 1. Kill the helper process. 2. A tamper alert appears. 3. Log off: one appears too (false positive).
@@ -983,24 +1047,37 @@ No login needed for any of these.
 ### F99. Downloads and install commands ⚠SEC
 - **What:** lists installers in `storage/app/public/downloads` with sizes and ready-to-copy install
   commands with a `<ENROLL_KEY>` placeholder and the CA fingerprint plus check instructions (S-15:
-  the key and one-time tokens are only on the authenticated `/enroll` page).
+  the key and one-time tokens are only on the authenticated `/enroll` page). The Linux command (built by
+  `InstallCommand::linux`, the same one `/enroll` shows) fetches `ca.crt`, stops unless its SHA-256 matches the
+  fingerprint shown, then runs the script over HTTPS with that CA and pin (S-74). Files are served on :443 only
+  (nginx, ccc-deploy Step 6).
 - **Trigger:** `GET /downloads` (+ `.html`), `GET /downloads/{file}` (`.deb .rpm .msi .exe .sha256 .bat`).
-- **Code:** `PublicController::downloadsIndex`, `download`; `resources/views/public/downloads.blade.php`.
+- **Code:** `PublicController::downloadsIndex`, `download`; `resources/views/public/downloads.blade.php`;
+  `S/Services/InstallCommand.php`.
 - **Status:** working (`downloads_layout_handles_guest_no_rail_and_kb_sizes`,
-  `downloads_serves_deb_and_generates_http_linux_installer_command`, `download_allows_bat_scripts`).
-- **Test:** 1. Open `/downloads` logged out. 2. The enrollment key is visible.
+  `downloads_serves_deb_and_generates_pinned_https_linux_installer_command`, `download_allows_bat_scripts`).
+- **Test:** 1. Open `https://<ccc>/downloads` logged out. 2. No enrollment key is shown; the Linux command
+  contains the fingerprint and `https://…/install/linux.sh`.
 
 ### F100. Linux install script
-- **What:** a shell script that installs the agent and enrolls it; used as `curl http://… | sudo bash`.
-- **Trigger:** `GET /install/linux.sh`.
-- **Code:** `PublicController::linuxInstaller`.
-- **Status:** working (installer command test). ⚠SEC plain HTTP piped to root.
-- **Test:** 1. `curl -s localhost:8000/install/linux.sh | head`.
+- **What:** a shell script that installs the agent and enrolls it. Run only through the command on
+  `/downloads` or `/enroll`: `curl --cacert xg-ca.crt https://… | sudo bash -s -- --key K --ca-fingerprint FP`
+  after that command checked `ca.crt` against the fingerprint the operator copied (S-74). The script needs
+  `--ca-fingerprint` (exit 2 without it), refuses a pin that differs from its CA (exit 3), checks the downloaded
+  CA against the pin and fetches the `.deb` over HTTPS with that CA.
+- **Trigger:** `GET /install/linux.sh` (nginx :443 only, ccc-deploy Step 6).
+- **Code:** `PublicController::linuxInstaller`, `resources/views/public/install-linux.blade.php`.
+- **Status:** working (`linux_install_script_needs_the_operator_pin_and_fetches_over_https`; the pin checks
+  were run with bash, the full install was not run on a lab PC).
+- **Test:** 1. Copy the Linux command from `/enroll` and run it on a PC. 2. Change one character of the
+  fingerprint: it stops with "CA fingerprint mismatch".
 
 ### F101. CA certificate download
 - **Trigger:** `GET /ca.crt`.
 - **Code:** `PublicController::caCert`.
-- **Status:** working.
+- **Status:** working. Still served on plain HTTP :80 (a PC needs it before it can check TLS); it is trusted
+  only after its SHA-256 matches the fingerprint the operator copied (S-74).
+  `GET /interception-ca.crt` serves the proxy's interception CA the same way (404 while there is none; S-75).
 - **Test:** see F3.
 
 ### F102. Shared clipboard / text share ⚠SEC ⚠PRIV
@@ -1021,17 +1098,18 @@ No login needed for any of these.
 
 ### F103. Health page
 - **Trigger:** `GET /health` (+ `/health.html`, `/admin-health.html`). Admin only.
-- **Code:** `AdminController::health` (uses `Doctor`, agent stats).
-- **Status:** working (renders in `every_screen_renders_for_admin`); checks themselves unclear (F4).
-- **Test:** 1. Open `/health`. 2. Each check has a green/red state.
+- **Code:** `AdminController::health` (uses `HealthChecks`: the check rows, active PCs and disk numbers).
+- **Status:** working (`HealthChecksTest`: same check names, details and fixes as `xephyguard:doctor`).
+  Before S-55 the page read keys the checks never sent, so every row was titled "Check" and no fix was shown.
+- **Test:** 1. Open `/health`. 2. Each check shows green (ok), amber (warning) or red (error), and a failing one shows its fix.
 
 ### F104. Settings
 - **What:** lab name, network mode, CCC IP, retention (raw 7–1095 days, reports 30–3650 days),
-  notice text, paste alert size, timezone, title capture per mode, `log_urls`, `log_queries`,
+  notice text, paste alert size, timezone, title capture per mode, `log_urls` (host + path, never queries; no `log_queries` since S-62),
   inspect hosts, Google hide selectors, search template URL.
 - **Trigger:** `GET /settings` (+ aliases), `POST /settings`. Admin only.
 - **Code:** `AdminController::settings`, `saveSettings`; writes `settings`; rewrites net state; audit.
-- **Status:** working (`save_settings_accepts_search_template_url_and_gates_log_queries`).
+- **Status:** working (`save_settings_accepts_search_template_url_and_never_logs_queries`).
 - **Test:** 1. Change the lab name. 2. The header shows the new name.
 
 ### F105. Audit log
@@ -1042,9 +1120,12 @@ No login needed for any of these.
 
 ### F106. Internal eval results endpoint
 - **What:** red-team harness results for the evaluation page.
-- **Trigger:** `GET /api/internal/eval/results` (internal token).
+- **Trigger:** `GET /api/internal/eval/results` (internal token; the analysis token is refused, S-54).
 - **Code:** `S/Http/Controllers/Internal/EvalController.php`.
-- **Status:** unclear (no test).
+  Besides `pc`, `alerts`, `net_events` and `server_time_ms` it returns `enrolled` (the PC has an unrevoked
+  agent), `effective_mode` (the mode the agent is given now, from `PolicyService::effective`) and `session`
+  (`id`, `title`, `mode`, `started_at`, or null), which the harness preflight checks (eval Step 3, I-EVAL-6).
+- **Status:** working (`EvalResultsTest`, and `SessionNetworkTest::test_proxy_net_events_need_internal_token`).
 - **Test:** 1. `curl -H "Authorization: Bearer $XG_INTERNAL_TOKEN" localhost:8000/api/internal/eval/results`.
 
 ---
@@ -1080,7 +1161,14 @@ Defined in `server/routes/console.php`.
 - **Test:** 1. Toggle a rule. 2. Within a minute `/signatures` shows a new active version.
 
 ### F111. Session scoring job (queue)
-- `S/Jobs/ScoreSession.php`, see F48. Status: working.
+- `S/Jobs/ScoreSession.php`, see F48. Status: working (`ScoreSessionRetryTest`).
+- Calls the analysis service with its own `XG_ANALYSIS_TOKEN` (never the internal token). Transient errors
+  (unreachable, timeout, 5xx, 429, no JSON) are retried after 30 s, 2 min and 10 min (4 tries, 75 s per
+  call, job timeout 85 s < queue `retry_after` 90 s); a refused call (401/404/422, token unset, short or equal
+  to `XG_INTERNAL_TOKEN`) fails at once and the session report shows `failed` with the reason (S-54).
+  One job per session at a time (`ShouldBeUnique`, `uniqueId` = session id, S-65): a stop plus a rescore, or two rescores,
+  queue one run; the lock lasts until the run finishes or fails (at most `uniqueFor` 1200 s if a worker dies), so a later
+  rescore queues again (`two_dispatches_for_one_session_queue_one_job`, `a_finished_run_releases_the_lock`).
 
 ---
 
@@ -1090,14 +1178,93 @@ Defined in `server/routes/console.php`.
 - **What:** one-command CCC install on Ubuntu: asks for interfaces, mode, IPs; writes `.env`, state
   dirs, CA; starts `mysql`, `web` (nginx + php-fpm, ports 80/443/8443), `reverb`, `worker`,
   `scheduler`, `netpolicy`, `proxy`, `analysis`, `discovery`.
+  nginx :80 serves only `/ca.crt`, `/notice` and `/build/`; the install script, `/downloads` and the PAC are
+  HTTPS only (redirected to :443, ccc-deploy Step 6, I-CCC-2). The install summary prints the CA fingerprint
+  and points lab PCs to the pinned install command on `/enroll` (server S-74).
+  The screen gateway listens on `127.0.0.1:8082` only; agents reach it through `wss://<ccc>:8443/screen-gw/agent`
+  (mTLS), browsers through `wss://<ccc>/screen-gw/view`. `SCREEN_GATEWAY_URL` stays empty so the viewer URL
+  follows the HTTPS dashboard host (ccc-deploy Step 2, I-CCC-1).
+  `proxy` and `netpolicy` get `XG_CCC_IP` and listen there only (Unbound also on 127.0.0.1); in proxy_only mode
+  install.sh loads the input filter `/etc/nftables.d/xephyguard-proxy-only.nft` (proxy and DNS for the lab subnet
+  only) (ccc-deploy Step 3, I-CCC-4).
+  `install.sh`, `bootstrap-local.sh` and `docker/*.sh` are shellcheck clean (0.10.0, ccc-deploy Step 8);
+  CI's deploy-config job runs `bash -n` and `shellcheck -x` on them and checks both nftables files with
+  `nft -c` (ccc-deploy Step 10).
+  Only the Laravel containers (`web`, `reverb`, `worker`, `scheduler`) read the whole `.env`, with
+  `DB_ROOT_PASSWORD` blanked; every other service lists its own variables (discovery: `XG_CCC_IP`, `XG_LAB_NAME`),
+  so no non-app container sees `APP_KEY` or the root password (ccc-deploy Step 11, I-CCC-13).
+  No MySQL password is on a command line: the healthcheck and install.sh run `mysqladmin`/`mysql` through the
+  mysql container's shell with `MYSQL_PWD` from its own `MYSQL_ROOT_PASSWORD`/`MYSQL_PASSWORD` (ccc-deploy Step 12, I-CCC-20).
+  install.sh refuses an answer that is not a plain value (IPv4 address, IPv4/prefix subnet, interface name,
+  gateway|proxy_only, a lab name without quotes, `$`, backticks, backslashes or control characters; non-ASCII is
+  fine), writes the lab name single-quoted, and reads `.env` with `xg_env_load` (`ccc-deploy/bin/xg-env.sh`), which
+  parses KEY=VALUE instead of running the file as shell (ccc-deploy Step 13, I-CCC-21).
+  The proxy takes `network_mode` from state.json; `XG_NETWORK_MODE` is only its default (ccc-deploy Step 14, I-CCC-9).
+  IP forwarding (`/etc/sysctl.d/60-xephyguard.conf`) is set only in gateway mode; a proxy_only install removes that
+  file and leaves the running value alone (ccc-deploy Step 15, I-CCC-29).
+  The proxy resolves through Unbound (127.0.0.1) only; a fallback resolver is used only if `XG_DNS_FALLBACK` is
+  set in `.env` (ccc-deploy Step 16, I-CCC-28).
+  `/etc/docker/daemon.json` is merged by `ccc-deploy/bin/xg-docker-daemon.py`: `iptables`/`ip6tables` false, log
+  rotation only if no `log-driver` is set, every other key kept; a backup `daemon.json.xephyguard-<time>.bak` first,
+  Docker restarted only if the file changed, invalid JSON stops the install untouched (ccc-deploy Step 17, I-CCC-17).
+  `discovery` and `screen-gateway` (both `nobody`) run with `cap_drop: [ALL]`, `no-new-privileges`, a read-only root
+  and a `/tmp` tmpfs; `proxy` with `cap_drop: [ALL]` plus `CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID` (root
+  entrypoint until gosu) and `no-new-privileges`, not read-only (ccc-deploy Step 18, I-CCC-30).
+  `analysis` gets `XG_ANALYSIS_BIND: 127.0.0.1` in both compose files (ccc-deploy Step 19, I-CCC-18).
+  Every base image (`docker/*.Dockerfile`, `mysql` in both compose files) is pinned as `name:exact-tag@sha256:…`,
+  and the gateway build uses `GOTOOLCHAIN=local` (ccc-deploy Step 20, I-CCC-14; updating them is Step 32).
+  Migrations run only in the one-shot `migrate` service (`artisan migrate --force`, `restart: "no"`); web, reverb,
+  worker and scheduler start after it completes successfully; the web entrypoint no longer migrates
+  (ccc-deploy Step 21, I-CCC-24).
+  If MySQL does not answer within about 2 minutes, install.sh (and bootstrap-local.sh) stop with "MySQL did not
+  start" and the `logs mysql` command, instead of failing later in migrate (ccc-deploy Step 24, I-CCC-16).
+  `netpolicy` exits (and Docker restarts it) when either Unbound or the `--watch --apply` policy watcher exits, so
+  "netpolicy running" means both run; SIGTERM stops both with status 0 (ccc-deploy Step 25, I-CCC-11).
+  For a partitioned `events` table, `mysql/partition-maintenance.sql` (run once, repeatable) adds the procedure
+  `xg_extend_event_partitions(n)` and a monthly MySQL event that keeps partitions three months ahead, so events
+  never pile up in `pmax` (ccc-deploy Step 31, I-CCC-27).
+  mitmproxy signs with its own interception CA, never the lab root: install.sh runs `bin/xg-interception-ca.sh`
+  (self-signed EC P-256, `pathlen:0`, name constraints excluding `XG_CCC_IP`, `xephyguard-ccc` and the host
+  name), which writes `/var/lib/xephyguard/mitmproxy/mitmproxy-ca.pem` (0600, uid 1500) and the certificate to
+  `/var/lib/xephyguard/ca/interception-ca.crt` for the server to publish; it keeps a valid one and replaces a
+  lab-root bundle from an older install, a non-CA, one near expiry or one with other excluded names
+  (ccc-deploy Step 7, I-CCC-3, DECISIONS #33).
 - **Trigger:** `sudo ccc-deploy/install.sh`; `docker compose -f ccc-deploy/docker-compose.yml up -d`.
 - **Code:** `ccc-deploy/install.sh`, `docker-compose.yml`, `docker/*.Dockerfile`, `nginx/xephyguard.conf`.
 - **Status:** partly working (compose config valid; `install.sh` never run on a real two-NIC host).
 - **Test:** 1. `docker compose -f ccc-deploy/docker-compose.yml config -q`. 2. On a spare VM, run `install.sh`.
 
 ### F113. `xephyguard-ccc` admin CLI
-- **What:** `doctor`, `status`, `logs [svc]`, `enroll-key`, `backup DIR` (DB dump + CA + settings),
+- **What:** `doctor`, `status`, `logs [svc]`, `enroll-key`, `backup DIR` (DB dump + CA + storage + interception CA + settings),
   `update` (build, migrate, restart), `artisan …`.
+  `doctor` also prints the lab CA SHA-256 fingerprint to compare with the install command (ccc-deploy Step 6).
+  `doctor` fails when the proxy's bundle is missing or its key is the lab root's; `update` runs
+  `bin/xg-interception-ca.sh` after the backup (same names as install.sh), so an older install gets its own
+  interception CA, and restarts the proxy when the CA was created (ccc-deploy Step 7, I-CCC-3).
+  `doctor` probes the proxy on `$XG_CCC_IP:8080` (it no longer listens on loopback) and, in proxy_only mode,
+  checks that the `inet xephyguard_input` table is loaded (ccc-deploy Step 3).
+  `backup` runs with `set -e` and `umask 077` (directory 0700, files 0600 from creation), checks that
+  `mysqldump` exists in the mysql container, and reports "Backup written" only after a dump that passes `gzip -t`
+  and ends with mysqldump's `-- Dump completed` line; any failed step prints what failed and exits 1, and a
+  failed dump is deleted (ccc-deploy Step 4, I-CCC-5, I-CCC-8). Shellcheck clean (ccc-deploy Step 8), checked
+  in CI with `xg-env.sh` (ccc-deploy Step 10).
+  `mysqldump` gets the root password as `MYSQL_PWD` inside the mysql container, not as `-p…` (ccc-deploy Step 12).
+  It reads `.env` with `xg_env_load` from `$XG_DEPLOY/bin/xg-env.sh` (parsed, never sourced; ccc-deploy Step 13).
+  `doctor` takes the network mode from state.json (ccc-deploy Step 14) and checks IP forwarding only in gateway
+  mode (ccc-deploy Step 15).
+  `update` is `build` then `up -d`: compose runs the one-shot `migrate` service first and starts the app roles only
+  if it succeeds (ccc-deploy Step 21).
+  `doctor`'s "netpolicy running" now also means the policy watcher runs: the container exits when it does
+  (ccc-deploy Step 25).
+  The dashboard check verifies TLS with the lab CA (`--cacert`, `--resolve xephyguard-ccc:443:127.0.0.1`, `-f`),
+  never `curl -k`; the DoH check passes only on an NXDOMAIN for `dns.google` and fails when the resolver gives no
+  answer (ccc-deploy Step 26, I-CCC-22, I-CCC-23).
+  `artisan …`, `enroll-key` and doctor's `xephyguard:doctor` run as `www-data` in the web container
+  (`docker compose exec -u www-data`), so they never leave root-owned app files (ccc-deploy Step 28, I-CCC-10).
+  `update [DIR]` first runs `backup DIR` (default `/var/backups/xephyguard`) and stops without building anything
+  if it fails (ccc-deploy Step 29, I-CCC-25).
+  `backup` also archives `/var/lib/xephyguard/storage` (evidence, downloads) and `/var/lib/xephyguard/mitmproxy`
+  (interception CA bundle); the restore steps are in docs/SETUP_CCC.md, "Restore" (ccc-deploy Step 30, I-CCC-26).
 - **Code:** `ccc-deploy/bin/xephyguard-ccc`.
 - **Status:** unclear (only syntax-checked).
 - **Test:** 1. `xephyguard-ccc status`. 2. `xephyguard-ccc backup /tmp/xg-backup` and check the files.
@@ -1105,6 +1272,29 @@ Defined in `server/routes/console.php`.
 ### F114. Local dev bootstrap and native run scripts
 - **What:** setup scripts for a new teacher server or lab PC (Docker or native, Linux and Windows),
   and daily start/stop/status scripts.
+  The Docker stack's screen gateway binds `127.0.0.1:8082` only (`-addr` flag in `docker-compose.local.yml`,
+  `SCREEN_GATEWAY_ADDR=127.0.0.1:8082` in a new or re-run `.env.local`); the LAN reaches it only through nginx
+  `/screen-gw/` (ccc-deploy Step 2, I-CCC-1). The native no-nginx "direct HTTP" mode still serves it on `:<gateway port>`.
+  The status scripts name `https://<ccc>/downloads` (HTTPS only since server S-74; Windows also the direct
+  `http://<ip>:<app port>/downloads`), point to `/enroll` for the Linux install command (Linux) or to `/ca.crt` to
+  compare (Windows), and print the CA SHA-256 as lower-case hex without colons, the form the install command,
+  `/downloads` and `xephyguard-ccc doctor` use.
+  `docker-compose.local.yml` gives `.env.local` only to the Laravel containers (with `DB_ROOT_PASSWORD` blanked);
+  netpolicy, proxy, discovery and screen-gateway get explicit variables as in production (ccc-deploy Step 11).
+  `bootstrap-local.sh` and `setup-server-docker.sh` reach MySQL through `mysql_root`/`mysql_app` (`MYSQL_PWD` from
+  the container's env), so no password is on a command line (ccc-deploy Step 12).
+  `import-sqlite-to-local.php` (`bootstrap-local.sh --reseed`) imports every table in one transaction with
+  `DELETE FROM` instead of `TRUNCATE`; an error or a row-count mismatch rolls it all back and MySQL keeps its data
+  (ccc-deploy Step 27, I-CCC-31).
+  `install-agent.sh` requires `--cafp` (stops before anything else without it, and on a mismatch), then downloads
+  the `.deb` only from `https://<ccc>[:--https-port]/downloads` with `curl --proto =https --cacert` the pinned CA;
+  a native CCC without Nginx has no HTTPS, so there `--deb` is needed (server S-74 follow-up).
+  `setup-server-docker.sh` refuses a lab name with quotes, `$`, backticks, backslashes or control characters and
+  writes it single-quoted into `.env.local`, as install.sh does (ccc-deploy Step 13 follow-up).
+  `bootstrap-local.sh` creates the proxy's interception CA on the host with `bin/xg-interception-ca.sh` (into
+  `server/storage/app/private/mitmproxy`, `interception-ca.crt` next to the lab `ca.crt`) and mounts only that
+  folder into the proxy seed container; without openssl or the lab `ca.crt` it stops, with no fallback to the lab
+  `ca.key` (ccc-deploy Step 7, I-CCC-15). `setup-server-docker.sh` still builds its own bundle (follow-up).
 - **Code:** `new_setup_scripts/` (`setup-server-docker.sh`, `setup-server-native.sh`,
   `install-agent.sh`, `setup-server.ps1/.bat`, `deploy-agents.ps1`), `start_server/` (`start-server`,
   `stop-server`, `status-server` for Linux and Windows), `ccc-deploy/bootstrap-local.sh`,
@@ -1116,6 +1306,10 @@ Defined in `server/routes/console.php`.
 - **What:** CPack `.deb` with the agent, helper, systemd units, default config, postinst/prerm/postrm.
 - **Trigger:** `cmake -S agent -B agent/build-rel -DCMAKE_BUILD_TYPE=Release -DXG_BUILD_TESTS=OFF && cmake --build agent/build-rel -j2 && (cd agent/build-rel && cpack)`.
 - **Code:** `agent/CMakeLists.txt`, `agent/packaging/`, `installers/linux/*`.
+  Uninstall also drops the proxy's interception CA the agent installed (agent Step 41): `prerm` removes the
+  "XephyGuard Interception CA" nickname from the NSS databases (`install-browser-ca.sh --remove`, which now also
+  takes `CERT NICKNAME`), `postrm` deletes the system copy and runs `update-ca-certificates --fresh`; the Firefox
+  policy lists the interception CA's path next to the lab CA's (agent Step 42).
 - **Status:** unclear (CI builds it; not built today).
 - **Test:** 1. Build it. 2. `sudo apt install ./xephyguard-agent_*.deb` in a VM.
 
@@ -1123,12 +1317,19 @@ Defined in `server/routes/console.php`.
 - **What:** `XephyGuard-Setup-<ver>.exe`: installs agent + helper, service, CA and code-signing cert
   into Root, ACLs, tamper manifest; `/S /KEY=` silent install.
 - **Code:** `installers/windows/xephyguard.nsi`, CI job `agent-windows-msvc`, `scripts/sign_binaries.ps1`.
+  The uninstaller removes the proxy's interception CA from Root by the thumbprint of the copy the agent kept
+  (`%ProgramData%\XephyGuard\interception-ca.crt`), then the copy (agent Step 42).
 - **Status:** unclear (never run on real Windows). ⚠SEC gives Users read access to the agent key;
   installs a self-signed cert as a root CA; unsigned build in CI.
 - **Test:** only on a Windows VM.
 
 ### F117. Fleet deployment (Ansible, GPO)
 - **Code:** `installers/ansible/site.yml` + roles, `installers/gpo/README.md`, `new_setup_scripts/windows/deploy-agents.ps1`.
+  `deploy-agents.ps1` reads the page and fetches the installer from `https://<ccc>[:-HttpsPort]/downloads`; the
+  teacher PC and every student PC accept the CCC certificate only if it chains to the lab CA in
+  `server/storage/app/private/ca/ca.crt` and its IP SAN matches (`Enable-XephyLabCaTls` in
+  `start_server/windows/_common.ps1`, compiled on the remote PC from the same source); a `-SetupUrl` that is not
+  HTTPS gets a warning (server S-74 follow-up).
 - **Status:** unclear.
 - **Test:** 1. `ansible-playbook -i inventory.ini installers/ansible/site.yml --check`.
 
@@ -1145,12 +1346,33 @@ Defined in `server/routes/console.php`.
 - **What:** runs scripted bypass attempts (`eval/scenarios/linux.yaml`, `windows.yaml`) against a PC
   and checks the CCC caught them.
 - **Trigger:** `python eval/harness/redteam.py --scenarios … --api … --token …`.
-- **Status:** working (`eval/tests`, 4 tests).
+  `run` writes `results.csv` after every scenario and runs the scenario's `cleanup` in `finally` (also on Ctrl-C
+  or a crash; a failing cleanup is printed, not fatal). A CCC poll is tried 3 times; if it still fails the
+  scenario is recorded as `error` with the reason and the run goes on; errors are not attempts, so they are left
+  out of the bypass rate and counted under `errors` in the summary (eval Step 1, I-EVAL-4).
+  Scenarios that change the PC (`destructive: true`: clock, `/etc/hosts`, agent service, tun device; Windows:
+  stopping the agent) run only with `--allow-destructive`; their `save` command runs first and its value fills
+  `@SAVED@` (plain tokens only) and `@ELAPSED_S@` in the cleanup; no saved value, no attack (eval Step 2, I-EVAL-5).
+  Before any scenario a preflight asks the CCC about the PC: unknown, not enrolled, not in a Test session, an older
+  server that does not report the mode, or no answer: `run` stops with exit 2 and says why, unless `--force`;
+  either way `<out>/preflight.json` records what the CCC said (eval Step 3, I-EVAL-6).
+  `record` with an unknown scenario id (a typo) or no `results.csv` exits 1 and changes nothing; `results.csv`
+  always has the full header, so an empty run loads back empty (eval Step 7, I-EVAL-17).
+- **Status:** working (`eval/tests/test_harness.py`, 27 tests: scenario files, matching, tables, `record`, and `run`
+  with a fake SSH and fake CCC answers, also over HTTP against a local fake CCC).
 - **Test:** 1. `python3 -m pytest -q eval/tests`.
 
 ### F120. Load simulator (fake agents)
 - **Trigger:** `python eval/simulator/fake_agents.py --ccc … --n 50 --minutes 5 --key … --ca …`.
-- **Status:** unclear. Heavy: do not run large `--n` on the 8 GB machine.
+  Each virtual PC keeps its event counter in `<workdir>/pcNNN/seq.json` next to `creds.json`, so a second run
+  with the same enrolled PCs continues the sequence the server de-duplicates on; every batch ack is read back
+  (`ack_seq`), the JSON reports `events_sent`, `events_stored`, `events_dropped`, and any dropped event fails
+  the run (exit 1). A server that is ahead (lost counter) moves the counter up to it (eval Step 4, I-EVAL-2).
+  It also fails when more than 1 % of the requests failed (`error_rate` in the JSON), however fast the rest
+  were, and on no successful request; the JSON lists every reason in `failed` and sets `passed` (eval Step 5,
+  I-EVAL-3 part 1). The latency is still the POST response time, not dashboard delivery (Step 24).
+- **Status:** unclear (counter and read-back covered by `eval/tests/test_simulator.py` with a fake server;
+  never run against a CCC). Heavy: do not run large `--n` on the 8 GB machine.
 - **Test:** 1. `--n 2 --minutes 1` against a local CCC.
 
 ### F121. Metrics export
@@ -1191,6 +1413,7 @@ Defined in `server/routes/console.php`.
 | `XG_DISCOVERY_PORT` | 47474 | UDP discovery |
 | `XG_ANALYSIS_URL` | http://analysis:8090 | scoring service |
 | `XG_INTERNAL_TOKEN` | — | proxy → CCC internal API |
+| `XG_ANALYSIS_TOKEN` | — | CCC → analysis `/score` only; ≥ 16 chars, must differ from `XG_INTERNAL_TOKEN` |
 | `XG_INTERNAL_URL` | http://app | where the proxy posts net events |
 | `XG_DEPLOY`, `XG_VERSION`, `XG_SCORING_V` | — | deploy mode, image tag, scoring version |
 | `SCREEN_GATEWAY_URL`, `SCREEN_GATEWAY_PORT` (8082), `SCREEN_GATEWAY_PATH` (/screen-gw) | | where browsers and agents reach the gateway |
@@ -1208,7 +1431,7 @@ Defined in `server/routes/console.php`.
 agent IPC); reads `DISPLAY`, `XDG_SESSION_TYPE`, `DBUS_SESSION_BUS_ADDRESS`, `NOTIFY_SOCKET`, `WATCHDOG_USEC`.
 
 ### Python services
-`XG_DB_URL`, `XG_ANALYSIS_PORT` (analysis); `XG_DISCOVERY_PORT`, `XG_CCC_IP`, `XG_AGENT_PORT`,
+`XG_DB_URL` (required), `XG_ALLOW_SQLITE` (dev only), `XG_DATA_DIR` (default repo `data/`), `XG_ANALYSIS_BIND` (default 127.0.0.1), `XG_ANALYSIS_PORT`, `XG_ANALYSIS_TOKEN` (analysis); `XG_DISCOVERY_PORT`, `XG_CCC_IP`, `XG_AGENT_PORT`,
 `XG_CA_DIR`, `XG_LAB_NAME` (discovery); `XG_INTERNAL_TOKEN`, `XG_NETWORK_MODE` (proxy).
 
 ---
@@ -1240,7 +1463,8 @@ agent IPC); reads `DISPLAY`, `XDG_SESSION_TYPE`, `DBUS_SESSION_BUS_ADDRESS`, `NO
 ### CCC settings (`settings` table, edited on `/settings`)
 `lab_name`, `network_mode`, `ccc_ip`, `retention_days_raw`, `retention_days_reports`, `notice_text`,
 `paste_alert_chars`, `timezone`, `title_capture_always_on`, `title_capture_practice`,
-`title_capture_test`, `log_urls`, `log_queries`, `inspect_hosts`, `google_hide_selectors`, search
+`title_capture_test`, `log_urls`, `inspect_hosts`, `google_hide_selectors` (both stored only
+when they differ from `data/network/proxy.yaml`), search
 template URL; plus internal keys `shared_clipboard`, `shared_clipboard_at`, `shared_clipboard_history`,
 pseudonymisation flag.
 

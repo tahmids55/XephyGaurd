@@ -7,12 +7,12 @@ namespace App\Http\Controllers\Web;
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use App\Models\Lab;
-use App\Models\Pc;
 use App\Models\Setting;
 use App\Models\User;
 use App\Services\Audit;
-use App\Services\Doctor;
+use App\Services\HealthChecks;
 use App\Services\NetworkPolicyWriter;
+use App\Services\NetworkSeed;
 use App\Services\NoticeText;
 use App\Services\PrivacySettings;
 use App\Services\ScreenGatewayRevoker;
@@ -23,16 +23,17 @@ use Illuminate\Validation\Rules\Password;
 /** System health, settings, users and the audit log. */
 class AdminController extends Controller
 {
-    public function health(Doctor $doctor)
+    public function health(HealthChecks $checks)
     {
-        $pcs = Pc::query()->active()->with('agent')->get();
+        $results = $checks->run();
+        $pcs = $checks->activePcs();   // same rows the PC checks used
 
         return view('admin.health', [
-            'checks' => $doctor->run(),
+            'checks' => $results,
             'versions' => $pcs->groupBy(fn ($p) => $p->agent?->version ?? 'unknown')->map->count(),
             'attention' => $pcs->filter(fn ($p) => ! $p->online() || $p->isolated || ($p->usage['helpers'] ?? 1) === 0
                 || ($p->capabilities['keys'] ?? true) === false),
-            'disk' => ['free' => @disk_free_space(storage_path()), 'total' => @disk_total_space(storage_path())],
+            'disk' => $checks->disk(),
         ]);
     }
 
@@ -55,9 +56,10 @@ class AdminController extends Controller
             $values["title_capture_$m"] = PrivacySettings::titleCaptureSetting($m);
         }
         $values['log_urls'] = PrivacySettings::logUrls();
+        foreach (NetworkSeed::KEYS as $k) {
+            $values[$k] = implode("\n", NetworkSeed::get($k));   // seed from data/network/proxy.yaml unless overridden
+        }
         $values['auto_screenshot'] = PrivacySettings::autoScreenshot();
-        $values['inspect_hosts'] = implode("\n", Setting::get('inspect_hosts', NetworkPolicyWriter::DEFAULT_INSPECT_HOSTS));
-        $values['google_hide_selectors'] = implode("\n", Setting::get('google_hide_selectors', []));
 
         return view('admin.settings', ['v' => $values]);
     }
@@ -71,7 +73,7 @@ class AdminController extends Controller
             'notice_text' => 'required|string|max:2000', 'paste_alert_chars' => 'required|integer|min:50|max:100000',
             'timezone' => 'nullable|timezone|max:64', 'google_search_url' => ['nullable', 'string', 'max:500', 'regex:#^https?://\S+$#i'],
             'title_capture_always_on' => 'required|in:off,app_only,full', 'title_capture_practice' => 'required|in:off,app_only,full',
-            'title_capture_test' => 'required|in:off,app_only,full', 'log_urls' => 'nullable|boolean', 'log_queries' => 'nullable|boolean',
+            'title_capture_test' => 'required|in:off,app_only,full', 'log_urls' => 'nullable|boolean',
             'inspect_hosts' => 'nullable|string|max:5000', 'google_hide_selectors' => 'nullable|string|max:5000',
             'screen_cpu_budget_pct' => 'nullable|integer|min:1|max:100',
             'evidence_auto_screenshot' => 'nullable|boolean', 'evidence_min_severity' => 'nullable|in:low,medium,high,critical',
@@ -88,11 +90,11 @@ class AdminController extends Controller
         foreach (['always_on', 'practice', 'test'] as $m) {
             Setting::put("privacy.title_capture.$m", $d["title_capture_$m"]);
         }
-        $logEnabled = (bool) ($d['log_urls'] ?? false);
-        Setting::put('privacy.log_urls', ['enabled' => $logEnabled, 'query' => $logEnabled && (bool) ($d['log_queries'] ?? false)]);
+        Setting::put('privacy.log_urls', ['enabled' => (bool) ($d['log_urls'] ?? false)]);   // never query strings (S-62)
         $lines = fn ($s) => array_values(array_filter(array_map('trim', preg_split('/\R/', (string) $s))));
-        Setting::put('inspect_hosts', $lines($d['inspect_hosts'] ?? '') ?: NetworkPolicyWriter::DEFAULT_INSPECT_HOSTS);
-        Setting::put('google_hide_selectors', $lines($d['google_hide_selectors'] ?? ''));
+        foreach (NetworkSeed::KEYS as $k) {
+            NetworkSeed::save($k, $lines($d[$k] ?? ''));   // empty or unchanged = keep following the seed
+        }
         Lab::current()->update(['name' => $d['lab_name'], 'ccc_ip' => $d['ccc_ip'], 'subnet' => $d['lab_subnet']]);
         Audit::log('settings.save', null, collect($d)->except('notice_text')->all());
         $net->write();
