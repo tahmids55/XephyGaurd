@@ -1,0 +1,18 @@
+# XephyGuard native CCC (Linux), rendered by `xephyguard:install`; placeholders: ccc-deploy/native/README.md
+[Unit]
+Description=XephyGuard CCC: agent auto-discovery (UDP 47474)
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=exec
+ExecStart=@@PYTHON@@ @@PROGRAM_DIR@@/services/discovery.py
+# Read by systemd, not by the service: it needs XG_CA_DIR, XG_CCC_IP, XG_LAB_NAME, XG_AGENT_PORT.
+EnvironmentFile=@@DATA_DIR@@/.env
+Restart=on-failure
+RestartSec=2
+User=@@SERVICE_USER@@
+Group=@@SERVICE_USER@@
+CapabilityBoundingSet=
+InaccessiblePaths=-@@DATA_DIR@@/.env -@@DATA_DIR@@/ca/ca.key
+[Install]
+WantedBy=multi-user.target

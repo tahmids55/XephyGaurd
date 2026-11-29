@@ -1,0 +1,12 @@
+# PHP (FastCGI) location body for the native nginx.conf; rendered to @@DATA_DIR@@/nginx/xg-php.conf.
+# Every request goes to Laravel's front controller. The X-SSL-* params are set from nginx's own TLS
+# variables, which also hides any client-sent header of the same name; X-Forwarded-For is emptied.
+fastcgi_pass php;
+include @@NGINX_CONF_DIR@@/fastcgi_params;
+fastcgi_param SCRIPT_FILENAME @@APP_DIR@@/public/index.php;
+fastcgi_param HTTPS $https if_not_empty;
+fastcgi_param HTTP_X_FORWARDED_FOR "";
+fastcgi_param HTTP_X_AGENT_CERT_FINGERPRINT "";
+fastcgi_param HTTP_X_SSL_CLIENT_VERIFY $ssl_client_verify;
+fastcgi_param HTTP_X_SSL_CLIENT_CERT $ssl_client_escaped_cert;
+fastcgi_read_timeout 60s;

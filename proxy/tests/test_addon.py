@@ -249,6 +249,18 @@ def test_server_connect_refuses_internal_and_odd_ports(addon, address):
         assert data.server.error and "blocked by XephyGuard" in data.server.error
 
 
+def test_server_connect_refuses_own_interfaces_and_this_network(addon):
+    """The CCC host's own interface addresses count as CCC addresses, not only ccc_ip; 0.0.0.0/8 is refused."""
+    import asyncio
+
+    from xg_netpolicy.proxy_logic import local_addresses
+
+    for host in [str(ip) for ip in local_addresses()] + ["0.1.2.3"]:
+        data = _server_data("192.168.10.99", (host, 443))
+        asyncio.run(addon.server_connect(data))
+        assert data.server.error and "blocked by XephyGuard" in data.server.error, host
+
+
 def test_server_connect_allows_public_web(addon):
     import asyncio
 

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- XephyGuard native CCC (Windows, WinSW 2.x), rendered by xephyguard:install; placeholders: ccc-deploy/native/README.md.
+     Logon account: NT SERVICE\xephyguard-discovery (set by the installer), never LocalSystem. -->
+<service>
+  <id>xephyguard-discovery</id>
+  <name>XephyGuard CCC: discovery</name>
+  <description>Agent auto-discovery on UDP 47474</description>
+  <executable>@@PYTHON@@</executable>
+  <arguments>@@PROGRAM_DIR@@/services/discovery.py</arguments>
+  <!-- Non-secret values only (Linux reads them from .env). -->
+  <env name="XG_CA_DIR" value="@@DATA_DIR@@/ca"/>
+  <env name="XG_CCC_IP" value="@@CCC_IP@@"/>
+  <env name="XG_LAB_NAME" value="@@LAB_NAME@@"/>
+  <startmode>Automatic</startmode>
+  <onfailure action="restart" delay="2 sec"/>
+  <resetfailure>1 hour</resetfailure>
+  <stoptimeout>15 sec</stoptimeout>
+  <logpath>@@DATA_DIR@@/logs</logpath>
+  <log mode="roll-by-size"><sizeThreshold>10240</sizeThreshold><keepFiles>5</keepFiles></log>
+</service>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- XephyGuard native CCC (Windows, WinSW 2.x), rendered by xephyguard:install; placeholders: ccc-deploy/native/README.md.
+     Logon account: NT SERVICE\xephyguard-proxy (set by the installer), never LocalSystem. -->
+<service>
+  <id>xephyguard-proxy</id>
+  <name>XephyGuard CCC: proxy</name>
+  <description>mitmproxy regular on 0.0.0.0:8080 + policy generator</description>
+  <executable>@@PYTHON@@</executable>
+  <arguments>-m xg_netpolicy.launcher --data-dir=@@DATA_DIR@@</arguments>
+  <env name="XG_NETWORK_MODE" value="proxy_only"/>
+  <!-- Secret: the bearer for /api/internal/net-events (the Windows proxy.env). ACL like the analysis XML. -->
+  <env name="XG_INTERNAL_TOKEN" value="@@INTERNAL_TOKEN@@"/>
+  <workingdirectory>@@PROGRAM_DIR@@/proxy</workingdirectory>
+  <startmode>Automatic</startmode>
+  <onfailure action="restart" delay="2 sec"/>
+  <resetfailure>1 hour</resetfailure>
+  <stoptimeout>15 sec</stoptimeout>
+  <logpath>@@DATA_DIR@@/logs</logpath>
+  <log mode="roll-by-size"><sizeThreshold>10240</sizeThreshold><keepFiles>5</keepFiles></log>
+</service>

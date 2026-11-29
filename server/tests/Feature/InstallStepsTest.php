@@ -1,0 +1,155 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Lab;
+use App\Models\Setting;
+use App\Models\User;
+use App\Services\Setup\MysqlProvisioner;
+use App\Services\Setup\ServiceManager;
+use Dotenv\Dotenv;
+use Illuminate\Testing\PendingCommand;
+use InvalidArgumentException;
+use Tests\TestCase;
+
+/** Install part 2 on SQLite: a pre-seeded `.env` keeps DB_CONNECTION=sqlite (EnvWriter never overwrites values). */
+class InstallStepsTest extends TestCase
+{
+    private string $dir;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->dir = sys_get_temp_dir().'/xg-steps-'.bin2hex(random_bytes(4));
+        mkdir($this->dir);
+        file_put_contents($this->dir.'/.env', "DB_CONNECTION=sqlite\nDB_DATABASE=:memory:\n");
+        $this->app->instance(ServiceManager::class, new class implements ServiceManager
+        {
+            public function kind(): string
+            {
+                return 'systemd';
+            }
+
+            public function register(array $files): array
+            {
+                return array_keys($files);
+            }
+
+            public array $started = [];
+
+            public function enter(string $dataDir): void {}
+
+            public function grant(array $paths): void {}
+
+            public function start(array $ids): void
+            {
+                $this->started = [...$this->started, ...$ids];
+            }
+        });
+    }
+
+    protected function tearDown(): void
+    {
+        $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($this->dir, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::CHILD_FIRST);
+        foreach ($it as $f) {
+            $f->isDir() && ! $f->isLink() ? rmdir($f->getPathname()) : unlink($f->getPathname());
+        }
+        rmdir($this->dir);
+        parent::tearDown();
+    }
+
+    private function install(): PendingCommand
+    {
+        return $this->artisan('xephyguard:install', ['--data-dir' => $this->dir, '--ccc-ip' => '192.168.10.1',
+            '--lab-subnet' => '192.168.10.0/24', '--lab-name' => 'CSE Lab 3', '--timezone' => 'Asia/Dhaka']);
+    }
+
+    private function state(): array
+    {
+        return json_decode((string) file_get_contents($this->dir.'/install-state.json'), true)['done'];
+    }
+
+    public function test_full_install_migrates_creates_ca_bootstraps_proxy_only(): void
+    {
+        $this->install()->expectsOutputToContain('[database] not MySQL; skipped')
+            ->doesntExpectOutputToContain('base64:')->assertSuccessful();
+        $this->assertSame(['services', 'mysql', 'database', 'migrate', 'proxy_only', 'ca', 'bootstrap', 'start'], $this->state());
+        $this->assertSame('0600', substr(sprintf('%o', fileperms($this->dir.'/install-state.json')), -4));
+        $this->assertSame('proxy_only', Setting::get('network_mode'));
+        $this->assertSame('192.168.10.1', Setting::get('ccc_ip'));
+        $this->assertSame('CSE Lab 3', Lab::query()->first()->name);
+        $this->assertNotNull(Lab::query()->first()->enroll_key_hash);
+        foreach (['ca.crt', 'ca.key', 'server.crt', 'server.key'] as $f) {
+            $this->assertFileExists($this->dir.'/ca/'.$f);
+        }
+        $this->assertSame('0600', substr(sprintf('%o', fileperms($this->dir.'/ca/ca.key')), -4));
+        $net = json_decode((string) file_get_contents($this->dir.'/net/state.json'), true);
+        $this->assertSame('proxy_only', $net['network_mode']);
+        $this->assertSame(file_get_contents($this->dir.'/ca/ca.key').file_get_contents($this->dir.'/ca/ca.crt'),
+            file_get_contents($this->dir.'/mitmproxy/mitmproxy-ca.pem'));
+        $this->assertSame('0600', substr(sprintf('%o', fileperms($this->dir.'/mitmproxy/mitmproxy-ca.pem')), -4));
+        $this->assertCount(9, $this->app->make(ServiceManager::class)->started);
+        $this->assertDirectoryExists($this->dir.'/storage/framework/views');
+        $this->assertDirectoryExists($this->dir.'/nginx/tmp');   // nginx creates its temp folders only one level deep
+    }
+
+    public function test_next_step_shows_setup_token_until_an_admin_exists_and_never_logs_it(): void
+    {
+        $this->install()->assertSuccessful();
+        $token = Dotenv::parse((string) file_get_contents($this->dir.'/.env'))['XG_SETUP_TOKEN'];
+        $this->install()->expectsOutputToContain('https://127.0.0.1/setup')->expectsOutputToContain("setup token $token")->assertSuccessful();
+        $this->assertStringNotContainsString($token, (string) file_get_contents($this->dir.'/install.log'));
+        User::factory()->create(['role' => 'admin']);
+        $this->install()->expectsOutputToContain('and sign in')->doesntExpectOutputToContain($token)->assertSuccessful();
+    }
+
+    public function test_rerun_skips_finished_steps(): void
+    {
+        $this->install()->assertSuccessful();
+        $crt = file_get_contents($this->dir.'/ca/server.crt');
+        $this->install()->expectsOutputToContain('[ca] already done')->assertSuccessful();
+        $this->assertSame($crt, file_get_contents($this->dir.'/ca/server.crt'));
+    }
+
+    public function test_failed_step_stops_and_next_run_resumes(): void
+    {
+        touch($this->dir.'/ca');                          // a file where the CA folder should go
+        $this->install()->expectsOutputToContain('Install stopped at [ca]')->expectsOutputToContain('Fix: Could not create the lab CA')
+            ->assertFailed();
+        $this->assertSame(['services', 'mysql', 'database', 'migrate', 'proxy_only'], $this->state());
+        $log = (string) file_get_contents($this->dir.'/install.log');
+        $this->assertMatchesRegularExpression('/ INFO \\[migrate\\] ok\n/', $log);
+        $this->assertMatchesRegularExpression('/ ERROR \\[ca\\] .*\n.* FIX Could not create the lab CA/', $log);
+        $this->assertSame('0600', substr(sprintf('%o', fileperms($this->dir.'/install.log')), -4));
+        unlink($this->dir.'/ca');
+        $this->install()->expectsOutputToContain('[migrate] already done')->assertSuccessful();
+        $this->assertSame(['services', 'mysql', 'database', 'migrate', 'proxy_only', 'ca', 'bootstrap', 'start'], $this->state());
+        $this->assertStringContainsString('INFO install steps complete', (string) file_get_contents($this->dir.'/install.log'));
+    }
+
+    public function test_unknown_db_connection_fails_before_any_step(): void
+    {
+        file_put_contents($this->dir.'/.env', "DB_CONNECTION=oracle\n");
+        $this->install()->expectsOutputToContain('not a known connection')->assertFailed();
+        $this->assertFileDoesNotExist($this->dir.'/install-state.json');
+    }
+
+    public function test_mysql_statements_quote_password_and_reject_bad_names(): void
+    {
+        $q = fn (string $s) => "'".str_replace("'", "''", $s)."'";
+        $sql = MysqlProvisioner::statements('xephyguard', 'xephyguard', "p'w", $q);
+        $this->assertSame('CREATE DATABASE IF NOT EXISTS `xephyguard` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci', $sql[0]);
+        $this->assertContains("CREATE USER IF NOT EXISTS 'xephyguard'@'127.0.0.1' IDENTIFIED BY 'p''w'", $sql);
+        $this->assertContains("GRANT ALL PRIVILEGES ON `xephyguard`.* TO 'xephyguard'@'localhost'", $sql);
+        $this->assertCount(7, $sql);
+        foreach ([['x`; DROP', 'u', 'p'], ['db', "u'@'%", 'p'], ['db', 'u', ''], ['db', 'u', "p\n"]] as [$d, $u, $p]) {
+            try {
+                MysqlProvisioner::statements($d, $u, $p, $q);
+                $this->fail("accepted $d / $u");
+            } catch (InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+}

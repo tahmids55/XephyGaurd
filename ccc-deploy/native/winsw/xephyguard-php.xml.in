@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- XephyGuard native CCC (Windows, WinSW 2.x), rendered by xephyguard:install; placeholders: ccc-deploy/native/README.md.
+     Logon account: NT SERVICE\xephyguard-php (set by the installer), never LocalSystem. -->
+<service>
+  <id>xephyguard-php</id>
+  <name>XephyGuard CCC: PHP (FastCGI)</name>
+  <description>php-cgi FastCGI on 127.0.0.1:9000 for nginx</description>
+  <!-- php.ini sits beside php-cgi.exe (bundle). One process, no children on Windows: requests queue in nginx.
+       PHP_FCGI_MAX_REQUESTS=0: php-cgi would otherwise exit cleanly after 500 requests. -->
+  <executable>@@PHP_CGI@@</executable>
+  <arguments>-b 127.0.0.1:9000</arguments>
+  <env name="PHP_FCGI_MAX_REQUESTS" value="0"/>
+  <env name="XG_ENV_DIR" value="@@DATA_DIR@@"/>
+  <env name="LARAVEL_STORAGE_PATH" value="@@DATA_DIR@@/storage"/>
+  <workingdirectory>@@APP_DIR@@</workingdirectory>
+  <depend>xephyguard-mysql</depend>
+  <startmode>Automatic</startmode>
+  <onfailure action="restart" delay="2 sec"/>
+  <resetfailure>1 hour</resetfailure>
+  <stoptimeout>15 sec</stoptimeout>
+  <logpath>@@DATA_DIR@@/logs</logpath>
+  <log mode="roll-by-size"><sizeThreshold>10240</sizeThreshold><keepFiles>5</keepFiles></log>
+</service>

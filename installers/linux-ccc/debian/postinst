@@ -1,0 +1,26 @@
+#!/bin/sh
+# Creates the service account and frees port 80; "xephyguard-server setup" does everything else.
+set -e
+NGINX_DIR=/etc/nginx
+
+# True only for nginx exactly as Ubuntu installs it: no other site or snippet, no edited config file.
+stock_nginx() {
+    [ "$(ls -A "$NGINX_DIR/sites-enabled" 2>/dev/null)" = default ] &&
+        [ "$(readlink -f "$NGINX_DIR/sites-enabled/default")" = "$(readlink -f "$NGINX_DIR/sites-available/default")" ] &&
+        [ -z "$(ls -A "$NGINX_DIR/conf.d" 2>/dev/null)" ] &&
+        changed=$(dpkg --verify nginx-common) && [ -z "$changed" ]
+}
+
+if [ "$1" = configure ]; then
+    if ! getent passwd xephyguard >/dev/null; then
+        adduser --system --group --no-create-home --home /var/lib/xephyguard --shell /usr/sbin/nologin xephyguard
+    fi
+    # First install only. Ubuntu's nginx dependency starts its own welcome page on :80, which the CCC needs.
+    # A web server somebody configured is left alone: "setup" then reports who holds the port.
+    if [ -z "${2:-}" ] && stock_nginx && systemctl is-enabled --quiet nginx 2>/dev/null; then
+        systemctl disable --now --quiet nginx
+        echo "Switched off Ubuntu's default nginx welcome site (the CCC needs port 80)."
+        echo "To bring it back after removing XephyGuard: sudo systemctl enable --now nginx"
+    fi
+fi
+exit 0
