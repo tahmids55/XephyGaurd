@@ -4,8 +4,10 @@ namespace Tests\Feature;
 
 use App\Models\Lab;
 use App\Models\Setting;
+use App\Models\User;
 use App\Services\Setup\MysqlProvisioner;
 use App\Services\Setup\ServiceManager;
+use Dotenv\Dotenv;
 use Illuminate\Testing\PendingCommand;
 use InvalidArgumentException;
 use Tests\TestCase;
@@ -90,6 +92,16 @@ class InstallStepsTest extends TestCase
         $this->assertCount(9, $this->app->make(ServiceManager::class)->started);
         $this->assertDirectoryExists($this->dir.'/storage/framework/views');
         $this->assertDirectoryExists($this->dir.'/nginx/tmp');   // nginx creates its temp folders only one level deep
+    }
+
+    public function test_next_step_shows_setup_token_until_an_admin_exists_and_never_logs_it(): void
+    {
+        $this->install()->assertSuccessful();
+        $token = Dotenv::parse((string) file_get_contents($this->dir.'/.env'))['XG_SETUP_TOKEN'];
+        $this->install()->expectsOutputToContain('https://127.0.0.1/setup')->expectsOutputToContain("setup token $token")->assertSuccessful();
+        $this->assertStringNotContainsString($token, (string) file_get_contents($this->dir.'/install.log'));
+        User::factory()->create(['role' => 'admin']);
+        $this->install()->expectsOutputToContain('and sign in')->doesntExpectOutputToContain($token)->assertSuccessful();
     }
 
     public function test_rerun_skips_finished_steps(): void

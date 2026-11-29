@@ -102,6 +102,16 @@ class DoctorChecksTest extends TestCase
         $this->assertTrue($this->check('Proxy auto-config (PAC)')['ok']);
     }
 
+    public function test_native_install_skips_the_dns_check_and_names_systemd_services(): void
+    {
+        $this->assertNotNull($this->check('Lab DNS resolver'));
+        $this->assertStringContainsString('docker compose', $this->check('Scheduler')['fix']);
+        config(['xephyguard.native' => true]);
+        $this->assertNull($this->check('Lab DNS resolver'));
+        $this->assertStringNotContainsString('docker', $this->check('Scheduler')['fix']);
+        $this->assertStringContainsString('xephyguard-scheduler', $this->check('Scheduler')['fix']);
+    }
+
     public function test_mtls_endpoint_down_is_reported_with_a_fix(): void
     {
         config(['xephyguard.agent_port' => $this->closedPort()]);

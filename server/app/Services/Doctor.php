@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Pc;
 use App\Models\Setting;
 use App\Models\SignatureVersion;
+use App\Models\User;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -31,7 +32,7 @@ class Doctor
             DB::select('select 1');
             $add('Database', true, 'Connected to '.DB::connection()->getDriverName());
         } catch (\Throwable $e) {
-            $add('Database', false, 'Cannot reach the database: '.$e->getMessage(), 'Check the mysql container: docker compose ps mysql');
+            $add('Database', false, 'Cannot reach the database: '.$e->getMessage(), $this->hint('mysql', 'Check the mysql container: docker compose ps mysql'));
         }
 
         $ca = CertificateAuthority::fromConfig();
@@ -56,48 +57,52 @@ class Doctor
         $state = config('xephyguard.net_state_path');
         $fresh = is_file($state);
         $add('Network policy file', $fresh, $fresh ? 'Written '.date('Y-m-d H:i:s', filemtime($state)) : "Missing: $state",
-            'Run php artisan xephyguard:net:write and check the netpolicy container logs');
+            $this->hint('proxy', 'Run php artisan xephyguard:net:write and check the netpolicy container logs'));
 
         $proxyOk = $this->tcp(Setting::get('ccc_ip'), (int) config('xephyguard.proxy_port'));
         $add('Proxy reachable', $proxyOk, $proxyOk ? 'Transparent proxy is listening' : 'Nothing listens on the proxy port',
-            'docker compose logs proxy', 'warning');
+            $this->hint('proxy', 'docker compose logs proxy'), 'warning');
 
-        $dnsOk = $this->tcp(Setting::get('ccc_ip'), 53);
-        $add('Lab DNS resolver', $dnsOk, $dnsOk ? 'Resolver answers on port 53' : 'Resolver not reachable on port 53',
-            'docker compose logs dns; make sure systemd-resolved does not hold port 53 (install.sh disables its stub listener)', 'warning');
+        // The native install has no lab DNS resolver (proxy_only, DECISIONS #33).
+        if (! config('xephyguard.native')) {
+            $dnsOk = $this->tcp(Setting::get('ccc_ip'), 53);
+            $add('Lab DNS resolver', $dnsOk, $dnsOk ? 'Resolver answers on port 53' : 'Resolver not reachable on port 53',
+                'docker compose logs dns; make sure systemd-resolved does not hold port 53 (install.sh disables its stub listener)', 'warning');
+        }
 
         $free = @disk_free_space(storage_path());
         $gb = $free ? round($free / 1e9, 1) : 0;
         $add('Disk space', $gb > 5, "$gb GB free", 'Free disk space or shorten raw-event retention in Settings', 'warning');
 
         $add('Analysis service', app(AnalysisClient::class)->health(), 'Behavioral scoring service',
-            'docker compose logs analysis', 'warning');
+            $this->hint('analysis', 'docker compose logs analysis'), 'warning');
 
         $queueBacklog = DB::table('jobs')->count();
-        $add('Background jobs', $queueBacklog < 100, "$queueBacklog queued jobs", 'docker compose logs worker', 'warning');
+        $add('Background jobs', $queueBacklog < 100, "$queueBacklog queued jobs", $this->hint('queue', 'docker compose logs worker'), 'warning');
 
         $oldest = rescue(fn () => DB::table('jobs')->min('available_at'), null, false);
         $stuck = $oldest !== null && time() - (int) $oldest > 300;
         $add('Queue worker', ! $stuck, $stuck ? 'A job has waited more than 5 minutes: the worker is not running' : 'No job waiting more than 5 minutes',
-            'Start the queue worker service (Docker: docker compose logs worker)', 'warning');
+            $this->hint('queue', 'Start the queue worker service (Docker: docker compose logs worker)'), 'warning');
 
         $beat = rescue(fn () => Cache::get(self::HEARTBEAT_KEY), null, false);
         $age = $beat === null ? null : time() - (int) $beat;
         $add('Scheduler', $age !== null && $age < 180, $age === null ? 'No scheduler heartbeat recorded' : "Last heartbeat $age s ago",
-            'Start the scheduler service (Docker: docker compose logs scheduler)', 'warning');
+            $this->hint('scheduler', 'Start the scheduler service (Docker: docker compose logs scheduler)'), 'warning');
 
         $rHost = (string) config('reverb.servers.reverb.host');
         $rHost = in_array($rHost, ['', '0.0.0.0', '::'], true) ? '127.0.0.1' : $rHost;
         $rPort = (int) config('reverb.servers.reverb.port');
         $rOk = $this->tcp($rHost, $rPort);
         $add('Live updates (Reverb)', $rOk, $rOk ? "Listening on $rHost:$rPort" : "Nothing listens on $rHost:$rPort",
-            'Start the reverb service (Docker: docker compose logs reverb)', 'warning');
+            $this->hint('reverb', 'Start the reverb service (Docker: docker compose logs reverb)'), 'warning');
 
         $ip = Setting::get('ccc_ip');
         if (Setting::get('network_mode', config('xephyguard.network_mode')) === 'proxy_only') {
             $pacOk = $ip && str_contains($this->httpBody("http://$ip/proxy.pac"), 'FindProxyForURL');
             $add('Proxy auto-config (PAC)', $pacOk, $pacOk ? "Served at http://$ip/proxy.pac" : "http://$ip/proxy.pac does not return a PAC file",
-                'Check nginx serves /proxy.pac on port 80 and the CCC IP in Settings', 'warning');
+                User::query()->where('role', 'admin')->exists() ? 'Check nginx serves /proxy.pac on port 80 and the CCC IP in Settings'
+                    : 'Create the admin account first (https://127.0.0.1/setup on the CCC); until then every page redirects there', 'warning');
         }
 
         if ($ca->exists()) {
@@ -120,6 +125,17 @@ class Doctor
             'Enable NTP on the lab PCs (the CCC still corrects event times)', 'warning');
 
         return $r;
+    }
+
+    /** The Docker fix text, or for a native install where that service logs. */
+    private function hint(string $service, string $docker): string
+    {
+        if (! config('xephyguard.native')) {
+            return $docker;
+        }
+
+        return PHP_OS_FAMILY === 'Windows' ? "Check the xephyguard-$service service and its log in the data folder"
+            : "Check the service: sudo journalctl -u xephyguard-$service -n 50";
     }
 
     private function httpBody(string $url): string
