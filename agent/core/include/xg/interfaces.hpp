@@ -195,6 +195,8 @@ public:
     /// start(); without a handler frames are dropped. Called on the IPC thread: must not block for long.
     using FrameHandler = std::function<void(const Peer&, std::string&& frame)>;
     virtual void set_frame_handler(FrameHandler h) { (void)h; }
+    /// Receives evidence JPEG records (F123; type and size already checked). Same rules as the frame handler.
+    virtual void set_evidence_handler(FrameHandler h) { (void)h; }
 };
 
 class IIpcClient {
@@ -253,6 +255,9 @@ public:
     virtual void set_taskmgr_disabled(bool /*disabled*/) {}
     /// Sets (non-empty) or clears (empty) the user's system proxy PAC URL. Idempotent.
     virtual void set_user_proxy(const std::string& pac_url) = 0;
+    /// Linux: the session environment the helper inherited (XDG_SESSION_TYPE) is from an earlier login, so it
+    /// cannot see this session's display. Other platforms: never.
+    virtual bool session_env_stale() { return false; }
 };
 
 /// Everything the per-session helper needs.
