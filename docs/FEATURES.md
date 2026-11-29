@@ -716,6 +716,8 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 - **Code:** `proxy/xg_netpolicy/` (`generate.py`, `domains.py`, `state.py`), `proxy/dns/unbound.conf`,
   `ccc-deploy/docker/netpolicy-run.sh`.
 - **Status:** working (`generate_outputs`, `state_groups`, `domain_suffix_matching`).
+- **Remote control:** `unbound-control` only over the unix socket `/run/unbound.ctl` inside the netpolicy
+  container (0660); no TCP control port (`unbound_remote_control_is_unix_socket_only`, I-PROXY-2).
 - **Test:** 1. Start a Test session. 2. On the PC `nslookup chatgpt.com <ccc-ip>` is blocked.
 
 ### F66. nftables gateway rules

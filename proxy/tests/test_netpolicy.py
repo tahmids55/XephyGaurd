@@ -228,3 +228,14 @@ def test_policy_cache_refuses_ccc_ip_and_own_interfaces(state_file, tmp_path):
     for ip in local_addresses():
         assert pc.upstream_refusal([str(ip)], 443) is not None
     assert pc.upstream_refusal(["93.184.216.34"], 443) is None
+
+
+@pytest.mark.parametrize("conf", ["proxy/dns/unbound.conf", "ccc-deploy/docker/unbound-local.conf"])
+def test_unbound_remote_control_is_unix_socket_only(conf):
+    """I-PROXY-2: host networking means any TCP control port is reachable by every CCC process."""
+    import pathlib
+    root = pathlib.Path(__file__).resolve().parents[2]
+    lines = [ln.split("#", 1)[0].strip() for ln in (root / conf).read_text().splitlines()]
+    ifaces = [ln.split(":", 1)[1].strip() for ln in lines if ln.startswith("control-interface:")]
+    assert ifaces == ["/run/unbound.ctl"]
+    assert "control-port:" not in "\n".join(lines)
