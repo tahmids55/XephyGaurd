@@ -158,6 +158,7 @@ services:
       SCREEN_GATEWAY_INTERNAL_TOKEN: ${XG_INTERNAL_TOKEN}  # agent cert -> PC lookup on 127.0.0.1:8000
       SCREEN_GATEWAY_ISSUER: ${SCREEN_GATEWAY_ISSUER:-xephyguard-ccc}
       SCREEN_GATEWAY_AUDIENCE: ${SCREEN_GATEWAY_AUDIENCE:-xephyguard-gateway}
+      SCREEN_GATEWAY_TRUSTED_PROXY: 127.0.0.1  # nginx (same host) passes the verified agent cert from :8443/screen-gw/agent
 
 volumes:
   xg_local_mysql:

@@ -19,5 +19,5 @@
   the agent policy, its PEM as `interception_ca` in the policy response, `GET /interception-ca.crt`, and its
   fingerprint on Downloads; a file that is not a CA certificate counts as none (S-75). ccc-deploy install.sh,
   `xephyguard-ccc update` and bootstrap-local.sh create it, and mitmproxy signs with it instead of the lab CA
-  (ccc-deploy Step 7, DECISIONS #31).
+  (ccc-deploy Step 7, DECISIONS #33).
 - **Test:** 1. `php artisan xephyguard:ca:init --server-ip=127.0.0.1`. 2. `curl -s localhost:8000/ca.crt | openssl x509 -noout -subject -fingerprint -sha256`.

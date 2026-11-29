@@ -57,7 +57,7 @@
   name), which writes `/var/lib/xephyguard/mitmproxy/mitmproxy-ca.pem` (0600, uid 1500) and the certificate to
   `/var/lib/xephyguard/ca/interception-ca.crt` for the server to publish; it keeps a valid one and replaces a
   lab-root bundle from an older install, a non-CA, one near expiry or one with other excluded names
-  (ccc-deploy Step 7, I-CCC-3, DECISIONS #31).
+  (ccc-deploy Step 7, I-CCC-3, DECISIONS #33).
 - **Trigger:** `sudo ccc-deploy/install.sh`; `docker compose -f ccc-deploy/docker-compose.yml up -d`.
 - **Code:** `ccc-deploy/install.sh`, `docker-compose.yml`, `docker/*.Dockerfile`, `nginx/xephyguard.conf`.
 - **Status:** partly working (compose config valid; `install.sh` never run on a real two-NIC host).
