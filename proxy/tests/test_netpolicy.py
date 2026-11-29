@@ -4,7 +4,7 @@ import pytest
 
 from xg_netpolicy import generate
 from xg_netpolicy.domains import DomainSet, PathRules, normalize_domain, parse_list
-from xg_netpolicy.proxy_logic import PolicyCache, google_search_rewrite, inject_css
+from xg_netpolicy.proxy_logic import PolicyCache, google_search_rewrite, inject_css, local_addresses, upstream_refusal
 from xg_netpolicy.state import State
 
 
@@ -200,3 +200,31 @@ def test_native_never_calls_nft_or_unbound(state_dict, tmp_path, monkeypatch, mo
     state.write_text(json.dumps(state_dict))
     assert generate.main(["--state", str(state), "--apply", "--native"]) == 0
     assert (tmp_path / "proxy.json").exists()
+
+
+@pytest.mark.parametrize("addrs,port", [
+    (["127.0.0.1"], 8953), (["127.0.0.1"], 443), (["::1"], 443), (["::ffff:127.0.0.1"], 80),
+    (["0.0.0.0"], 80), (["0.1.2.3"], 443), (["::"], 443), (["169.254.169.254"], 80), (["fe80::1"], 443),
+    (["224.0.0.1"], 80), (["192.168.10.2"], 443), (["93.184.216.34", "127.0.0.1"], 443), ([], 443),
+    (["93.184.216.34"], 22), (["93.184.216.34"], 8080), (["93.184.216.34"], 8443),
+])
+def test_upstream_refusal_blocks_local_and_odd_ports(addrs, port):
+    import ipaddress
+    assert upstream_refusal(addrs, port, {ipaddress.ip_address("192.168.10.2")}) is not None
+
+
+@pytest.mark.parametrize("addrs,port", [
+    (["93.184.216.34"], 443), (["93.184.216.34"], 80), (["2606:2800:220:1::248"], 443), (["10.1.2.3"], 443),
+])
+def test_upstream_refusal_allows_web_destinations(addrs, port):
+    import ipaddress
+    assert upstream_refusal(addrs, port, {ipaddress.ip_address("192.168.10.2")}) is None
+
+
+def test_policy_cache_refuses_ccc_ip_and_own_interfaces(state_file, tmp_path):
+    generate.generate(state_file, tmp_path / "net")
+    pc = PolicyCache(tmp_path / "net" / "proxy.json")
+    assert pc.upstream_refusal(["192.168.10.2"], 443) is not None     # ccc_ip from the policy
+    for ip in local_addresses():
+        assert pc.upstream_refusal([str(ip)], 443) is not None
+    assert pc.upstream_refusal(["93.184.216.34"], 443) is None

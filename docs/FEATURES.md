@@ -727,8 +727,11 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 ### F67. SNI blocking without decryption
 - **What:** the proxy closes TLS connections to blocked hosts from the ClientHello alone.
 - **Code:** `proxy/addons/xephyguard_addon.py::tls_clienthello`.
-- **Status:** working (`tls_clienthello_blocks_without_decryption`).
+- **Status:** working (`tls_clienthello_blocks_without_decryption`). For every client the proxy
+  also refuses upstream ports other than 80/443 and loopback, link-local and CCC-own addresses
+  (`server_connect`, `upstream_refusal`; names are resolved, checked and pinned).
 - **Test:** 1. In a Test session, `curl https://chatgpt.com` via the proxy fails at TLS.
+  2. From any PC, `curl -p -x http://<ccc>:8080 http://127.0.0.1:8953/` is refused.
 
 ### F68. Path rules and selective inspection
 - **What:** for chosen hosts (`inspect_hosts`) the proxy decrypts and blocks specific paths.

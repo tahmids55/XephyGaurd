@@ -13,8 +13,11 @@ Behaviour per TLS connection (decided at ClientHello, before any decryption):
 """
 from __future__ import annotations
 
+import asyncio
+import ipaddress
 import logging
 import os
+import socket
 import sys
 
 from mitmproxy import ctx, http, tls
@@ -22,6 +25,7 @@ from mitmproxy.proxy import server_hooks
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from xg_netpolicy.proxy_logic import (  # noqa: E402
+    ALLOWED_UPSTREAM_PORTS,
     GOOGLE_HOST,
     EventShipper,
     PolicyCache,
@@ -78,9 +82,39 @@ class XephyGuard:
                     self.events.emit(client_ip=ip, host=sni, layer="sni", action="allowed")
         # "inspect": let mitmproxy intercept with the lab CA
 
-    def server_connect(self, data: server_hooks.ServerConnectionHookData) -> None:
+    async def server_connect(self, data: server_hooks.ServerConnectionHookData) -> None:
         if data.client.id in self.blocked_conns:
             data.server.error = "blocked by XephyGuard"
+            return
+        assert self.cache
+        # I-PROXY-1: no client may reach loopback, link-local or CCC-own services, or ports other than 80/443,
+        # through the proxy (e.g. CONNECT 127.0.0.1:8953 to Unbound remote control).
+        if not data.server.address:
+            data.server.error = "blocked by XephyGuard: no destination"
+            return
+        host, port = str(data.server.address[0]), int(data.server.address[1])
+        addrs: list[str] = []
+        try:
+            ipaddress.ip_address(host.split("%", 1)[0])
+            addrs = [host]
+        except ValueError:
+            if port in ALLOWED_UPSTREAM_PORTS:  # never resolve for a port we refuse anyway
+                try:
+                    infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+                    addrs = [str(i[4][0]) for i in infos]
+                except (OSError, UnicodeError):
+                    addrs = []
+        reason = self.cache.upstream_refusal(addrs, port)
+        if reason:
+            ip = data.client.peername[0] if data.client.peername else None
+            log.warning("refused upstream %r:%s for %r: %s", host[:253], port, ip, reason)
+            data.server.error = f"blocked by XephyGuard: {reason}"
+            return
+        if addrs[0] != host:
+            # Pin the checked address so mitmproxy does not resolve the name again (DNS rebinding).
+            if data.server.sni is None:
+                data.server.sni = host
+            data.server.address = (addrs[0], port)
 
     def client_disconnected(self, client) -> None:
         self.blocked_conns.discard(client.id)
