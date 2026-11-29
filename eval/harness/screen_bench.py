@@ -92,7 +92,7 @@ def run(args: argparse.Namespace) -> int:
         rows = []
         for w in args.workload or WORKLOADS:
             res = subprocess.run(screenbench_cmd(sbbin, gw, str(bench), w, args.seconds, capture, args.cpu),
-                                 capture_output=True, text=True, env=env, timeout=args.seconds + 60)
+                                 capture_output=True, text=True, env=env, timeout=args.seconds + 60, check=False)
             if res.returncode != 0 or not res.stdout.strip():
                 print(f"{w}: failed: {res.stderr.strip()}", file=sys.stderr)
                 return 1

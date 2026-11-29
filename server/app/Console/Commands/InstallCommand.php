@@ -23,7 +23,7 @@ use Illuminate\Support\Facades\Facade;
 use InvalidArgumentException;
 
 /**
- * Native CCC install (DECISIONS #33). Part 1: data-folder `.env` with random secrets. Part 2: render ccc-deploy/native/
+ * Native CCC install (DECISIONS #34). Part 1: data-folder `.env` with random secrets. Part 2: render ccc-deploy/native/
  * configs + register and enable the 9 services, MySQL datadir init + start, database + user,
  * migrate, proxy_only settings, CA + server cert, bootstrap, mitmproxy CA file + start all services. Safe to re-run: finished steps are recorded in
  * `{data_dir}/install-state.json` and skipped, so a failed run resumes where it stopped. Every run appends to

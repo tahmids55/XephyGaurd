@@ -36,16 +36,19 @@ class EvidenceCapture extends Model
         'occurred_at' => 'datetime',
     ];
 
+    /** @return BelongsTo<Pc, $this> */
     public function pc(): BelongsTo
     {
         return $this->belongsTo(Pc::class);
     }
 
+    /** @return BelongsTo<LabSession, $this> */
     public function session(): BelongsTo
     {
         return $this->belongsTo(LabSession::class, 'lab_session_id');
     }
 
+    /** @return BelongsTo<User, $this> */
     public function capturer(): BelongsTo
     {
         return $this->belongsTo(User::class, 'captured_by');
@@ -65,8 +68,8 @@ class EvidenceCapture extends Model
             'sha256' => $this->sha256,
             'size_bytes' => $this->size_bytes,
             'note' => $this->note,
-            'occurred_at' => $this->occurred_at?->format('H:i:s'),
-            'occurred_iso' => $this->occurred_at?->toIso8601String(),
+            'occurred_at' => $this->occurred_at->format('H:i:s'),
+            'occurred_iso' => $this->occurred_at->toIso8601String(),
             'url' => route('evidence.show', $this),
         ];
     }

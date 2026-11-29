@@ -4,7 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Setting;
 use App\Services\CertificateAuthority;
-use App\Services\Doctor;
+use App\Services\HealthChecks;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
@@ -30,7 +30,7 @@ class DoctorChecksTest extends TestCase
 
     private function check(string $name): ?array
     {
-        return collect(app(Doctor::class)->run())->firstWhere('check', $name);
+        return collect(app(HealthChecks::class)->run())->firstWhere('check', $name);
     }
 
     /** A port on 127.0.0.1 that nothing listens on. */
@@ -76,7 +76,7 @@ class DoctorChecksTest extends TestCase
         $this->assertNotNull($event);
         $event->run($this->app);
         $this->assertTrue($this->check('Scheduler')['ok']);
-        Cache::forever(Doctor::HEARTBEAT_KEY, time() - 600);
+        Cache::forever(HealthChecks::HEARTBEAT_KEY, time() - 600);
         $this->assertFalse($this->check('Scheduler')['ok']);
     }
 

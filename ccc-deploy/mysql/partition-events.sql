@@ -1,9 +1,11 @@
 -- Optional: monthly RANGE partitioning of the high-volume `events` table (MySQL 8).
 -- MySQL requires the partitioning column in every unique key, so the primary key and the
 -- (agent_id, seq) de-duplication key are rebuilt to include occurred_at. Run during maintenance:
---   docker compose exec -T mysql mysql -uroot -p"$DB_ROOT_PASSWORD" xephyguard < mysql/partition-events.sql
+--   docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot xephyguard' < mysql/partition-events.sql
 -- Dropping an old partition is then an instant retention purge:
 --   ALTER TABLE events DROP PARTITION p2026_01;
+-- Then run mysql/partition-maintenance.sql once: it adds the partitions from 2027-03 on and a monthly
+-- event that keeps three months ahead, so new events do not end up in pmax (I-CCC-27).
 
 ALTER TABLE events DROP FOREIGN KEY events_pc_id_foreign;
 ALTER TABLE events DROP PRIMARY KEY, ADD PRIMARY KEY (id, occurred_at);

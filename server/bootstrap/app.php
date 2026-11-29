@@ -38,7 +38,7 @@ $app = Application::configure(basePath: dirname(__DIR__))
         );
     })->create();
 
-// Native Windows CCC: WinSW has no env file, so services name the data folder that holds `.env` (DECISIONS #33).
+// Native Windows CCC: WinSW has no env file, so services name the data folder that holds `.env` (DECISIONS #34).
 if (is_string($dir = getenv('XG_ENV_DIR')) && $dir !== '') {
     $app->useEnvironmentPath($dir);
 }

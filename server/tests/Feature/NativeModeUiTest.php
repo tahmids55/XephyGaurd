@@ -5,7 +5,7 @@ namespace Tests\Feature;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
-/** Native install (XG_NATIVE) offers proxy_only only; the Docker install keeps both modes (DECISIONS #33). */
+/** Native install (XG_NATIVE) offers proxy_only only; the Docker install keeps both modes (DECISIONS #34). */
 class NativeModeUiTest extends TestCase
 {
     use RefreshDatabase;

@@ -1,4 +1,4 @@
-# Native CCC templates (no Docker, proxy_only; DECISIONS #33)
+# Native CCC templates (no Docker, proxy_only; DECISIONS #34)
 
 `xephyguard:install` (step `services`) renders these files from `<program-dir>/ccc-deploy/native/`
 (`server/app/Services/Setup/NativeTemplates.php`). It replaces every `@@NAME@@` and refuses values with

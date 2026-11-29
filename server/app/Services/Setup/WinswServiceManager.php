@@ -30,7 +30,7 @@ final class WinswServiceManager implements ServiceManager
             if (Process::timeout(60)->run(['sc.exe', 'query', $id])->failed()) {   // 1060: not installed yet
                 NativeTemplates::run([$exe, 'install']);
             }
-            // WinSW installs as LocalSystem; every service runs as its own virtual account instead (THREAT_MODEL #39).
+            // WinSW installs as LocalSystem; every service runs as its own virtual account instead (THREAT_MODEL #42).
             NativeTemplates::run(['sc.exe', 'config', $id, 'obj=', "NT SERVICE\\$id"]);
             $ids[] = $id;
         }

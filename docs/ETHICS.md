@@ -20,7 +20,7 @@ such controls work.
 | Copy/paste size, line count, "looks like code" flag — **never the text** | – | ✓ | ✓ |
 | Work-folder save timestamps and size changes — **never file contents** | – | – | ✓ |
 | Blocked website attempts (host name) | – | if blocking | ✓ |
-| Visited hosts/paths of allowed sites | – | off by default | off by default |
+| Visited hosts/paths of allowed sites (never the query string, so never search terms) and visits to known AI/IDE sites (`observed`: host and first path segment only), both recorded only with this setting on and during a session, never outside class | – | off by default | off by default |
 | Live screen view by lab staff (on demand, not stored; every view is logged in `screen_view_audits`) | on request | on request | on request |
 | Streaming cost while viewed: frames/s, kbit/s, CPU % and throttle level (numbers only, in the heartbeat) | on request | on request | on request |
 | Screenshot saved as evidence by an instructor, only from their own open audited live view (with a note; saving and every viewing audited; deleted with raw data) | on request | on request | on request |
@@ -38,6 +38,16 @@ cannot widen what is kept.
 Monitor layout (screen Step 35): the number of monitors and each one's position and size in pixels (a few numbers), sent to the viewer during a staff-requested live view so it can offer a monitor picker; no names, no content, not stored.
 
 Live view pointer position (screen Step 34): two numbers (x, y), up to 30 per second, sent only during a staff-requested live view and never while the screen is masked; not stored, no cursor image, not logged.
+
+## Web traffic decryption
+The CCC filters websites by host name without decrypting them. Only for PCs in a Test or AI-blocking session, and
+only for the exact search hosts in the lab's list (by default Google, Bing, Hugging Face, DuckDuckGo and Brave Search
+pages, `data/network/proxy.yaml`), the proxy decrypts the page to switch off AI summaries and block AI paths. Sub-sites
+of those hosts are not decrypted unless the lab adds them on purpose. A host named by one of the session's blocked-path
+rules (for example hf.co for `hf.co/chat`, aws.amazon.com for `aws.amazon.com/q` in Test mode) is decrypted as well, that exact host
+only, so the rule can block the path. Sign-in, mail, document, calendar and chat hosts
+(for example accounts.google.com, mail.google.com, docs.google.com, login.live.com, outlook.office.com) are never
+decrypted, even if the list asks for them. Nothing from a decrypted page is stored except what the table above lists.
 
 ## Screen privacy mask
 A live screen view never shows the content of windows on the CCC's privacy list (password managers, online banking,
@@ -62,6 +72,9 @@ XephyGuard only raises **flags for human review**. Every score lists the signals
 what the system could not observe. No sanction is applied automatically. Instructors are asked to
 discuss flags with the student before acting. Students with accommodations can be marked exempt; their
 behavioral signals are then ignored and the exemption is logged.
+The scoring service reads from the roster only what it needs to link a score to a student: the
+internal id, the OS login and the exemption flag and reason. It never reads names, student numbers
+or research pseudonyms.
 
 ## Retention and access
 * Raw events, commands (including message text sent to students) and evidence images: deleted after the configured period (default 140 days ≈ one semester).

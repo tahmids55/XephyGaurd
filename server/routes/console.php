@@ -2,7 +2,7 @@
 
 use App\Jobs\PurgeRetention;
 use App\Services\CertificateAuthority;
-use App\Services\Doctor;
+use App\Services\HealthChecks;
 use App\Services\SessionManager;
 use App\Services\SignatureCompiler;
 use Illuminate\Support\Facades\Cache;
@@ -26,6 +26,6 @@ Schedule::call(function () {
     }
 })->everyMinute()->name('xg-signatures-autopublish')->withoutOverlapping();
 // Scheduler heartbeat for xephyguard:doctor.
-Schedule::call(fn () => Cache::forever(Doctor::HEARTBEAT_KEY, time()))->everyMinute()->name('xg-heartbeat');
+Schedule::call(fn () => Cache::forever(HealthChecks::HEARTBEAT_KEY, time()))->everyMinute()->name('xg-heartbeat');
 // Retention purge of raw events.
 Schedule::job(new PurgeRetention)->dailyAt('03:15');

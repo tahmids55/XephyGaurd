@@ -7,10 +7,11 @@ from urllib import error, request
 import pytest
 
 from xg_analysis import service
+from xg_analysis.features import SessionNotFound
 from xg_analysis.scoring import GENERIC_NOT_OBSERVABLE, score_v1
 
 ZERO = dict(ai_flags=0, tamper_flags=0, net_flags=0, blocked_attempts=0, largest_paste=0, largest_paste_code=False,
-            early_paste_chars=0, paste_to_typed=0, pasted_chars=0, idle_then_burst=0, keys_total=1000,
+            largest_paste_early=False,             early_paste_chars=0, paste_to_typed=0, pasted_chars=0, idle_then_burst=0, keys_total=1000,
             backspace_ratio=0.08, time_outside_ide=0, focus_switches_per_min=0, keys_per_min=150, burstiness=1)
 
 
@@ -24,14 +25,15 @@ class _FakeDb:
 
 @pytest.fixture
 def srv(monkeypatch):
-    monkeypatch.setenv("XG_INTERNAL_TOKEN", "tok")
+    monkeypatch.setenv("XG_ANALYSIS_TOKEN", "tok")
     monkeypatch.setattr(service, "Db", _FakeDb)
+    monkeypatch.setattr(service, "HEALTH", service.HealthCheck(connect=_FakeDb))
     calls = []
 
     def fake_score(db, sid):
         calls.append(sid)
         if sid == 404:
-            raise KeyError("no session")
+            raise SessionNotFound("no session")
         if sid == 500:
             raise RuntimeError("boom")
         return {"session_id": sid, "scored": 1, "flagged": []}
@@ -60,6 +62,7 @@ def test_f009_health_needs_no_token_and_reflects_db(srv):
     assert _call(url + "/health") == (200, {"ok": True})
     _FakeDb.ok = False
     try:
+        service.HEALTH._checked_at = None                                   # skip the 5 s cache
         assert _call(url + "/health") == (503, {"ok": False})
     finally:
         _FakeDb.ok = True
@@ -77,18 +80,18 @@ def test_f009_score_requires_exact_bearer_token(srv):
 
 def test_f009_score_error_mapping(srv, monkeypatch):
     url, _ = srv
-    assert _call(url + "/score", "POST", {}, token="tok")[0] == 404                      # missing session_id -> KeyError
+    assert _call(url + "/score", "POST", {}, token="tok")[0] == 422                      # missing session_id
     assert _call(url + "/score", "POST", {"session_id": 404}, token="tok")[0] == 404      # unknown session
     assert _call(url + "/score", "POST", {"session_id": "abc"}, token="tok")[0] == 422
     assert _call(url + "/score", "POST", b"{not json", token="tok")[0] == 422
     code, body = _call(url + "/score", "POST", {"session_id": 500}, token="tok")
-    assert code == 500 and body == {"error": "boom"}
+    assert code == 500 and body["error"] == "internal error" and "boom" not in json.dumps(body) and body["error_id"]
     assert _call(url + "/other", "POST", {"session_id": 1}, token="tok")[0] == 404
 
 
 def test_f009_empty_server_token_rejects_everything(srv, monkeypatch):
     url, _ = srv
-    monkeypatch.setenv("XG_INTERNAL_TOKEN", "")
+    monkeypatch.setenv("XG_ANALYSIS_TOKEN", "")
     assert _call(url + "/score", "POST", {"session_id": 1}, token="")[0] == 401
 
 
