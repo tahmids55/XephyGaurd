@@ -56,7 +56,7 @@ Gateway mode is not offered (code stays, untouched). The Docker `install.sh` pat
 - [x] 3.2 MySQL config template (127.0.0.1, datadir) + 9 hardened systemd units.
 - [x] 3.3 9 WinSW XML service files.
 - [x] 3.4 server: install renders the templates and registers services through the adapter (systemctl / WinSW); tests.
-- [ ] 3.5 server: MySQL datadir init (`--initialize-insecure`) + start mysql before `database`; service-user ownership
+- [x] 3.5 server: MySQL datadir init (`--initialize-insecure`) + start mysql before `database`; service-user ownership
       of writable data dirs (Linux); `mitmproxy/mitmproxy-ca.pem` from the CA; start all services after `bootstrap`; tests.
 
 ### Phase 4: Linux .deb, installers/linux-ccc/ (Sonnet)

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Services\Setup\NativeRuntime;
 use App\Services\Setup\NativeTemplates;
 use App\Services\Setup\SystemdServiceManager;
 use App\Services\Setup\WinswServiceManager;
@@ -89,5 +90,44 @@ class NativeServicesTest extends TestCase
         $this->assertStringContainsString('upstream php    { server 127.0.0.1:9000; }', (string) file_get_contents("$data/nginx/nginx.conf"));
         Process::assertRan(fn ($p) => $p->command === ["$data/services/xephyguard-mysql.exe", 'install']);
         Process::assertRan(fn ($p) => $p->command === ['sc.exe', 'config', 'xephyguard-mysql', 'obj=', 'NT SERVICE\\xephyguard-mysql']);
+    }
+
+    public function test_mysql_init_sets_root_passwords_once_then_starts_mysql(): void
+    {
+        $m = new SystemdServiceManager($this->dir.'/units', 'xgtest');
+        $v = NativeTemplates::values('systemd', '/opt/xephyguard', $this->dir, $this->env);
+        $env = ['DB_ROOT_PASSWORD' => str_repeat('a1', 16)];
+        $init = null;
+        Process::fake(['*mysqld*' => function ($p) use (&$init) {
+            $init = (string) file_get_contents($this->dir.'/mysql-init.sql');
+
+            return Process::result();
+        }, '*' => Process::result()]);
+
+        $this->assertSame('datadir initialized; xephyguard-mysql running', NativeRuntime::mysql($m, $v, $env, fn () => true));
+        $this->assertStringContainsString("CREATE USER 'root'@'127.0.0.1' IDENTIFIED BY '".str_repeat('a1', 16)."';", $init);
+        $this->assertFileDoesNotExist($this->dir.'/mysql-init.sql');
+        Process::assertRan(fn ($p) => $p->command === ['/opt/xephyguard/mysql/bin/mysqld', "--defaults-file={$this->dir}/mysql.cnf",
+            '--initialize-insecure', "--init-file={$this->dir}/mysql-init.sql", '--user=xephyguard']);
+        Process::assertRan(fn ($p) => array_slice($p->command, 0, 5) === ['chown', '-R', '-P', 'xgtest:xgtest', '--']);
+        Process::assertRan(fn ($p) => $p->command === ['systemctl', 'start', 'xephyguard-mysql']);
+
+        touch($this->dir.'/mysql/mysql.ibd');
+        $this->assertStringStartsWith('datadir already initialized', NativeRuntime::mysql($m, $v, $env, fn () => true));
+        $this->assertThrows(fn () => NativeRuntime::mysql($m, $v, $env, fn () => false), \RuntimeException::class, 'did not answer');
+        $this->assertThrows(fn () => NativeRuntime::mysql($m, $v, ['DB_ROOT_PASSWORD' => "x'; DROP USER root; --"], fn () => true),
+            InvalidArgumentException::class);
+        unlink($this->dir.'/mysql/mysql.ibd');
+        touch($this->dir.'/mysql/stray');
+        $this->assertThrows(fn () => NativeRuntime::mysql($m, $v, $env, fn () => true), \RuntimeException::class, 'not empty');
+    }
+
+    public function test_windows_start_accepts_already_running_and_fails_otherwise(): void
+    {
+        $m = new WinswServiceManager($this->dir.'/WinSW-x64.exe', $this->dir);
+        Process::fake(['*' => Process::result(exitCode: 1056)]);
+        $m->start(['xephyguard-mysql']);
+        Process::fake(['*' => Process::result(output: 'access denied', exitCode: 5)]);
+        $this->assertThrows(fn () => $m->start(['xephyguard-mysql']), \RuntimeException::class, 'access denied');
     }
 }

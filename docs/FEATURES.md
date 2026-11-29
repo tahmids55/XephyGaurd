@@ -1186,7 +1186,13 @@ Defined in `server/routes/console.php`.
   data dir, Linux `analysis.env` 0600) and registers + enables the services without starting them: Linux writes
   `/etc/systemd/system/` + `systemctl daemon-reload` / `enable`; Windows copies `<program-dir>/winsw/WinSW-x64.exe` per
   service, `install` if `sc.exe query` fails, then `sc.exe config obj= NT SERVICE\<id>`. Windows services load `.env`
-  via `XG_ENV_DIR` (`bootstrap/app.php`). systemctl / sc.exe / WinSW faked in tests; never run for real.
+  via `XG_ENV_DIR` (`bootstrap/app.php`). Step `mysql` (MySQL only): creates the writable data folders and hands them to
+  the service user (Linux `chown -R -P`; Windows ACLs: plan 5.3), initializes an empty datadir once with
+  `--initialize-insecure --init-file` (temporary 0600 file, removed after) that sets DB_ROOT_PASSWORD on root@localhost
+  and a new root@127.0.0.1 (skip-name-resolve: TCP logins match only that one), starts xephyguard-mysql, waits 60 s
+  for :3306. Last step `start`: `mitmproxy/mitmproxy-ca.pem` (lab CA key + cert, 0600) + `mitmproxy-ca-cert.pem`,
+  then starts all 9 services (Windows `sc.exe start`, "already running" is fine). systemctl / sc.exe / WinSW / mysqld /
+  chown faked in tests; never run for real.
 - **Test:** 1. `php artisan test --filter=PreflightTest` (8 tests, stub host) and `--filter=HostProbeParseTest` (2).
   2. `--filter=InstallEnvTest` (6 tests, temp dir). 3. `--filter=InstallStepsTest` (5 tests, SQLite, temp dir).
   4. `--filter=InstallLogTest` (3 tests: log masking + 0600, fix messages).

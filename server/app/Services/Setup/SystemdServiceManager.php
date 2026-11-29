@@ -4,7 +4,7 @@ namespace App\Services\Setup;
 
 final class SystemdServiceManager implements ServiceManager
 {
-    public function __construct(private string $unitDir = '/etc/systemd/system') {}
+    public function __construct(private string $unitDir = '/etc/systemd/system', private string $user = 'xephyguard') {}
 
     public function kind(): string
     {
@@ -22,5 +22,16 @@ final class SystemdServiceManager implements ServiceManager
         NativeTemplates::run(['systemctl', 'enable', '--quiet', ...$ids]);
 
         return $ids;
+    }
+
+    public function grant(array $paths): void
+    {
+        // -P: symlinks planted inside are changed themselves, never followed.
+        NativeTemplates::run(['chown', '-R', '-P', "{$this->user}:{$this->user}", '--', ...$paths]);
+    }
+
+    public function start(array $ids): void
+    {
+        NativeTemplates::run(['systemctl', 'start', ...$ids]);
     }
 }

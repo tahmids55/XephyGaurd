@@ -63,7 +63,8 @@ Run in `server/` as root / Administrator (data dir default `/var/lib/xephyguard`
 - `php artisan xephyguard:preflight [--data-dir=] [--json]`: read-only checks; exit 1 on any error.
 - `php artisan xephyguard:install --ccc-ip=192.168.10.1 --lab-subnet=192.168.10.0/24 [--lab-name=] [--timezone=]
   [--data-dir=] [--program-dir=] [--env-only]`: writes `<data-dir>/.env`, then services (renders `ccc-deploy/native/`,
-  registers + enables the 9 systemd units / WinSW services, does not start them), database, migrate, proxy_only, ca, bootstrap.
+  registers + enables the 9 systemd units / WinSW services), mysql (init empty datadir, start, wait for :3306), database,
+  migrate, proxy_only, ca, bootstrap, start (`mitmproxy/mitmproxy-ca.pem`, start all services).
   Re-run after a fix: finished steps (`install-state.json`) are skipped. Errors and their fixes go to
   `<data-dir>/install.log` (secrets masked).
 - `php artisan xephyguard:doctor [--json]`: health checks after install.
