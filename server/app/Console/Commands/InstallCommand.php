@@ -2,12 +2,23 @@
 
 namespace App\Console\Commands;
 
+use App\Models\Setting;
 use App\Services\Setup\EnvWriter;
+use App\Services\Setup\InstallState;
+use App\Services\Setup\MysqlProvisioner;
 use App\Services\Setup\Preflight;
+use Dotenv\Dotenv;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Facade;
 use InvalidArgumentException;
 
-/** Native CCC install (DECISIONS #33). Part 1: data-folder `.env` with random secrets; safe to re-run. */
+/**
+ * Native CCC install (DECISIONS #33). Part 1: data-folder `.env` with random secrets. Part 2: MySQL database + user,
+ * migrate, proxy_only settings, CA + server cert, bootstrap. Safe to re-run: finished steps are recorded in
+ * `{data_dir}/install-state.json` and skipped, so a failed run resumes where it stopped.
+ */
 class InstallCommand extends Command
 {
     protected $signature = 'xephyguard:install
@@ -15,7 +26,8 @@ class InstallCommand extends Command
         {--ccc-ip= : this PC\'s fixed IP on the lab network}
         {--lab-subnet= : lab network, e.g. 192.168.10.0/24}
         {--lab-name=Computer Lab}
-        {--timezone=UTC}';
+        {--timezone=UTC}
+        {--env-only : stop after writing the .env (e.g. before MySQL is initialized)}';
 
     protected $description = 'Install the CCC without Docker (proxy_only): writes the .env with random secrets, keeps existing values';
 
@@ -51,6 +63,83 @@ class InstallCommand extends Command
             $this->info("$path is complete; nothing changed.");
         }
 
+        return $this->option('env-only') ? self::SUCCESS : $this->steps($v['data_dir'], $path);
+    }
+
+    private function steps(string $dataDir, string $envPath): int
+    {
+        $e = Dotenv::parse((string) file_get_contents($envPath));
+        $state = new InstallState($dataDir.'/install-state.json');
+        $steps = [
+            'database' => fn () => ($e['DB_CONNECTION'] ?? '') === 'mysql' ? MysqlProvisioner::run($e) : 'not MySQL; skipped',
+            'migrate' => fn () => $this->sub('migrate', ['--force' => true]),
+            'proxy_only' => function () use ($e) {
+                Setting::put('network_mode', 'proxy_only');
+                foreach (['ccc_ip' => 'XG_CCC_IP', 'lab_subnet' => 'XG_LAB_SUBNET', 'lab_name' => 'XG_LAB_NAME'] as $k => $env) {
+                    Setting::get($k) === null && Setting::put($k, (string) $e[$env]);
+                }
+
+                return 'network mode proxy_only';
+            },
+            'ca' => fn () => $this->sub('xephyguard:ca:init', ['--server-ip' => [(string) $e['XG_CCC_IP']]]),
+            'bootstrap' => fn () => $this->sub('xephyguard:bootstrap'),
+        ];
+        try {
+            $this->useEnv($e);
+            foreach ($steps as $name => $run) {
+                if ($state->isDone($name)) {
+                    $this->line("[$name] already done");
+
+                    continue;
+                }
+                $this->line("[$name] ".$run());
+                $state->mark($name);
+            }
+        } catch (\Throwable $ex) {
+            $this->error('Install stopped: '.$ex->getMessage());
+            $this->line('Fix the problem and run the installer again; finished steps are skipped.');
+
+            return self::FAILURE;
+        }
+        $this->info('Install steps complete. Next: open https://'.$e['XG_CCC_IP'].'/setup to create the admin account.');
+
         return self::SUCCESS;
+    }
+
+    /** Points this process at the data-folder `.env` (DB, CA, net state, lab values); nothing is printed. */
+    private function useEnv(array $e): void
+    {
+        $conn = (string) ($e['DB_CONNECTION'] ?? 'mysql');
+        $cfg = config("database.connections.$conn");
+        if (! is_array($cfg)) {
+            throw new InvalidArgumentException("DB_CONNECTION=$conn is not a known connection");
+        }
+        $map = $cfg['driver'] === 'sqlite' ? ['database' => 'DB_DATABASE']
+            : ['host' => 'DB_HOST', 'port' => 'DB_PORT', 'database' => 'DB_DATABASE', 'username' => 'DB_USERNAME', 'password' => 'DB_PASSWORD'];
+        $new = $cfg;
+        foreach ($map as $k => $env) {
+            isset($e[$env]) && $new[$k] = $e[$env];
+        }
+        if ($new !== $cfg || config('database.default') !== $conn) {
+            config(["database.connections.$conn" => $new, 'database.default' => $conn]);
+            DB::purge($conn);
+        }
+        foreach (['app.key' => 'APP_KEY', 'xephyguard.ca_dir' => 'XG_CA_DIR', 'xephyguard.net_state_path' => 'XG_NET_STATE',
+            'xephyguard.ccc_ip' => 'XG_CCC_IP', 'xephyguard.lab_subnet' => 'XG_LAB_SUBNET', 'xephyguard.lab_name' => 'XG_LAB_NAME'] as $k => $env) {
+            isset($e[$env]) && config([$k => $e[$env]]);
+        }
+        config(['xephyguard.network_mode' => 'proxy_only']);
+        app()->forgetInstance('encrypter');
+        Facade::clearResolvedInstance('encrypter');
+        Cache::setDefaultDriver('array');   // the cache table does not exist before migrate
+    }
+
+    private function sub(string $command, array $args = []): string
+    {
+        if ($this->call($command, $args) !== self::SUCCESS) {
+            throw new \RuntimeException("$command failed");
+        }
+
+        return 'ok';
     }
 }

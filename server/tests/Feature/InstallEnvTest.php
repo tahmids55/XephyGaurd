@@ -27,7 +27,7 @@ class InstallEnvTest extends TestCase
 
     private function install(array $o = []): PendingCommand
     {
-        return $this->artisan('xephyguard:install', $o + ['--data-dir' => $this->dir, '--ccc-ip' => '192.168.10.1',
+        return $this->artisan('xephyguard:install', $o + ['--env-only' => true, '--data-dir' => $this->dir, '--ccc-ip' => '192.168.10.1',
             '--lab-subnet' => '192.168.10.0/24', '--lab-name' => 'CSE Lab 3', '--timezone' => 'Asia/Dhaka']);
     }
 

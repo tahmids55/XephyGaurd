@@ -41,7 +41,7 @@ Gateway mode is not offered (code stays, untouched). The Docker `install.sh` pat
 - [x] 1.1 `xephyguard:preflight`: all checks above, human + `--json` output, exit code; tests with fakes.
 - [x] 1.2 `xephyguard:install` part 1: write `.env` from template with random secrets, idempotent, never overwrite
       an existing secret; tests.
-- [ ] 1.3 install part 2: DB user/database, migrate, `ca:init`, `bootstrap`, network_mode=proxy_only, resume state
+- [x] 1.3 install part 2: DB user/database, migrate, `ca:init`, `bootstrap`, network_mode=proxy_only, resume state
       file; tests (SQLite).
 - [ ] 1.4 `xephyguard:doctor`: DB, CA files + key permissions, queue, scheduler heartbeat, Reverb, analysis health,
       proxy :8080, PAC, mTLS handshake :8443; tests.
