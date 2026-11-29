@@ -7,6 +7,8 @@ Wants=network-online.target
 Type=exec
 ExecStart=@@PYTHON@@ -m xg_netpolicy.launcher --data-dir=@@DATA_DIR@@
 Environment=XG_NETWORK_MODE=proxy_only
+# XG_INTERNAL_TOKEN only (0600, written by the installer): the bearer for /api/internal/net-events.
+EnvironmentFile=@@DATA_DIR@@/proxy.env
 WorkingDirectory=@@PROGRAM_DIR@@/proxy
 Restart=on-failure
 RestartSec=2

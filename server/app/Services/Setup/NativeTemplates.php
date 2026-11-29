@@ -25,6 +25,7 @@ final class NativeTemplates
             'PYTHON' => $win ? "$p/python/python.exe" : "$p/venv/bin/python",
             'PHP_UPSTREAM' => $win ? '127.0.0.1:9000' : 'unix:/run/xephyguard/php-fpm.sock', 'REVERB_PORT' => '8081',
             'ANALYSIS_DB_URL' => $db, 'INTERNAL_TOKEN' => (string) ($env['XG_INTERNAL_TOKEN'] ?? ''),
+            'ANALYSIS_TOKEN' => (string) ($env['XG_ANALYSIS_TOKEN'] ?? ''),
             'CCC_IP' => (string) ($env['XG_CCC_IP'] ?? ''), 'LAB_NAME' => (string) ($env['XG_LAB_NAME'] ?? ''),
         ];
     }
@@ -53,8 +54,10 @@ final class NativeTemplates
         foreach ($configs as $src => $dst) {
             self::write($dst, self::render(self::read("$root/$src"), $v), 0644);
         }
-        // Linux analysis.env: only the two values analysis needs (Windows keeps them in its service XML).
-        $win || self::write("$d/analysis.env", self::render("XG_DB_URL=@@ANALYSIS_DB_URL@@\nXG_INTERNAL_TOKEN=@@INTERNAL_TOKEN@@\n", $v), 0600);
+        // Linux env files with only the secrets each service needs (Windows keeps them in its service XML):
+        // analysis its DB URL and own scoring token (I-ANALYSIS-17), the proxy the internal token (I-PROXY-13).
+        $win || self::write("$d/analysis.env", self::render("XG_DB_URL=@@ANALYSIS_DB_URL@@\nXG_ANALYSIS_TOKEN=@@ANALYSIS_TOKEN@@\n", $v), 0600);
+        $win || self::write("$d/proxy.env", self::render("XG_INTERNAL_TOKEN=@@INTERNAL_TOKEN@@\n", $v), 0600);
         $units = glob("$root/{$m->kind()}/xephyguard-*.in") ?: [];
         if (count($units) !== 9) {
             throw new RuntimeException("Expected 9 service templates in $root/{$m->kind()}, found ".count($units));

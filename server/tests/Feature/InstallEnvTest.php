@@ -46,7 +46,7 @@ class InstallEnvTest extends TestCase
         $this->assertSame($this->dir.'/ca', $e['XG_CA_DIR']);
         $this->assertSame('https://192.168.10.1', $e['APP_URL']);
         $this->assertSame(32, strlen(base64_decode(substr($e['APP_KEY'], 7), true)));
-        foreach (['DB_PASSWORD' => 32, 'DB_ROOT_PASSWORD' => 32, 'REVERB_APP_SECRET' => 48, 'XG_INTERNAL_TOKEN' => 48,
+        foreach (['DB_PASSWORD' => 32, 'DB_ROOT_PASSWORD' => 32, 'REVERB_APP_SECRET' => 48, 'XG_INTERNAL_TOKEN' => 48, 'XG_ANALYSIS_TOKEN' => 48,
             'XG_SETUP_TOKEN' => 48, 'SCREEN_GATEWAY_SECRET' => 64] as $k => $len) {
             $this->assertMatchesRegularExpression("/^[0-9a-f]{{$len}}$/", $e[$k], $k);
         }
