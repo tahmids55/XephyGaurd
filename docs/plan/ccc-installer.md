@@ -62,11 +62,10 @@ Gateway mode is not offered (code stays, untouched). The Docker `install.sh` pat
 ### Phase 4: Linux .deb, installers/linux-ccc/ (Sonnet)
 - [x] 4.1 [ASK] pin file (MySQL 8.4 tarball, wheel hashes) + `build-deb.sh` (stage, wheelhouse, `composer --no-dev`,
       `npm run build`, `dpkg-deb`), Depends php8.3-fpm/nginx/python3; `xephyguard-server` wrapper.
-- [ ] 4.2 [ASK] clean Ubuntu 24.04 VM test: install, doctor green, this PC's agent enrolls, proxy_only blocks an AI
-      site. Fixes as follow-up commits; result in docs.
-      Expected problems (from reading the code, not run): the `nginx` dependency starts its own site on :80, so
-      preflight fails; the agent .deb uses `/var/lib/xephyguard` too (postinst sets 0700 root, purge deletes it), so
-      agent and CCC cannot share one PC yet.
+- [x] 4.2 [ASK] clean Ubuntu 24.04 VM test: install, doctor green, this PC's agent enrolls, proxy_only blocks an AI
+      site. Fixes as follow-up commits; result in docs/EVALUATION.md (native CCC install section).
+      Seen in the VM: stock nginx held :80 (fixed). Still open, not tested: the agent .deb uses `/var/lib/xephyguard`
+      too (postinst sets 0700 root, purge deletes it), so agent and CCC cannot share one PC yet.
 
 ### Phase 5: Windows .exe, installers/windows-ccc/ (Opus)
 - [ ] 5.1 [ASK] Windows pins (PHP 8.3 NTS zip, nginx, MySQL 8.4 zip, Python embeddable, WinSW, vc_redist) + `build-exe.sh`
