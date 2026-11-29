@@ -66,6 +66,8 @@ Run in `server/` as root / Administrator (data dir default `/var/lib/xephyguard`
   Re-run after a fix: finished steps (`install-state.json`) are skipped. Errors and their fixes go to
   `<data-dir>/install.log` (secrets masked).
 - `php artisan xephyguard:doctor [--json]`: health checks after install.
+- In `proxy/`: `python3 -m xg_netpolicy.launcher [--data-dir=]`: native proxy on :8080 (needs mitmproxy and the lab CA
+  as `<data-dir>/mitmproxy/mitmproxy-ca.pem`).
 For tests, point `--data-dir` at a temp dir with a pre-seeded `.env` (`DB_CONNECTION=sqlite`), as `InstallStepsTest` does.
 
 ## Conventions

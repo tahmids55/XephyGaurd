@@ -104,23 +104,23 @@ def proxy_json(s: State) -> str:
     return json.dumps(doc, indent=1, sort_keys=True) + "\n"
 
 
-def _write(path: pathlib.Path, text: str) -> bool:
+def _write(path: pathlib.Path, text: str, mode: int = 0o644) -> bool:
     if path.exists() and path.read_text() == text:
         return False
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(text)
-    os.chmod(tmp, 0o644)
+    os.chmod(tmp, mode)
     tmp.replace(path)
     return True
 
 
-def generate(state_path: pathlib.Path, out: pathlib.Path) -> dict[str, bool]:
+def generate(state_path: pathlib.Path, out: pathlib.Path, proxy_mode: int = 0o644) -> dict[str, bool]:
     s = State.load(state_path)
     out.mkdir(parents=True, exist_ok=True)
     return {
         "unbound": _write(out / "unbound-xephyguard.conf", unbound_conf(s)),
         "nft": _write(out / "sets.nft", nft_sets(s)),
-        "proxy": _write(out / "proxy.json", proxy_json(s)),
+        "proxy": _write(out / "proxy.json", proxy_json(s), proxy_mode),
     }
 
 
@@ -156,6 +156,25 @@ def apply(out: pathlib.Path, changed: dict[str, bool], network_mode: str | None 
             log.info("unbound reloaded")
 
 
+def sync(state: pathlib.Path, out: pathlib.Path, last: str | None, apply_changes: bool = False,
+         native: bool = False) -> str | None:
+    """Regenerates if the state file differs from digest `last`; returns the digest for the next call.
+    On a native install the proxy runs as the writer, so proxy.json (events_token) is owner-only."""
+    try:
+        digest = hashlib.sha256(state.read_bytes()).hexdigest() if state.exists() else None
+        if digest and digest != last:
+            changed = generate(state, out, proxy_mode=0o600 if native else 0o644)
+            log.info("state %s -> %s", digest[:12], {k: v for k, v in changed.items() if v} or "no changes")
+            if apply_changes:
+                raw_mode = json.loads(state.read_text()).get("network_mode")
+                apply(out, changed, network_mode=raw_mode, native=native)
+            return digest
+    except (ValueError, KeyError, json.JSONDecodeError) as e:
+        log.error("invalid state document, keeping previous configuration: %s", e)
+        return digest
+    return last
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--state", type=pathlib.Path, help="default: $XG_NET_STATE or " + DEFAULT_STATE)
@@ -170,18 +189,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     last = None
     while True:
-        try:
-            digest = hashlib.sha256(a.state.read_bytes()).hexdigest() if a.state.exists() else None
-            if digest and digest != last:
-                changed = generate(a.state, a.out)
-                log.info("state %s -> %s", digest[:12], {k: v for k, v in changed.items() if v} or "no changes")
-                if a.apply:
-                    raw_mode = json.loads(a.state.read_text()).get("network_mode")
-                    apply(a.out, changed, network_mode=raw_mode, native=a.native)
-                last = digest
-        except (ValueError, KeyError, json.JSONDecodeError) as e:
-            log.error("invalid state document, keeping previous configuration: %s", e)
-            last = digest
+        last = sync(a.state, a.out, last, a.apply, a.native)
         if not a.watch:
             return 0
         time.sleep(a.interval)
