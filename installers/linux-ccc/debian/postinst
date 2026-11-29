@@ -1,0 +1,7 @@
+#!/bin/sh
+# Only creates the service account; "xephyguard-server setup" does everything else.
+set -e
+if [ "$1" = configure ] && ! getent passwd xephyguard >/dev/null; then
+    adduser --system --group --no-create-home --home /var/lib/xephyguard --shell /usr/sbin/nologin xephyguard
+fi
+exit 0

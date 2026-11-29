@@ -72,6 +72,14 @@ Run in `server/` as root / Administrator (data dir default `/var/lib/xephyguard`
   as `<data-dir>/mitmproxy/mitmproxy-ca.pem`).
 For tests, point `--data-dir` at a temp dir with a pre-seeded `.env` (`DB_CONNECTION=sqlite`), as `InstallStepsTest` does.
 
+## Native CCC .deb (installers/linux-ccc/)
+- `installers/linux-ccc/test.sh` (wrapper + pins), then `installers/linux-ccc/build-deb.sh [version]` on Ubuntu 24.04
+  (git, composer, npm, curl, python3.12 + pip; not root) → `dist/xephyguard-server_<version>_amd64.deb`. Packs tracked
+  files only; downloads are cached in `~/.cache/xephyguard-deb`; staging in `$XG_WORK_DIR` (default `/var/tmp`).
+- After changing `analysis/` or `proxy/requirements.txt`: `python3 -m pip download --only-binary=:all: -d <empty dir>
+  -r analysis/requirements.txt -r proxy/requirements.txt`, then rewrite `wheels.lock` as one
+  `name==version --hash=sha256:<sha256sum>` line per wheel in that folder. MySQL bumps: see `pins.env`.
+
 ## Conventions
 * Nothing about detections is hard-coded in the agent: rules are data (`data/signatures`), compiled
   and signed by the CCC.

@@ -1,0 +1,13 @@
+Package: xephyguard-server
+Version: @@VERSION@@
+Architecture: amd64
+Maintainer: XephyGuard project
+Installed-Size: @@SIZE@@
+Section: admin
+Priority: optional
+Depends: php8.3-cli, php8.3-fpm, php8.3-mysql, php8.3-mbstring, php8.3-xml, php8.3-curl, php8.3-zip, php8.3-intl,
+ php8.3-gd, nginx, python3 (>= 3.12), python3 (<< 3.13), openssl, iproute2, adduser, libc6 (>= 2.34), libstdc++6,
+ libgcc-s1, libaio1t64, libnuma1, libncurses6, libtinfo6
+Description: XephyGuard central computer (CCC), native install without Docker
+ Server for managing AI use on university lab PCs (proxy_only mode), with bundled
+ MySQL 8.4 and Python packages. After installing, run: sudo xephyguard-server setup

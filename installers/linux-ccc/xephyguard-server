@@ -1,0 +1,39 @@
+#!/bin/sh
+# xephyguard-server: command of the native CCC (.deb, no Docker). The work is done by server/artisan.
+set -eu
+PROGRAM=/opt/xephyguard
+DATA=/var/lib/xephyguard
+PHP=/usr/bin/php8.3
+
+usage() {
+    echo "Usage: sudo xephyguard-server setup --ccc-ip=IP --lab-subnet=NET/BITS [--lab-name=NAME] [--timezone=ZONE]"
+    echo "       sudo xephyguard-server doctor [--json]"
+    echo "       sudo xephyguard-server backup | restore    (not available yet)"
+}
+
+[ $# -ge 1 ] || { usage >&2; exit 2; }
+cmd=$1
+shift
+case $cmd in
+    help | -h | --help) usage; exit 0 ;;
+    setup | doctor) ;;
+    backup | restore) echo "'$cmd' is not available yet." >&2; exit 2 ;;
+    *) usage >&2; exit 2 ;;
+esac
+[ "$(id -u)" -eq 0 ] || { echo "Run with sudo: sudo xephyguard-server $cmd" >&2; exit 1; }
+for a in "$@"; do
+    case $a in --data-dir* | --program-dir*) echo "$a: folders are fixed for the .deb install" >&2; exit 2 ;; esac
+done
+
+# LOG_CHANNEL=stderr: a root-owned log file in the data folder would block the services from writing it.
+export XG_ENV_DIR="$DATA" LARAVEL_STORAGE_PATH="$DATA/storage" LOG_CHANNEL=stderr
+artisan() { "$PHP" "$PROGRAM/server/artisan" "$@"; }
+
+if [ "$cmd" = setup ]; then
+    # Preflight only before the first change: a re-run resumes, with our own .env and ports already there.
+    [ -f "$DATA/.env" ] || artisan xephyguard:preflight --data-dir="$DATA"
+    artisan xephyguard:install --data-dir="$DATA" --program-dir="$PROGRAM" "$@"
+else
+    [ -f "$DATA/.env" ] || { echo "Not set up yet. Run: sudo xephyguard-server setup" >&2; exit 1; }
+    artisan xephyguard:doctor "$@"
+fi
