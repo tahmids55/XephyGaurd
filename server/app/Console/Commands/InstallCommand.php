@@ -4,6 +4,8 @@ namespace App\Console\Commands;
 
 use App\Models\Setting;
 use App\Services\Setup\EnvWriter;
+use App\Services\Setup\InstallFix;
+use App\Services\Setup\InstallLog;
 use App\Services\Setup\InstallState;
 use App\Services\Setup\MysqlProvisioner;
 use App\Services\Setup\Preflight;
@@ -17,7 +19,8 @@ use InvalidArgumentException;
 /**
  * Native CCC install (DECISIONS #33). Part 1: data-folder `.env` with random secrets. Part 2: MySQL database + user,
  * migrate, proxy_only settings, CA + server cert, bootstrap. Safe to re-run: finished steps are recorded in
- * `{data_dir}/install-state.json` and skipped, so a failed run resumes where it stopped.
+ * `{data_dir}/install-state.json` and skipped, so a failed run resumes where it stopped. Every run appends to
+ * `{data_dir}/install.log` (0600, secrets masked) with a plain-English fix for each error.
  */
 class InstallCommand extends Command
 {
@@ -31,6 +34,8 @@ class InstallCommand extends Command
 
     protected $description = 'Install the CCC without Docker (proxy_only): writes the .env with random secrets, keeps existing values';
 
+    private ?InstallLog $log = null;
+
     public function handle(): int
     {
         try {
@@ -42,16 +47,18 @@ class InstallCommand extends Command
                 'timezone' => (string) $this->option('timezone'),
             ]);
             $path = $v['data_dir'].'/.env';
+            $this->log = new InstallLog($v['data_dir'].'/install.log');
             $r = EnvWriter::native()->write($path, $v);
-        } catch (InvalidArgumentException $e) {
+        } catch (\Throwable $e) {
+            $fix = InstallFix::for('env', $e);
             $this->error($e->getMessage());
+            $this->line('Fix: '.$fix);
+            $this->log?->error("[env] {$e->getMessage()}", $fix);   // best effort; the folder may be unwritable
 
-            return self::INVALID;
-        } catch (\RuntimeException $e) {
-            $this->error($e->getMessage().' (run as root / Administrator?)');
-
-            return self::FAILURE;
+            return $e instanceof InvalidArgumentException ? self::INVALID : self::FAILURE;
         }
+        $this->log->info('[env] '.($r['created'] ? 'created' : 'kept existing').' '.$path
+            .($r['added'] ? '; added '.implode(', ', $r['added']) : '').($r['filled'] ? '; filled '.implode(', ', $r['filled']) : ''));
 
         if ($r['created']) {
             $this->info("Wrote $path with new random secrets (owner-only access).");
@@ -70,6 +77,8 @@ class InstallCommand extends Command
     {
         $e = Dotenv::parse((string) file_get_contents($envPath));
         $state = new InstallState($dataDir.'/install-state.json');
+        $this->log->maskFrom($e);
+        $step = 'setup';
         $steps = [
             'database' => fn () => ($e['DB_CONNECTION'] ?? '') === 'mysql' ? MysqlProvisioner::run($e) : 'not MySQL; skipped',
             'migrate' => fn () => $this->sub('migrate', ['--force' => true]),
@@ -86,21 +95,27 @@ class InstallCommand extends Command
         ];
         try {
             $this->useEnv($e);
-            foreach ($steps as $name => $run) {
-                if ($state->isDone($name)) {
-                    $this->line("[$name] already done");
+            foreach ($steps as $step => $run) {
+                if ($state->isDone($step)) {
+                    $this->line("[$step] already done");
 
                     continue;
                 }
-                $this->line("[$name] ".$run());
-                $state->mark($name);
+                $msg = "[$step] ".$run();
+                $this->line($msg);
+                $this->log->info($msg);
+                $state->mark($step);
             }
         } catch (\Throwable $ex) {
-            $this->error('Install stopped: '.$ex->getMessage());
-            $this->line('Fix the problem and run the installer again; finished steps are skipped.');
+            $fix = InstallFix::for($step, $ex);
+            $this->error("Install stopped at [$step]: ".$ex->getMessage());
+            $this->line('Fix: '.$fix);
+            $this->line('Finished steps are skipped on the next run. Log: '.$this->log->path());
+            $this->log->error("[$step] ".$ex->getMessage(), $fix);
 
             return self::FAILURE;
         }
+        $this->log->info('install steps complete');
         $this->info('Install steps complete. Next: open https://'.$e['XG_CCC_IP'].'/setup to create the admin account.');
 
         return self::SUCCESS;

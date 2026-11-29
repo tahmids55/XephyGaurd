@@ -1146,8 +1146,8 @@ Defined in `server/routes/console.php`.
   secrets, DB + migrate + CA + bootstrap, 9 native services, `doctor`; Linux `.deb`, then Windows `.exe`.
   User CLI `xephyguard-server setup|doctor|backup|restore`. Gateway mode is not offered (DECISIONS #33).
 - **Code:** `server/app/Console/Commands/PreflightCommand.php`, `server/app/Services/Setup/` (Preflight, Linux/Windows
-  HostProbe, EnvWriter, InstallState, MysqlProvisioner), `server/app/Console/Commands/InstallCommand.php`,
-  `server/resources/setup/native.env`. `xephyguard:doctor` checks (F4). Planned: install log, `ccc-deploy/native/`, `installers/linux-ccc/`, `installers/windows-ccc/`.
+  HostProbe, EnvWriter, InstallState, InstallLog, InstallFix, MysqlProvisioner), `server/app/Console/Commands/InstallCommand.php`,
+  `server/resources/setup/native.env`. `xephyguard:doctor` checks (F4). Planned: `ccc-deploy/native/`, `installers/linux-ccc/`, `installers/windows-ccc/`.
 - **Status:** in progress (docs/plan/ccc-installer.md). `php artisan xephyguard:preflight [--data-dir=] [--json]` works
   on Linux (read-only: admin, OS, 64-bit, RAM, disk, ports with owner, Docker/native install, DHCP warning; exit 1
   on any error). Windows probe: not run. `php artisan xephyguard:install --ccc-ip= --lab-subnet= [--lab-name=]
@@ -1156,9 +1156,12 @@ Defined in `server/routes/console.php`.
   `--env-only` stops there. Part 2 then runs `database` (MySQL db + user via root over 127.0.0.1; sets
   DB_ROOT_PASSWORD on a fresh empty-root server), `migrate`, `proxy_only` (settings), `ca` (`ca:init`), `bootstrap`;
   finished steps go to `<data-dir>/install-state.json` (0600) and are skipped next run; exit 1 on a failed step.
+  Each run appends to `<data-dir>/install.log` (0600, `.env` secrets masked): one line per step, and per error the
+  failed step plus a plain-English `Fix:` (MySQL down / wrong password / missing rights, unwritable data folder, CA).
   MySQL step: not run against a real MySQL (SQL unit-tested only).
 - **Test:** 1. `php artisan test --filter=PreflightTest` (8 tests, stub host) and `--filter=HostProbeParseTest` (2).
   2. `--filter=InstallEnvTest` (6 tests, temp dir). 3. `--filter=InstallStepsTest` (5 tests, SQLite, temp dir).
+  4. `--filter=InstallLogTest` (3 tests: log masking + 0600, fix messages).
 
 ---
 
