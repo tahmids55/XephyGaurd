@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- XephyGuard native CCC (Windows, WinSW 2.x), rendered by xephyguard:install; placeholders: ccc-deploy/native/README.md.
+     Logon account: NT SERVICE\xephyguard-analysis (set by the installer), never LocalSystem. -->
+<service>
+  <id>xephyguard-analysis</id>
+  <name>XephyGuard CCC: analysis</name>
+  <description>Behavioral scoring on :8090 (no firewall rule: loopback use only)</description>
+  <executable>@@PYTHON@@</executable>
+  <arguments>-m xg_analysis serve</arguments>
+  <!-- Secrets: the rendered file is the Windows analysis.env (WinSW has no env file). ACL: Administrators,
+       SYSTEM and NT SERVICE\xephyguard-analysis (read) only. Only these two values, not the whole .env. -->
+  <env name="XG_DB_URL" value="@@ANALYSIS_DB_URL@@"/>
+  <env name="XG_INTERNAL_TOKEN" value="@@INTERNAL_TOKEN@@"/>
+  <workingdirectory>@@PROGRAM_DIR@@/analysis</workingdirectory>
+  <depend>xephyguard-mysql</depend>
+  <startmode>Automatic</startmode>
+  <onfailure action="restart" delay="2 sec"/>
+  <resetfailure>1 hour</resetfailure>
+  <stoptimeout>15 sec</stoptimeout>
+  <logpath>@@DATA_DIR@@/logs</logpath>
+  <log mode="roll-by-size"><sizeThreshold>10240</sizeThreshold><keepFiles>5</keepFiles></log>
+</service>

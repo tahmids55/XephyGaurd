@@ -1,7 +1,9 @@
 # Native CCC templates (no Docker, proxy_only; DECISIONS #33)
 
 `xephyguard:install` renders these files (plan step 3.4). It replaces every `@@NAME@@` and refuses values with
-`; { } " ' $ #`, spaces or newlines. Paths use forward slashes on Windows too.
+`; { } " ' $ #`, spaces or newlines. Paths use forward slashes on Windows too, so the Windows program dir has no
+spaces (e.g. `C:/XephyGuard`, not `Program Files`). In `winsw/` files it also refuses `& < > %` (XML, WinSW expands
+`%VAR%`); there only `@@LAB_NAME@@` may contain spaces.
 
 | Template | Rendered to |
 |---|---|
@@ -10,6 +12,7 @@
 | `php/php-fpm.conf.in` (Linux) | `@@DATA_DIR@@/php/php-fpm.conf` |
 | `systemd/xephyguard-*.service.in` (Linux) | `/etc/systemd/system/xephyguard-*.service` |
 | `systemd/xephyguard-.service.d/hardening.conf` (Linux, shared by all 9 units) | `/etc/systemd/system/xephyguard-.service.d/` |
+| `winsw/xephyguard-*.xml.in` (Windows, WinSW 2.x) | `@@DATA_DIR@@/services/xephyguard-*.xml`, beside a WinSW copy named `xephyguard-*.exe` |
 
 | Placeholder | Linux value (example) |
 |---|---|
@@ -21,6 +24,15 @@
 | `@@PHP@@`, `@@PHP_FPM@@` | `/usr/bin/php8.3`, `/usr/sbin/php-fpm8.3` |
 | `@@NGINX@@`, `@@NGINX_CONF_DIR@@` | `/usr/sbin/nginx`, `/etc/nginx` |
 | `@@PYTHON@@` | venv with the wheelhouse `@@PROGRAM_DIR@@/venv/bin/python` |
-| `@@PHP_UPSTREAM@@`, `@@REVERB_PORT@@` | `unix:/run/xephyguard/php-fpm.sock`, `8081` |
+| `@@PHP_UPSTREAM@@`, `@@REVERB_PORT@@` | `unix:/run/xephyguard/php-fpm.sock`, `8081` (Windows: `127.0.0.1:9000`) |
+| `@@PHP_CGI@@` (Windows) | bundled `php-cgi.exe`; `php.ini` sits beside it and `php.exe` (`@@PHP@@`) |
+| `@@ANALYSIS_DB_URL@@`, `@@INTERNAL_TOKEN@@` (Windows) | the `XG_DB_URL` / `XG_INTERNAL_TOKEN` values of Linux `analysis.env` |
+| `@@CCC_IP@@`, `@@LAB_NAME@@` (Windows) | `XG_CCC_IP`, `XG_LAB_NAME` from `.env` |
+
+Windows services (WinSW has no env file, no sandbox): the installer sets each service's logon to its virtual account
+`NT SERVICE\xephyguard-*` (never LocalSystem) and the folder ACLs (plan step 5.3); the rendered analysis XML holds two
+secrets, so only Administrators, SYSTEM and that account may read it. Laravel services get `XG_ENV_DIR=@@DATA_DIR@@`;
+step 3.4 makes `server/bootstrap/app.php` load `.env` from there. Only 80/443/8443/8080/UDP 47474 get firewall rules
+(lab subnet); mysql, reverb and php-cgi bind 127.0.0.1, analysis binds 0.0.0.0:8090 and relies on the firewall.
 
 Shared unit hardening: `systemd/xephyguard-.service.d/hardening.conf`. Keep server settings in sync with `ccc-deploy/docker/`.
