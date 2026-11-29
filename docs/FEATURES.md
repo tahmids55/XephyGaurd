@@ -1152,8 +1152,11 @@ Defined in `server/routes/console.php`.
   User CLI `xephyguard-server setup|doctor|backup|restore`. Gateway mode is not offered (DECISIONS #33).
 - **Code:** `server/app/Console/Commands/PreflightCommand.php`, `server/app/Services/Setup/` (Preflight, Linux/Windows
   HostProbe, EnvWriter, InstallState, InstallLog, InstallFix, MysqlProvisioner), `server/app/Console/Commands/InstallCommand.php`,
-  `server/resources/setup/native.env`. `xephyguard:doctor` checks (F4). Planned: `ccc-deploy/native/`, `installers/linux-ccc/`, `installers/windows-ccc/`.
-- **Status:** in progress (docs/plan/ccc-installer.md). `php artisan xephyguard:preflight [--data-dir=] [--json]` works
+  `server/resources/setup/native.env`. `xephyguard:doctor` checks (F4). `ccc-deploy/native/`, `installers/linux-ccc/` (.deb build). Planned: `installers/windows-ccc/`.
+- **Status:** in progress (docs/plan/ccc-installer.md). `installers/linux-ccc/build-deb.sh` builds
+  `xephyguard-server_<ver>_amd64.deb` (pinned MySQL 8.4.13 + 53 wheels, `composer --no-dev`, built web assets, wrapper
+  `sudo xephyguard-server setup|doctor`; postinst only creates the `xephyguard` user). Built and its MySQL, Python and
+  artisan run from an extracted copy; never installed. `php artisan xephyguard:preflight [--data-dir=] [--json]` works
   on Linux (read-only: admin, OS, 64-bit, RAM, disk, ports with owner, Docker/native install, DHCP warning; exit 1
   on any error). Windows probe: not run. `php artisan xephyguard:install --ccc-ip= --lab-subnet= [--lab-name=]
   [--timezone=] [--data-dir=]` part 1 writes `<data-dir>/.env` (0600, proxy_only, random secrets); re-run keeps every
