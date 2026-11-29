@@ -7,7 +7,7 @@ use PDO;
 use PDOException;
 
 /**
- * Creates the CCC database and its user on the bundled MySQL 8.4 (DECISIONS #33). Idempotent: re-running keeps data
+ * Creates the CCC database and its user on the bundled MySQL 8.4 (DECISIONS #34). Idempotent: re-running keeps data
  * and re-syncs the user's password with `.env`. Connects as root over 127.0.0.1 with DB_ROOT_PASSWORD; a freshly
  * initialized server (`mysqld --initialize-insecure`, empty root password) gets DB_ROOT_PASSWORD set first.
  */

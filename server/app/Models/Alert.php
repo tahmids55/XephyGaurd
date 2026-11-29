@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Models;
 
 use App\Observers\AlertSnapshotRecorder;
@@ -11,6 +13,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Facades\DB;
 
+/**
+ * @property-read User|null $acknowledger null until the alert is acknowledged (or the user was deleted)
+ */
 #[ObservedBy([AlertSnapshotRecorder::class, AutoScreenshotRequester::class])]
 class Alert extends Model
 {
@@ -21,16 +26,19 @@ class Alert extends Model
 
     public const SEVERITY_POINTS = ['info' => 0, 'low' => 5, 'medium' => 15, 'high' => 30, 'critical' => 50];
 
+    /** @return BelongsTo<Pc, $this> */
     public function pc(): BelongsTo
     {
         return $this->belongsTo(Pc::class);
     }
 
+    /** @return BelongsTo<LabSession, $this> */
     public function session(): BelongsTo
     {
         return $this->belongsTo(LabSession::class, 'lab_session_id');
     }
 
+    /** @return BelongsTo<User, $this> */
     public function acknowledger(): BelongsTo
     {
         return $this->belongsTo(User::class, 'acknowledged_by');
@@ -41,6 +49,7 @@ class Alert extends Model
         return $this->hasOne(AlertSnapshot::class);
     }
 
+    /** @return HasMany<AlertReview, $this> */
     public function reviews(): HasMany
     {
         return $this->hasMany(AlertReview::class);

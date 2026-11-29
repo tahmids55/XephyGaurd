@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds dist/xephyguard-server_<version>_amd64.deb (native CCC, DECISIONS #33). Run on Ubuntu 24.04, not as root.
+# Builds dist/xephyguard-server_<version>_amd64.deb (native CCC, DECISIONS #34). Run on Ubuntu 24.04, not as root.
 # Needs network on the first run (MySQL tarball, wheels, composer, npm). The staging folder must be on a Linux
 # filesystem (permissions, symlinks): XG_WORK_DIR, default /var/tmp.
 set -euo pipefail

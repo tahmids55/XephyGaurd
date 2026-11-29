@@ -5,7 +5,7 @@ namespace App\Services\Setup;
 use InvalidArgumentException;
 
 /**
- * Writes the native CCC `.env` from resources/setup/native.env (DECISIONS #33).
+ * Writes the native CCC `.env` from resources/setup/native.env (DECISIONS #34).
  * Idempotent: an existing file keeps every value; only missing keys are appended and empty secrets filled.
  * Secrets: {{hex:N}} = N random bytes as hex, {{appkey}} = Laravel base64 key. Values never leave this class.
  */

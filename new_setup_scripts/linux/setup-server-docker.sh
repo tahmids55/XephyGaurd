@@ -80,6 +80,10 @@ TZ_EXPLICIT=0
 [[ -n "$CCC_IP" ]]  || CCC_IP="$(xg_detect_lan_ip)"
 [[ -n "$SUBNET" ]]  || SUBNET="$(xg_detect_subnet "$CCC_IP" "$LAN_IF")"
 [[ -n "$TZ_NAME" ]] || TZ_NAME="$(xg_detect_timezone)"
+# The lab name goes single-quoted into .env.local, which Compose reads: the same rule as install.sh (I-CCC-21).
+case $LAB_NAME in
+  '' | *[\'\"\$\`\\]* | *[[:cntrl:]]*) xg_die "Lab name may not be empty or contain quotes, \$, backticks, backslashes or control characters." ;;
+esac
 
 compute_tz_offset() {
   local tz="$1"
@@ -171,7 +175,7 @@ REVERB_APP_SECRET=$(xg_rand_hex 24)
 REVERB_HOST=127.0.0.1
 REVERB_PORT=8081
 REVERB_SCHEME=http
-XG_LAB_NAME="${LAB_NAME}"
+XG_LAB_NAME='${LAB_NAME}'
 XG_CCC_IP=${CCC_IP}
 XG_LAB_SUBNET=${SUBNET}
 XG_LAN_IF=${LAN_IF}
@@ -182,8 +186,9 @@ XG_NET_STATE=/var/lib/xephyguard/net/state.json
 XG_INTERNAL_TOKEN=$(xg_rand_hex 24)
 XG_INTERNAL_URL=http://127.0.0.1:8000
 XG_ANALYSIS_URL=http://127.0.0.1:8090
+XG_ANALYSIS_TOKEN=$(xg_rand_hex 24)
 XG_REQUIRE_MTLS=true
-SCREEN_GATEWAY_ADDR=:8082
+SCREEN_GATEWAY_ADDR=127.0.0.1:8082
 SCREEN_GATEWAY_PORT=8082
 SCREEN_GATEWAY_PATH=/screen-gw
 SCREEN_GATEWAY_ISSUER=xephyguard-ccc
@@ -214,6 +219,9 @@ else
     xg_set_env "$ENV_FILE" TZ "$TZ_NAME"
   fi
   [[ -z "$(xg_read_env "$ENV_FILE" SCREEN_GATEWAY_SECRET "")" ]] && xg_set_env "$ENV_FILE" SCREEN_GATEWAY_SECRET "$(xg_rand_hex 32)"
+  # Older files bound the gateway on every interface (I-CCC-1); the LAN reaches it only through nginx /screen-gw/.
+  [[ "$(xg_read_env "$ENV_FILE" SCREEN_GATEWAY_ADDR "")" == ":8082" ]] && xg_set_env "$ENV_FILE" SCREEN_GATEWAY_ADDR "127.0.0.1:8082"
+  [[ -z "$(xg_read_env "$ENV_FILE" XG_ANALYSIS_TOKEN "")" ]] && xg_set_env "$ENV_FILE" XG_ANALYSIS_TOKEN "$(xg_rand_hex 24)"
 fi
 
 if (( REBUILD == 1 )) || ! docker image inspect xephyguard/ccc-app:local >/dev/null 2>&1 || ! docker image inspect xephyguard/ccc-screen-gateway:local >/dev/null 2>&1; then
@@ -224,18 +232,19 @@ fi
 xg_info "Starting MySQL container..."
 "${XG_COMPOSE_CMD[@]}" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" up -d mysql
 
-DB_ROOT_PW="$(xg_read_env "$ENV_FILE" DB_ROOT_PASSWORD)"
-DB_PASS="$(xg_read_env "$ENV_FILE" DB_PASSWORD)"
+# MYSQL_PWD from the mysql container's own env, inside its shell: no password in any argv (ccc-deploy I-CCC-20).
+# shellcheck disable=SC2016  # expanded by the container's sh, on purpose
+mysql_root() { "${XG_COMPOSE_CMD[@]}" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec "$@"' sh "$@"; }
+# shellcheck disable=SC2016
+mysql_app() { "${XG_COMPOSE_CMD[@]}" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_PASSWORD" exec "$@"' sh "$@"; }
 
 for _ in {1..45}; do
-  if "${XG_COMPOSE_CMD[@]}" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T mysql \
-      mysqladmin ping -h 127.0.0.1 -uroot "-p${DB_ROOT_PW}" >/dev/null 2>&1; then
+  if mysql_root mysqladmin ping -h 127.0.0.1 -uroot >/dev/null 2>&1; then
     break
   fi
   sleep 2
 done
-"${XG_COMPOSE_CMD[@]}" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T mysql \
-  mysqladmin ping -h 127.0.0.1 -uroot "-p${DB_ROOT_PW}" >/dev/null 2>&1 || xg_die "MySQL failed to become healthy."
+mysql_root mysqladmin ping -h 127.0.0.1 -uroot >/dev/null 2>&1 || xg_die "MySQL failed to become healthy."
 
 # ---- CA & mitmproxy initialization / seeding ----
 HOST_CA_DIR="$SERVER_DIR/storage/app/private/ca"
@@ -277,13 +286,10 @@ fi
 
 # ---- Migrations, SQLite import OR fresh bootstrap ----
 xg_info "Running database migrations..."
-"${XG_COMPOSE_CMD[@]}" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" run --rm --no-deps --entrypoint php web \
-  /var/www/html/artisan migrate --force
+"${XG_COMPOSE_CMD[@]}" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" run --rm --no-deps migrate   # one-shot service (ccc-deploy I-CCC-24)
 
-USER_COUNT="$("${XG_COMPOSE_CMD[@]}" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T mysql \
-  mysql -uxephyguard "-p${DB_PASS}" xephyguard -Nse "SELECT COUNT(*) FROM users" 2>/dev/null | tr -d ' \r\n' || echo 0)"
-LAB_COUNT="$("${XG_COMPOSE_CMD[@]}" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T mysql \
-  mysql -uxephyguard "-p${DB_PASS}" xephyguard -Nse "SELECT COUNT(*) FROM labs" 2>/dev/null | tr -d ' \r\n' || echo 0)"
+USER_COUNT="$(mysql_app mysql -uxephyguard xephyguard -Nse "SELECT COUNT(*) FROM users" 2>/dev/null | tr -d ' \r\n' || echo 0)"
+LAB_COUNT="$(mysql_app mysql -uxephyguard xephyguard -Nse "SELECT COUNT(*) FROM labs" 2>/dev/null | tr -d ' \r\n' || echo 0)"
 
 SQLITE_DB="$SERVER_DIR/database/database.sqlite"
 if [[ -f "$SQLITE_DB" ]] && { [[ "${USER_COUNT:-0}" -eq 0 ]] || (( RESEED == 1 )); }; then
@@ -316,6 +322,7 @@ else
   "$REPO_ROOT/start_server/linux/start-server.sh" --mode docker
   echo "Next steps:"
   echo "  1. Open the Dashboard URL above -> visit /setup to create the instructor admin account."
-  echo "  2. Run 'new_setup_scripts/linux/install-agent.sh --ccc $CCC_IP --key <ENROLL_KEY>' on Linux client PCs,"
+  echo "  2. Run 'new_setup_scripts/linux/install-agent.sh --ccc $CCC_IP --key <ENROLL_KEY> --cafp <CA_SHA256>' on Linux client PCs"
+  echo "     (the CA SHA-256 is printed above and on the Downloads page),"
   echo "     or 'new_setup_scripts\\windows\\deploy-agents.ps1' from Windows."
 fi

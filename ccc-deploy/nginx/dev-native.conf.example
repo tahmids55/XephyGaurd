@@ -8,7 +8,7 @@
 #
 # Behind it run:  php artisan serve --host=127.0.0.1 --port=8000      (Laravel)
 #                 php artisan reverb:start --host=127.0.0.1 --port=8081 (WebSockets)
-# Ports on the lab network: 80 (CA + installers), 443 (dashboard), 8443 (agents, mTLS).
+# Ports on the lab network: 80 (CA + notice only), 443 (dashboard, install script, downloads), 8443 (agents, mTLS).
 
 map $http_upgrade $connection_upgrade { default upgrade; '' close; }
 
@@ -18,10 +18,8 @@ upstream xg_gateway { server 127.0.0.1:8082; }
 
 server {
     listen 80;
-    root @PUBLIC@;
+    root "@PUBLIC@";
     location = /ca.crt     { proxy_pass http://xg_laravel; proxy_set_header Host $host; }
-    location ^~ /install/  { proxy_pass http://xg_laravel; proxy_set_header Host $host; }
-    location ^~ /downloads/{ proxy_pass http://xg_laravel; proxy_set_header Host $host; }
     location = /notice     { proxy_pass http://xg_laravel; proxy_set_header Host $host; }
     location ^~ /build/    { try_files $uri =404; }
     location / { return 301 https://$host$request_uri; }
@@ -29,10 +27,10 @@ server {
 
 server {
     listen 443 ssl;
-    ssl_certificate     @CA_DIR@/server.crt;
-    ssl_certificate_key @CA_DIR@/server.key;
+    ssl_certificate     "@CA_DIR@/server.crt";
+    ssl_certificate_key "@CA_DIR@/server.key";
     ssl_protocols TLSv1.2 TLSv1.3;
-    root @PUBLIC@;
+    root "@PUBLIC@";
 
     location ^~ /api/screen/ {
         proxy_pass http://xg_laravel;
@@ -78,10 +76,10 @@ server {
 
 server {
     listen 8443 ssl;
-    ssl_certificate        @CA_DIR@/server.crt;
-    ssl_certificate_key    @CA_DIR@/server.key;
+    ssl_certificate        "@CA_DIR@/server.crt";
+    ssl_certificate_key    "@CA_DIR@/server.key";
     ssl_protocols          TLSv1.3;
-    ssl_client_certificate @CA_DIR@/ca.crt;
+    ssl_client_certificate "@CA_DIR@/ca.crt";
     ssl_verify_client      optional;          # enrollment happens before the agent has a certificate
     ssl_verify_depth       1;
 
@@ -109,6 +107,7 @@ server {
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
         proxy_set_header Host $host;
+        proxy_set_header Origin "https://xg-agent.invalid";   # agents send no Origin; Reverb allows only this marker + the dashboard host
         proxy_read_timeout 180s;
     }
     location = /screen-gw/agent {             # screen relay from the root service (mTLS required)

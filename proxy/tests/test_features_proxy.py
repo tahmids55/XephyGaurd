@@ -7,7 +7,6 @@ import pytest
 from xg_netpolicy import generate
 from xg_netpolicy.domains import DomainSet, PathRules, normalize_domain, parse_list
 from xg_netpolicy.proxy_logic import PolicyCache
-from xg_netpolicy.state import State
 
 
 @pytest.fixture
@@ -23,8 +22,8 @@ def test_f065_isolated_view_refuses_everything_and_other_views_only_nxdomain_the
     iso = unbound.split('name: "xg_isolated"')[1]
     assert 'local-zone: "." always_refuse' in iso
     assert "access-control-view: 192.168.10.40/32 xg_isolated" in unbound
-    # the exempt PC (also in group test) is still mapped to the test view: exemption is NOT applied in DNS
-    assert "access-control-view: 192.168.10.22/32 xg_test" in unbound   # KNOWN BUG I-PROXY-1: exempt PC still DNS-blocked
+    # the exempt PC (also in group test) is kept only in exempt (groups are disjoint, exempt wins; I-PROXY-28)
+    assert "access-control-view: 192.168.10.22/32 xg_test" not in unbound
     ai_view = unbound.split('name: "xg_block_ai"')[1].split("view:")[0]
     assert 'local-zone: "claude.ai." always_nxdomain' in ai_view
     assert "marketplace.visualstudio.com" not in ai_view
@@ -45,10 +44,13 @@ def test_f065_empty_groups_produce_no_client_mappings(state_dict, tmp_path):
 def test_f066_nft_sets_flush_every_group_and_split_ipv4_ipv6_resolvers(state_file, tmp_path):
     generate.generate(state_file, tmp_path / "net")
     nft = (tmp_path / "net" / "sets.nft").read_text()
-    for name in ("test_clients", "block_ai_clients", "isolated_clients", "exempt_clients", "resolver_ips", "resolver_ips6"):
+    for name in ("test_clients", "block_ai_clients", "isolated_clients", "exempt_clients"):
         assert f"flush set inet xephyguard {name}" in nft
+    resolvers = (tmp_path / "net" / "resolver-sets.nft").read_text()   # own file since I-PROXY-14
+    for name in ("resolver_ips", "resolver_ips6"):
+        assert f"flush set inet xephyguard {name}" in resolvers
     assert "add element inet xephyguard block_ai_clients { 192.168.10.30 }" in nft
-    assert "add element inet xephyguard resolver_ips { 8.8.8.8, 1.1.1.1 }" in nft
+    assert "add element inet xephyguard resolver_ips { 1.1.1.1, 8.8.8.8 }" in resolvers
     assert "add element inet xephyguard exempt_clients { 192.168.10.22 }" in nft
 
 
@@ -65,11 +67,18 @@ def test_f066_empty_group_is_flushed_without_add_element(state_dict, tmp_path):
 def test_f066_broken_state_never_replaces_working_output(state_file, tmp_path, state_dict):
     generate.generate(state_file, tmp_path / "net")
     before = (tmp_path / "net" / "sets.nft").read_text()
-    state_dict["groups"]["test"].append("10.9.9.9")
+    state_dict["groups"]["test"] = "192.168.10.21"   # structural error: not a list
     state_file.write_text(json.dumps(state_dict))
     with pytest.raises(ValueError):
         generate.generate(state_file, tmp_path / "net")
     assert (tmp_path / "net" / "sets.nft").read_text() == before
+
+
+def test_f066_ip_outside_the_lab_subnet_is_dropped_not_rendered(state_file, tmp_path, state_dict):
+    state_dict["groups"]["test"].append("10.9.9.9")
+    state_file.write_text(json.dumps(state_dict))
+    generate.generate(state_file, tmp_path / "net")
+    assert "10.9.9.9" not in (tmp_path / "net" / "sets.nft").read_text()
 
 
 def test_f066_static_ruleset_template_has_the_documented_layers():

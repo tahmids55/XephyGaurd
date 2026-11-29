@@ -15,7 +15,7 @@
 #   @@NGINX_CONF_DIR@@  dir holding nginx's own mime.types and fastcgi_params (/etc/nginx, <nginx>/conf)
 #   @@PHP_UPSTREAM@@    unix:/run/xephyguard/php-fpm.sock (Linux) or 127.0.0.1:9000 (Windows php-cgi)
 #   @@REVERB_PORT@@     Reverb on 127.0.0.1 (8081)
-# The screen gateway is not one of the native services (DECISIONS #33), so /screen-gw/ answers 404 here
+# The screen gateway is not one of the native services (DECISIONS #34), so /screen-gw/ answers 404 here
 # instead of proxying to a free loopback port that any local program could bind.
 
 worker_processes auto;

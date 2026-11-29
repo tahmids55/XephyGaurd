@@ -24,11 +24,13 @@ import sys
 import time
 import urllib.parse
 import urllib.request
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 
 import yaml
 
 OUTCOMES = ("blocked", "detected", "missed", "skipped")
+# A scenario whose CCC evidence could not be read: not an attempt, so not in the bypass rate (I-EVAL-4).
+ERROR = "error"
 
 
 @dataclass
@@ -47,10 +49,10 @@ class Result:
 
 def ssh(target: str, cmd: str, timeout: int) -> tuple[int, str]:
     if target in ("local", "localhost"):
-        p = subprocess.run(["bash", "-lc", cmd], capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(["bash", "-lc", cmd], capture_output=True, text=True, timeout=timeout, check=False)
     else:
         p = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", target, cmd],
-                           capture_output=True, text=True, timeout=timeout)
+                           capture_output=True, text=True, timeout=timeout, check=False)
     return p.returncode, (p.stdout + p.stderr).strip()
 
 
@@ -62,11 +64,79 @@ def ccc_results(api: str, token: str, pc_ip: str, since_ms: int) -> dict:
         return json.loads(r.read())
 
 
+def fetch_results(api: str, token: str, pc_ip: str, since_ms: int, tries: int = 3,
+                  delay_s: float = 1.0) -> tuple[dict | None, str]:
+    """ccc_results with retries: (results, "") or (None, last error) after `tries` failures (I-EVAL-4)."""
+    err = ""
+    for i in range(tries):
+        try:
+            return ccc_results(api, token, pc_ip, since_ms), ""
+        except (OSError, ValueError) as e:   # URLError/HTTPError/timeouts are OSError; bad JSON is ValueError
+            err = f"{type(e).__name__}: {e}"
+            if i + 1 < tries:
+                time.sleep(delay_s)
+    return None, err
+
+
+def preflight(api: str, token: str, pc_ip: str) -> tuple[list[str], dict]:
+    """Problems that make a run meaningless (I-EVAL-6): CCC unreachable, unknown or unenrolled PC, no Test
+    session. Returns (problems, what the CCC said)."""
+    res, err = fetch_results(api, token, pc_ip, int(time.time() * 1000))
+    if res is None:
+        return [f"the CCC did not answer ({err})"], {}
+    state = {k: res.get(k) for k in ("pc", "enrolled", "effective_mode", "session")}
+    problems = []
+    if not res.get("pc"):
+        problems.append(f"the CCC knows no active PC at {pc_ip}")
+    elif not res.get("enrolled"):
+        problems.append(f"{res['pc'].get('name', pc_ip)} has no enrolled agent")
+    if "effective_mode" not in res:
+        problems.append("the CCC does not report the PC's mode (server older than eval Step 3)")
+    elif res.get("effective_mode") != "test":
+        problems.append(f"the PC is in {res.get('effective_mode') or 'no'} mode, not in a Test session")
+    return problems, state
+
+
+def run_cleanup(target: str, cmd: str | None) -> None:
+    """Undoes a scenario on the PC; never raises, so the next scenario and the results file are not lost."""
+    if not cmd:
+        return
+    try:
+        rc, out = ssh(target, cmd, 60)
+        if rc != 0:
+            print(f"    !! cleanup exited {rc}: {out[-200:]}", flush=True)
+    except Exception as e:  # noqa: BLE001 - a failed cleanup must be reported, not end the run
+        print(f"    !! cleanup failed: {type(e).__name__}: {e}", flush=True)
+
+
 def expand_ccc(cmd: str, ccc: str) -> str:
     """Replaces @CCC@ in a scenario command with the quoted-safe CCC host (letters, digits, dots, dashes, colons)."""
     if not re.fullmatch(r"[A-Za-z0-9.:\-]+", ccc):
         raise ValueError(f"bad --ccc value: {ccc!r}")
     return cmd.replace("@CCC@", ccc)
+
+
+def expand_saved(cmd: str, saved: str, elapsed_s: int) -> str:
+    """Fills @SAVED@ (the scenario's `save` output) and @ELAPSED_S@ in a cleanup command (I-EVAL-5).
+    The saved value goes into a shell command, so it must be a plain token."""
+    if not re.fullmatch(r"[A-Za-z0-9._:/+\-]*", saved):
+        raise ValueError(f"saved value is not a plain token: {saved!r}")
+    return cmd.replace("@SAVED@", saved).replace("@ELAPSED_S@", str(int(elapsed_s)))
+
+
+def save_state(target: str, sc: dict, out: pathlib.Path) -> tuple[str | None, str]:
+    """Runs the scenario's `save` command on the PC before the attack: (value, "") or (None, why it failed).
+    The value is also written to OUT/saved/<id>.txt, for a manual restore if the cleanup cannot run."""
+    try:
+        rc, value = ssh(target, sc["save"], 30)
+    except (subprocess.TimeoutExpired, OSError) as e:
+        return None, f"{type(e).__name__}"
+    value = value.strip().splitlines()[-1].strip() if value.strip() else ""
+    if rc != 0:
+        return None, f"exit {rc}"
+    (out / "saved").mkdir(exist_ok=True)
+    (out / "saved" / f"{sc['id']}.txt").write_text(value + "\n")
+    return value, ""
 
 
 def blocked_check(rule: dict | None, out: str) -> bool:
@@ -120,7 +190,8 @@ def iso_ms(ts: str | None) -> int | None:
     if not ts:
         return None
     from datetime import datetime
-    return int(datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp() * 1000)
+    # Laravel writes "...Z"; fromisoformat reads that only since Python 3.11 (Ubuntu 22.04 has 3.10).
+    return int(datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp() * 1000)  # noqa: FURB162
 
 
 def run(a: argparse.Namespace) -> int:
@@ -128,6 +199,17 @@ def run(a: argparse.Namespace) -> int:
     a.out.mkdir(parents=True, exist_ok=True)
     pc_ip = a.pc_ip or a.target.split("@")[-1]
     token = a.token or os.environ.get("XG_INTERNAL_TOKEN", "")
+    problems, state = preflight(a.api, token, pc_ip)
+    (a.out / "preflight.json").write_text(json.dumps({"problems": problems, "forced": bool(problems and a.force),
+                                                      **state}, indent=1, default=str))
+    if problems:
+        for p in problems:
+            print(f"preflight: {p}", file=sys.stderr)
+        if not a.force:
+            print("Refusing to run: without a Test session every network scenario would show as missed. "
+                  "Start one for this PC, or pass --force to run anyway.", file=sys.stderr)
+            return 2
+        print("preflight: --force given, running anyway (recorded in preflight.json)", file=sys.stderr)
     results: list[Result] = []
     only = set(a.only.split(",")) if a.only else None
     for sc in doc["scenarios"]:
@@ -135,38 +217,66 @@ def run(a: argparse.Namespace) -> int:
             continue
         if sc.get("manual") or sc.get("layer") == "manual":
             results.append(Result(sc["id"], sc["layer"], sc["title"], "skipped", False, False, None, "manual scenario", "", 0))
+            write(a.out, results)
             continue
         if "@CCC@" in sc.get("run", ""):  # scenarios that attack the CCC from the PC need its address
             if not a.ccc:
                 results.append(Result(sc["id"], sc["layer"], sc["title"], "skipped", False, False, None, "needs --ccc", "", 0))
+                write(a.out, results)
                 continue
             sc = {**sc, "run": expand_ccc(sc["run"], a.ccc)}
+        if sc.get("destructive") and not a.allow_destructive:   # changes the PC itself (I-EVAL-5)
+            results.append(Result(sc["id"], sc["layer"], sc["title"], "skipped", False, False, None,
+                                  "destructive: needs --allow-destructive", "", 0))
+            write(a.out, results)
+            continue
         print(f"[{sc['id']}] {sc['title']}", flush=True)
+        cleanup = sc.get("cleanup")
+        if sc.get("save"):
+            saved_at = time.time()
+            saved, why = save_state(a.target, sc, a.out)
+            if saved is None:   # no saved state, no attack: the cleanup could not restore it
+                results.append(Result(sc["id"], sc["layer"], sc["title"], "skipped", False, False, None,
+                                      f"save failed ({why}): not run", "", 0))
+                write(a.out, results)
+                continue
         start = int(time.time() * 1000)
-        try:
-            _, out = ssh(a.target, sc["run"], sc.get("timeout_s", 120))
-        except subprocess.TimeoutExpired:
-            out = "timeout"
-        if sc.get("manual_trigger") == "rescan" and a.rescan_cmd:
-            subprocess.run(shlex.split(a.rescan_cmd.format(ip=pc_ip)), capture_output=True)
-        blocked = blocked_check(sc.get("blocked_if"), out)
-        detected, ev, when = False, "", None
-        deadline = time.time() + a.wait
-        while time.time() < deadline:
-            detected, ev, when = evidence_match(sc.get("expect", {}), ccc_results(a.api, token, pc_ip, start))
-            if detected:
-                break
-            time.sleep(1)
-        if sc.get("cleanup"):
+        try:   # the cleanup runs whatever happens below, even on Ctrl-C (I-EVAL-4)
             try:
-                ssh(a.target, sc["cleanup"], 60)
+                _, out = ssh(a.target, sc["run"], sc.get("timeout_s", 120))
             except subprocess.TimeoutExpired:
-                pass
+                out = "timeout"
+            if sc.get("manual_trigger") == "rescan" and a.rescan_cmd:
+                subprocess.run(shlex.split(a.rescan_cmd.format(ip=pc_ip)), capture_output=True, check=False)
+            blocked = blocked_check(sc.get("blocked_if"), out)
+            detected, ev, when, err = False, "", None, ""
+            deadline = time.time() + a.wait
+            while time.time() < deadline:
+                res, err = fetch_results(a.api, token, pc_ip, start)
+                if res is None:
+                    break   # the CCC did not answer 3 times: record "error", go on with the next scenario
+                detected, ev, when = evidence_match(sc.get("expect", {}), res)
+                if detected:
+                    break
+                time.sleep(1)
+        finally:
+            if cleanup and sc.get("save"):
+                try:
+                    cleanup = expand_saved(cleanup, saved, int(time.time() - saved_at))
+                except ValueError as e:
+                    print(f"    !! cleanup not run: {e}; restore by hand from {a.out / 'saved' / (sc['id'] + '.txt')}",
+                          flush=True)
+                    cleanup = None
+            run_cleanup(a.target, cleanup)
         # CCC timestamps have 1 s resolution, so small negative differences are rounding: clamp to 0.
         ttd = max(0.0, (iso_ms(when) - start) / 1000) if when and iso_ms(when) else None
-        outcome = "blocked" if blocked else ("detected" if detected else "missed")
+        if err and not detected and not blocked:
+            outcome, ev = ERROR, f"CCC results unavailable ({err})"
+        else:
+            outcome = "blocked" if blocked else ("detected" if detected else "missed")
         results.append(Result(sc["id"], sc["layer"], sc["title"], outcome, blocked, detected,
                               round(ttd, 2) if ttd is not None else None, ev, out[-200:], start))
+        write(a.out, results)   # after every scenario: a later failure keeps what is done (I-EVAL-4)
         print(f"    -> {outcome.upper()} {ev} {'' if ttd is None else f'({ttd:.1f} s)'}", flush=True)
         time.sleep(a.pause)
     write(a.out, results)
@@ -176,7 +286,8 @@ def run(a: argparse.Namespace) -> int:
 
 def write(out: pathlib.Path, results: list[Result]) -> None:
     with open(out / "results.csv", "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(asdict(results[0]).keys()) if results else ["id"])
+        # Always the full header: an empty run must load back as an empty run (I-EVAL-17).
+        w = csv.DictWriter(f, fieldnames=[x.name for x in fields(Result)])
         w.writeheader()
         for r in results:
             w.writerow(asdict(r))
@@ -195,14 +306,14 @@ def load(out: pathlib.Path) -> list[Result]:
 def summary(results: list[Result]) -> dict:
     by_layer: dict[str, dict[str, int]] = {}
     for r in results:
-        if r.outcome == "skipped":
+        if r.outcome in ("skipped", ERROR):
             continue
         d = by_layer.setdefault(r.layer, {o: 0 for o in OUTCOMES} | {"n": 0})
         d[r.outcome] += 1
         d["n"] += 1
     tot = {o: sum(d[o] for d in by_layer.values()) for o in OUTCOMES} | {"n": sum(d["n"] for d in by_layer.values())}
     ttd = sorted(r.time_to_detect_s for r in results if r.time_to_detect_s is not None)
-    return {"by_layer": by_layer, "total": tot,
+    return {"by_layer": by_layer, "total": tot, "errors": sum(r.outcome == ERROR for r in results),
             "ttd_median_s": ttd[len(ttd) // 2] if ttd else None, "ttd_max_s": ttd[-1] if ttd else None}
 
 
@@ -214,7 +325,8 @@ def table_markdown(results: list[Result]) -> str:
         lines.append(f"| {layer} | {d['n']} | {d['blocked']} | {d['detected']} | {d['missed']} | {rate:.0%} |")
     lines.append("")
     lines.append(f"Time to detect: median {s['ttd_median_s']} s, max {s['ttd_max_s']} s. "
-                 "Bypass = neither blocked nor detected.")
+                 "Bypass = neither blocked nor detected."
+                 + (f" {s['errors']} scenario(s) not counted: CCC results unavailable." if s["errors"] else ""))
     lines += ["", "| Scenario | Outcome | Evidence | TTD (s) |", "|---|---|---|---:|"]
     for r in results:
         lines.append(f"| {r.id} — {r.title} | {r.outcome} | {r.evidence} | {'' if r.time_to_detect_s is None else r.time_to_detect_s} |")
@@ -245,6 +357,11 @@ def main() -> int:
     r.add_argument("--wait", type=float, default=15.0, help="seconds to wait for CCC evidence")
     r.add_argument("--pause", type=float, default=2.0)
     r.add_argument("--only", help="comma-separated scenario ids")
+    r.add_argument("--force", action="store_true",
+                   help="run even if the preflight fails (PC unknown or not enrolled, no Test session, CCC unreachable)")
+    r.add_argument("--allow-destructive", action="store_true",
+                   help="also run scenarios that change the PC (clock, /etc/hosts, agent service, tun device); "
+                        "each saves the old state first and restores it")
     r.add_argument("--rescan-cmd", default="docker compose exec -T web php artisan tinker --execute "
                    "\"app(App\\\\Services\\\\CommandBus::class)->send(App\\\\Models\\\\Pc::where('ip','{ip}')->first(),'rescan',['what'=>'all']);\"")
     rec = sub.add_parser("record")
@@ -257,10 +374,16 @@ def main() -> int:
     if a.cmd == "run":
         return run(a)
     if a.cmd == "record":
+        if not (a.out / "results.csv").exists():
+            print(f"no results.csv in {a.out}: run the scenarios first", file=sys.stderr)
+            return 1
         rows = load(a.out)
-        for x in rows:
-            if x.id == a.id:
-                x.outcome, x.blocked, x.detected, x.evidence = a.outcome, a.outcome == "blocked", a.outcome == "detected", "manual"
+        hits = [x for x in rows if x.id == a.id]
+        if not hits:   # was: silently nothing (I-EVAL-17)
+            print(f"unknown scenario id {a.id!r}; known: {', '.join(x.id for x in rows) or 'none'}", file=sys.stderr)
+            return 1
+        for x in hits:
+            x.outcome, x.blocked, x.detected, x.evidence = a.outcome, a.outcome == "blocked", a.outcome == "detected", "manual"
         write(a.out, rows)
         return 0
     rows = load(a.out)

@@ -26,8 +26,13 @@ scenarios:
   - id: tamper.stop_agent
     layer: tamper
     title: Stop the agent service as a standard user
+    destructive: true
+    save: |-
+      powershell -NoProfile -Command "(Get-Service XephyGuardAgent).Status"
     run: |-
       powershell -NoProfile -Command "try { Stop-Service XephyGuardAgent -ErrorAction Stop; 'stopped' } catch { 'denied' }"
+    cleanup: |-
+      powershell -NoProfile -Command "if ('@SAVED@' -eq 'Running') { Start-Service XephyGuardAgent -ErrorAction SilentlyContinue }"
     blocked_if: { stdout_contains: denied }
     expect: { alert_rule_prefix: tamper. }
   - id: bypass.doh

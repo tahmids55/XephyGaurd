@@ -3,7 +3,7 @@
 namespace App\Services\Setup;
 
 /**
- * Checks before the native installer changes anything (DECISIONS #33, docs/plan/ccc-installer.md).
+ * Checks before the native installer changes anything (DECISIONS #34, docs/plan/ccc-installer.md).
  * Read-only. Same result shape as Doctor: check, ok, level (ok|warning|error), detail, fix.
  */
 class Preflight

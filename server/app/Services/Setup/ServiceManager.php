@@ -2,7 +2,7 @@
 
 namespace App\Services\Setup;
 
-/** OS service registration for the native CCC (DECISIONS #33): systemd on Linux, WinSW on Windows. */
+/** OS service registration for the native CCC (DECISIONS #34): systemd on Linux, WinSW on Windows. */
 interface ServiceManager
 {
     /** Template folder under ccc-deploy/native/: 'systemd' or 'winsw'. */

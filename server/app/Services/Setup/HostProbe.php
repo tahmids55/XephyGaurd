@@ -3,7 +3,7 @@
 namespace App\Services\Setup;
 
 /**
- * Read-only facts about the host for the native installer (DECISIONS #33).
+ * Read-only facts about the host for the native installer (DECISIONS #34).
  * OS-specific code lives only in the implementations; every external call uses argv arrays.
  */
 interface HostProbe

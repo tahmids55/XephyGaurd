@@ -4,7 +4,7 @@ Goal: install the server (CCC) without Docker in a few clicks, with no errors. L
 Gateway mode is not offered (code stays, untouched). The Docker `install.sh` path stays unchanged.
 
 ## Start a new chat with
-> Read CLAUDE.md and docs/plan/ccc-installer.md (and docs/DECISIONS.md #33 once it exists). Do only the first
+> Read CLAUDE.md and docs/plan/ccc-installer.md (and docs/DECISIONS.md #34 once it exists). Do only the first
 > unchecked step. Tick it here, commit, then tell me the next step and the /model to use for it.
 
 ## Rules for each step
@@ -34,7 +34,7 @@ Gateway mode is not offered (code stays, untouched). The Docker `install.sh` pat
 
 ## Steps
 ### Phase 0: docs (Sonnet)
-- [x] 0.1 docs: DECISIONS #33 (native CCC installer, proxy_only only, layout, bundle), FEATURES entry, commit this plan.
+- [x] 0.1 docs: DECISIONS #34 (native CCC installer, proxy_only only, layout, bundle), FEATURES entry, commit this plan.
 - [x] 0.2 analysis: remove unused `pyarrow` from requirements (grep Dockerfiles too); analysis tests.
 
 ### Phase 1: setup engine, server/ (Opus)

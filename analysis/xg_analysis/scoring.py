@@ -8,11 +8,13 @@ v2 (optional, XG_SCORING_V2=1): Isolation Forest over the session cohort, shown 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 import pandas as pd
+
+from .features import IDLE_GAP_S
 
 GENERIC_NOT_OBSERVABLE = [
     "use of a phone or second device away from this PC",
@@ -43,7 +45,6 @@ class ScoreResult:
     confidence: str
     reasons: list[Reason]
     not_observable: list[str]
-    features: dict[str, Any] = field(default_factory=dict)
 
 
 def _z(value: float, mean: float, std: float) -> float | None:
@@ -75,7 +76,7 @@ def score_v1(f: dict[str, Any], *, mode: str, base: dict[str, tuple[float, float
         effective_paste = f["largest_paste"]
         if f["largest_paste"] >= 800:
             pts = 10 + (5 if f["largest_paste_code"] else 0)
-            if f["early_paste_chars"] >= f["largest_paste"]:
+            if f["largest_paste_early"]:
                 pts //= 2   # first minutes: often assignment boilerplate
                 add("largest_paste", f"Large paste ({int(effective_paste)} chars) early in the session — may be assignment boilerplate", pts, effective_paste)
             else:
@@ -83,7 +84,7 @@ def score_v1(f: dict[str, Any], *, mode: str, base: dict[str, tuple[float, float
         if f["paste_to_typed"] > 0.5 and f["pasted_chars"] >= 500:
             add("paste_to_typed", f"Pasted {f['paste_to_typed']:.1f}× as many characters as typed", 10, f["paste_to_typed"])
         if f["idle_then_burst"]:
-            add("idle_then_burst", f"{f['idle_then_burst']} burst(s) of new code right after a {120 // 60}+ minute idle gap",
+            add("idle_then_burst", f"{f['idle_then_burst']} burst(s) of new code right after a {IDLE_GAP_S / 60:g}+ minute idle gap",
                 min(16, 8 * f["idle_then_burst"]), f["idle_then_burst"])
         b = (base or {})
         used_baseline = False
@@ -132,6 +133,17 @@ V2_FEATURES = ["keys_per_min", "backspace_ratio", "burstiness", "paste_to_typed"
                "focus_switches_per_min", "time_outside_ide", "blocked_attempts"]
 
 
+V2_REASON_THRESHOLD = 30   # at or above this v2 score the top deviating features are always kept as reasons
+
+
+def v2_scale(anomaly: float) -> int:
+    """Absolute 0..100 scale for the Isolation Forest anomaly score s = -score_samples (0 < s <= 1).
+
+    s ~ 0.5 or below is ordinary, s -> 1 is clearly isolated (Liu et al. 2008), so 0.5..1 maps to 0..100.
+    No per-session min-max: a session where nobody is unusual gives nobody a high score (I-ANALYSIS-7)."""
+    return int(round(100 * min(1.0, max(0.0, (anomaly - 0.5) / 0.5))))
+
+
 def score_v2(features: pd.DataFrame, seed: int = 7) -> list[ScoreResult]:
     """Cohort anomaly score with Isolation Forest. Needs at least 6 students; otherwise returns []."""
     if len(features) < 6:
@@ -142,13 +154,13 @@ def score_v2(features: pd.DataFrame, seed: int = 7) -> list[ScoreResult]:
     mu, sd = X.mean(), X.std().replace(0, 1.0)
     Z = (X - mu) / sd
     model = IsolationForest(n_estimators=200, random_state=seed, contamination="auto").fit(Z)
-    raw = -model.score_samples(Z)                     # higher = more anomalous
-    lo, hi = float(np.min(raw)), float(np.max(raw))
+    raw = -model.score_samples(Z)                     # higher = more anomalous, absolute (not session-relative)
     out = []
     for i, (_, row) in enumerate(Z.iterrows()):
-        s = int(round(100 * (raw[i] - lo) / (hi - lo))) if hi > lo else 0
+        s = v2_scale(float(raw[i]))
         top = row.abs().sort_values(ascending=False).head(3)
+        # A score at or above the threshold always keeps its top features, so it is never stored unexplained.
         reasons = [Reason(k, f"{k.replace('_', ' ')} is {row[k]:+.1f} SD from the session cohort", 0, float(row[k]))
-                   for k in top.index if abs(row[k]) >= 1.0]
+                   for k in top.index if abs(row[k]) >= 1.0 or (s >= V2_REASON_THRESHOLD and row[k] != 0)]
         out.append(ScoreResult(s, "low", reasons, ["v2 is an exploratory anomaly ranking; read the v1 reasons"]))
     return out

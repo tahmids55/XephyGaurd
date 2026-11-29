@@ -5,7 +5,7 @@ namespace App\Services\Setup;
 use InvalidArgumentException;
 use PDOException;
 
-/** Plain-English fix for an install error (DECISIONS #33): what to do, then "run the installer again". */
+/** Plain-English fix for an install error (DECISIONS #34): what to do, then "run the installer again". */
 final class InstallFix
 {
     public static function for(string $step, \Throwable $e): string
