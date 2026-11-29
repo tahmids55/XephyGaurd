@@ -50,7 +50,7 @@ class SetupController extends Controller
             'email' => 'required|email|max:190',
             'password' => ['required', 'confirmed', Password::min(10)],
             'lab_name' => 'required|string|max:100',
-            'network_mode' => 'required|in:gateway,proxy_only',
+            'network_mode' => config('xephyguard.native') ? 'required|in:proxy_only' : 'required|in:gateway,proxy_only',
             'lab_subnet' => ['required', 'regex:#^\d{1,3}(\.\d{1,3}){3}/\d{1,2}$#'],
             'ccc_ip' => 'required|ipv4',
             'retention_days_raw' => 'required|integer|min:7|max:1095',

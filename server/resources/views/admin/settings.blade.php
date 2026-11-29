@@ -2,7 +2,7 @@
 @section('title', 'Settings')
 @section('content')
 @php
-  $netMode = ($v['network_mode'] ?? 'proxy_only') === 'gateway' ? 'gateway' : 'proxy_only';
+  $netMode = ! config('xephyguard.native') && ($v['network_mode'] ?? 'proxy_only') === 'gateway' ? 'gateway' : 'proxy_only';
   $tAlwaysRaw = $v['title_capture_always_on'] ?? 'off';
   $tPracticeRaw = $v['title_capture_practice'] ?? 'app_only';
   $tTestRaw = $v['title_capture_test'] ?? 'app_only';
@@ -53,7 +53,9 @@
             </label>
           </div>
           <div><div class="label">How traffic reaches this server</div><div class="stack" style="--gap:8px">
+            @unless(config('xephyguard.native'))
             <label class="opt"><input type="radio" name="network_mode" value="gateway" x-model="mode"><span><b>Gateway mode</b><small>This server is the lab’s default gateway. Students can’t get around blocking with browser proxy settings.</small></span></label>
+            @endunless
             <label class="opt"><input type="radio" name="network_mode" value="proxy_only" x-model="mode"><span><b>Proxy only</b><small>The router sends web traffic here. Easier to set up, easier to get around.</small></span></label></div></div>
           <div class="form-grid"><label class="field"><span>Server address</span><input name="ccc_ip" class="input mono" value="{{ $v['ccc_ip'] ?? request()->getHost() }}" required></label><label class="field"><span>Lab subnet</span><input name="lab_subnet" class="input mono" value="{{ $v['lab_subnet'] ?? '' }}" required></label></div>
         </div></section>
