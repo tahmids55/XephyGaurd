@@ -58,6 +58,16 @@ Baseline (2026-11-17, Linux, Go 1.27.4, Node 20, CMake 3.28): gateway vet clean,
 This is how the end-to-end tests in the project log were run (enrollment, mTLS, Reverb commands, mode
 switch in 0.55 s, process alert in < 0.1 s, machine-silent alert after ~15 s, tamper alerts).
 
+## Native CCC setup commands (no Docker, proxy_only; docs/plan/ccc-installer.md)
+Run in `server/` as root / Administrator (data dir default `/var/lib/xephyguard`, Windows `C:\ProgramData\XephyGuard`):
+- `php artisan xephyguard:preflight [--data-dir=] [--json]`: read-only checks; exit 1 on any error.
+- `php artisan xephyguard:install --ccc-ip=192.168.10.1 --lab-subnet=192.168.10.0/24 [--lab-name=] [--timezone=]
+  [--data-dir=] [--env-only]`: writes `<data-dir>/.env`, then database, migrate, proxy_only, ca, bootstrap.
+  Re-run after a fix: finished steps (`install-state.json`) are skipped. Errors and their fixes go to
+  `<data-dir>/install.log` (secrets masked).
+- `php artisan xephyguard:doctor [--json]`: health checks after install.
+For tests, point `--data-dir` at a temp dir with a pre-seeded `.env` (`DB_CONNECTION=sqlite`), as `InstallStepsTest` does.
+
 ## Conventions
 * Nothing about detections is hard-coded in the agent: rules are data (`data/signatures`), compiled
   and signed by the CCC.

@@ -73,11 +73,17 @@ class InstallStepsTest extends TestCase
     public function test_failed_step_stops_and_next_run_resumes(): void
     {
         touch($this->dir.'/ca');                          // a file where the CA folder should go
-        $this->install()->expectsOutputToContain('Install stopped')->assertFailed();
+        $this->install()->expectsOutputToContain('Install stopped at [ca]')->expectsOutputToContain('Fix: Could not create the lab CA')
+            ->assertFailed();
         $this->assertSame(['database', 'migrate', 'proxy_only'], $this->state());
+        $log = (string) file_get_contents($this->dir.'/install.log');
+        $this->assertMatchesRegularExpression('/ INFO \\[migrate\\] ok\n/', $log);
+        $this->assertMatchesRegularExpression('/ ERROR \\[ca\\] .*\n.* FIX Could not create the lab CA/', $log);
+        $this->assertSame('0600', substr(sprintf('%o', fileperms($this->dir.'/install.log')), -4));
         unlink($this->dir.'/ca');
         $this->install()->expectsOutputToContain('[migrate] already done')->assertSuccessful();
         $this->assertSame(['database', 'migrate', 'proxy_only', 'ca', 'bootstrap'], $this->state());
+        $this->assertStringContainsString('INFO install steps complete', (string) file_get_contents($this->dir.'/install.log'));
     }
 
     public function test_unknown_db_connection_fails_before_any_step(): void

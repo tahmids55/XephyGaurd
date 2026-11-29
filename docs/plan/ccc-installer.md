@@ -45,7 +45,7 @@ Gateway mode is not offered (code stays, untouched). The Docker `install.sh` pat
       file; tests (SQLite).
 - [x] 1.4 `xephyguard:doctor`: DB, CA files + key permissions, queue, scheduler heartbeat, Reverb, analysis health,
       proxy :8080, PAC, mTLS handshake :8443; tests.
-- [ ] 1.5 `install.log` + error messages with fixes; commands into docs/DEVELOPMENT.md.
+- [x] 1.5 `install.log` + error messages with fixes; commands into docs/DEVELOPMENT.md.
 
 ### Phase 2: proxy/ (Sonnet)
 - [ ] 2.1 xg_netpolicy: data dir from env (default unchanged); native proxy_only skips Unbound/nft calls; tests.
