@@ -87,6 +87,8 @@ For tests, point `--data-dir` at a temp dir with a pre-seeded `.env` (`DB_CONNEC
   `~/.cache/xephyguard-exe`. On a lock change: `pip download --no-deps --platform win_amd64 --python-version 3.13
   --implementation cp --only-binary=:all:` the new pins (pip cannot resolve win32 markers from Linux), then run test.sh.
   Version bumps: see the header of `pins.env`.
+- `.exe`: `makensis -DVERSION=<version> installers/windows-ccc/xephyguard-server.nsi` after build-exe.sh
+  (`-DSTAGE_DIR=` for another staged folder) → `XephyGuard-Server-Setup-<version>.exe`. Not compiled yet.
 
 ## Conventions
 * Nothing about detections is hard-coded in the agent: rules are data (`data/signatures`), compiled

@@ -1353,7 +1353,7 @@ Defined in `server/routes/console.php`.
   User CLI `xephyguard-server setup|doctor|backup|restore`. Gateway mode is not offered (DECISIONS #34).
 - **Code:** `server/app/Console/Commands/PreflightCommand.php`, `server/app/Services/Setup/` (Preflight, Linux/Windows
   HostProbe, EnvWriter, InstallState, InstallLog, InstallFix, MysqlProvisioner), `server/app/Console/Commands/InstallCommand.php`,
-  `server/resources/setup/native.env`. `xephyguard:doctor` checks (F4). `ccc-deploy/native/`, `installers/linux-ccc/` (.deb build). Planned: `installers/windows-ccc/`.
+  `server/resources/setup/native.env`. `xephyguard:doctor` checks (F4). `ccc-deploy/native/`, `installers/linux-ccc/` (.deb build). `installers/windows-ccc/` (bundle + NSIS).
 - **Status:** in progress (docs/plan/ccc-installer.md). `installers/linux-ccc/build-deb.sh` builds
   `xephyguard-server_<ver>_amd64.deb` (pinned MySQL 8.4.13 + 53 wheels, `composer --no-dev`, built web assets, wrapper
   `sudo xephyguard-server setup|doctor`; postinst only creates the `xephyguard` user). Built and its MySQL, Python and
@@ -1361,7 +1361,11 @@ Defined in `server/routes/console.php`.
   `dist/xephyguard-server-<ver>-win64/` on Linux: pinned PHP 8.3.37 NTS (+ `php.ini`), nginx 1.30.8, MySQL 8.4.13
   (server + client tools, no debug files), Python 3.13.17 embeddable (`._pth` = stdlib zip, `Lib\site-packages`,
   `..\analysis`, `..\proxy`), 55 win_amd64 wheels, WinSW 2.12.0, vc_redist; staged (613 MB), never run on Windows;
-  the NSIS .exe is step 5.2. `php artisan xephyguard:preflight [--data-dir=] [--json]` works
+  `installers/windows-ccc/xephyguard-server.nsi` (plan step 5.2) packs it: folder page, lab page (this PC's IPv4
+  addresses with their subnet, or typed; lab name), vc_redist, preflight (first install), then `firstrun.ps1` (5.3)
+  with input only in environment variables; program dir `Program Files\XephyGuard Server`, data dir
+  `ProgramData\XephyGuard Server`; uninstaller stops and deletes the 9 services, removes only staged folders, keeps
+  data. Not compiled (no makensis here), never run on Windows. `php artisan xephyguard:preflight [--data-dir=] [--json]` works
   on Linux (read-only: admin, OS, 64-bit, RAM, disk, ports with owner, Docker/native install, DHCP warning; exit 1
   on any error). Windows probe: not run. `php artisan xephyguard:install --ccc-ip= --lab-subnet= [--lab-name=]
   [--timezone=] [--data-dir=]` part 1 writes `<data-dir>/.env` (0600, proxy_only, random secrets); re-run keeps every

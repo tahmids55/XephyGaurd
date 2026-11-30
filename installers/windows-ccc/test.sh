@@ -60,5 +60,17 @@ PY
 else
     echo "skip: dependency closure (no wheels in $CACHE/wheels-win; run build-exe.sh once)"
 fi
+
+# The NSIS script stops / deletes the services by name: same set as the WinSW templates.
+nsi_ids=$(sed -n '/^!macro ForEachService/,/^!macroend/p' "$HERE/xephyguard-server.nsi" | grep -oE 'xephyguard-[a-z]+' | sort)
+xml_ids=$(cd "$HERE/../../ccc-deploy/native/winsw" && ls ./*.xml.in | sed -E 's#^\./(.*)\.xml\.in$#\1#' | sort)
+[ "$nsi_ids" = "$xml_ids" ] || { echo "FAIL: xephyguard-server.nsi services differ from ccc-deploy/native/winsw"; fail=1; }
+# Top-level folders build-exe.sh stages: $P/<name>, and the first part of each path it takes from git ls-files.
+staged=$( (grep -oE '\$P/[a-z-]+' "$HERE/build-exe.sh" | cut -d/ -f2
+           sed -n '/ls-files/,/tar -C/p' "$HERE/build-exe.sh" | sed 's/.* -- //' | tr ' ' '\n' |
+               grep -E '^[a-z][a-z-]*(/|$)' | cut -d/ -f1) | sort -u)
+for d in $(grep -oE 'RMDir /r "\$INSTDIR\\[a-z-]+"' "$HERE/xephyguard-server.nsi" | sed -E 's/.*\\([a-z-]+)"$/\1/'); do
+    grep -qx "$d" <<< "$staged" || { echo "FAIL: uninstaller removes $d, which build-exe.sh does not stage"; fail=1; }
+done
 [ "$fail" = 0 ] && echo "windows-ccc tests passed"
 exit "$fail"

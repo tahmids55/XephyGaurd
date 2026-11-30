@@ -75,9 +75,12 @@ Gateway mode is not offered (code stays, untouched). The Docker `install.sh` pat
 - [x] 5.1 [ASK] Windows pins (PHP 8.3 NTS zip, nginx, MySQL 8.4 zip, Python embeddable, WinSW, vc_redist) + `build-exe.sh`
       staging (win_amd64 wheels, embeddable `._pth`). Approved 2026-11-30. Python is 3.13.17 (3.12 has no Windows
       builds after 3.12.10); staged 613 MB on Linux, never run on Windows.
-- [ ] 5.2 NSIS script: pages (folder, lab IP from list, lab name), preflight, files, vc_redist, shortcuts, uninstaller.
+- [x] 5.2 NSIS script: pages (folder, lab IP from list, lab name), preflight, files, vc_redist, shortcuts, uninstaller.
+      Data dir `ProgramData\XephyGuard Server` (owner 2026-11-30). Not compiled (no makensis), never run on Windows.
+      Open: on Linux the agent's state dir and the CCC data dir are both /var/lib/xephyguard.
 - [ ] 5.3 `firstrun.ps1`: `extension_dir` in `php\php.ini` (absolute), ProgramData ACLs, MySQL init, artisan install, WinSW register, firewall, trust lab CA on
-      this PC only (THREAT_MODEL entry).
+      this PC only (THREAT_MODEL entry). Input from env XG_SETUP_PROGRAM_DIR/DATA_DIR/CCC_IP/LAB_SUBNET/LAB_NAME
+      (xephyguard-server.nsi); add firstrun.ps1 to build-exe.sh; take ownership of a data dir a user pre-created.
 - [ ] 5.4 Start menu: Dashboard, Start / Stop / Status (doctor).
 - [ ] 5.5 [ASK] Windows 10/11 test with WINDOWS_TEST_CHECKLIST.md; fixes as follow-up commits.
 
