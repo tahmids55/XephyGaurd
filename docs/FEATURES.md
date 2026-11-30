@@ -1357,7 +1357,11 @@ Defined in `server/routes/console.php`.
 - **Status:** in progress (docs/plan/ccc-installer.md). `installers/linux-ccc/build-deb.sh` builds
   `xephyguard-server_<ver>_amd64.deb` (pinned MySQL 8.4.13 + 53 wheels, `composer --no-dev`, built web assets, wrapper
   `sudo xephyguard-server setup|doctor`; postinst only creates the `xephyguard` user). Built and its MySQL, Python and
-  artisan run from an extracted copy; never installed. `php artisan xephyguard:preflight [--data-dir=] [--json]` works
+  artisan run from an extracted copy; never installed. `installers/windows-ccc/build-exe.sh` (plan step 5.1) stages
+  `dist/xephyguard-server-<ver>-win64/` on Linux: pinned PHP 8.3.37 NTS (+ `php.ini`), nginx 1.30.8, MySQL 8.4.13
+  (server + client tools, no debug files), Python 3.13.17 embeddable (`._pth` = stdlib zip, `Lib\site-packages`,
+  `..\analysis`, `..\proxy`), 55 win_amd64 wheels, WinSW 2.12.0, vc_redist; staged (613 MB), never run on Windows;
+  the NSIS .exe is step 5.2. `php artisan xephyguard:preflight [--data-dir=] [--json]` works
   on Linux (read-only: admin, OS, 64-bit, RAM, disk, ports with owner, Docker/native install, DHCP warning; exit 1
   on any error). Windows probe: not run. `php artisan xephyguard:install --ccc-ip= --lab-subnet= [--lab-name=]
   [--timezone=] [--data-dir=]` part 1 writes `<data-dir>/.env` (0600, proxy_only, random secrets); re-run keeps every
