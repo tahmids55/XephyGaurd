@@ -76,9 +76,18 @@ done
 nsi_env=$(grep -oE 'SetEnv "XG_SETUP_[A-Z_]+"' "$HERE/xephyguard-server.nsi" | grep -oE 'XG_SETUP_[A-Z_]+' | sort -u)
 ps_env=$(grep -oE "Get-Input 'XG_SETUP_[A-Z_]+'" "$HERE/firstrun.ps1" | grep -oE 'XG_SETUP_[A-Z_]+' | sort -u)
 [ -n "$nsi_env" ] && [ "$nsi_env" = "$ps_env" ] || { echo "FAIL: firstrun.ps1 inputs differ from the XG_SETUP_* the NSIS script sets"; fail=1; }
-grep -q 'install -m 0644 "$HERE/firstrun.ps1" "$P/firstrun.ps1"' "$HERE/build-exe.sh" || { echo "FAIL: build-exe.sh does not stage firstrun.ps1"; fail=1; }
-if grep -niE 'Invoke-Expression|\biex\b|cmd(\.exe)? +/c|Start-Process' "$HERE/firstrun.ps1"; then
-    echo "FAIL: firstrun.ps1 runs a command string; use & exe @(args)"; fail=1
-fi
+for ps in firstrun xephyguard-server; do
+    grep -q "install -m 0644 \"\$HERE/$ps.ps1\" \"\$P/$ps.ps1\"" "$HERE/build-exe.sh" || { echo "FAIL: build-exe.sh does not stage $ps.ps1"; fail=1; }
+    grep -q "Delete \"\$INSTDIR\\\\$ps.ps1\"" "$HERE/xephyguard-server.nsi" || { echo "FAIL: the uninstaller leaves $ps.ps1"; fail=1; }
+    # Start-Process only for the one UAC relaunch of xephyguard-server.ps1 (fixed arguments).
+    if grep -niE 'Invoke-Expression|\biex\b|cmd(\.exe)? +/c|Start-Process' "$HERE/$ps.ps1" | grep -vE '^[0-9]+:    Start-Process -FilePath \(Join-Path \$PSHOME .powershell.exe.\) -ArgumentList \$argv -Verb RunAs$'; then
+        echo "FAIL: $ps.ps1 runs a command string; use & exe @(args)"; fail=1
+    fi
+done
+# Every action a Start menu shortcut passes is one xephyguard-server.ps1 accepts.
+for a in $(grep -oE '^  !insertmacro ControlShortcut "[^"]+" "[a-z]+"' "$HERE/xephyguard-server.nsi" | grep -oE '"[a-z]+"$' | tr -d '"'); do
+    grep -qE "ValidateSet\(([^)]*)'$a'" "$HERE/xephyguard-server.ps1" || { echo "FAIL: shortcut action $a is not in xephyguard-server.ps1"; fail=1; }
+done
+[ "$(grep -c '^  !insertmacro ControlShortcut' "$HERE/xephyguard-server.nsi")" = 3 ] || { echo "FAIL: expected 3 control shortcuts"; fail=1; }
 [ "$fail" = 0 ] && echo "windows-ccc tests passed"
 exit "$fail"

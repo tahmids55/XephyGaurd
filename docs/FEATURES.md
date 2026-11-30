@@ -1369,7 +1369,9 @@ Defined in `server/routes/console.php`.
   build-exe.sh): absolute `extension_dir`, data folder created with only SYSTEM + Administrators (an empty folder
   someone else made is replaced, a full one refused, links refused), `xephyguard:install`, firewall rules for
   80/443/8443/8080 + UDP 47474 from the lab subnet only (warns if the firewall is off), lab CA trusted in this PC's
-  machine Root store, the 9 services started; never run (no PowerShell here). `php artisan xephyguard:preflight [--data-dir=] [--json]` works
+  machine Root store, the 9 services started; never run (no PowerShell here). Start menu (5.4): Dashboard
+  (`https://127.0.0.1/`), Start / Stop / Status shortcuts run `xephyguard-server.ps1 start|stop|status` (status =
+  service list + `xephyguard:doctor`; relaunches itself elevated through UAC); never run. `php artisan xephyguard:preflight [--data-dir=] [--json]` works
   on Linux (read-only: admin, OS, 64-bit, RAM, disk, ports with owner, Docker/native install, DHCP warning; exit 1
   on any error). Windows probe: not run. `php artisan xephyguard:install --ccc-ip= --lab-subnet= [--lab-name=]
   [--timezone=] [--data-dir=]` part 1 writes `<data-dir>/.env` (0600, proxy_only, random secrets); re-run keeps every
