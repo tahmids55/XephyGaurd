@@ -673,6 +673,7 @@ document.addEventListener('alpine:init', () => {
         { g: 'Go to', t: 'Live lab', icon: 'live', href: '/', k: 'Alt+1' },
         { g: 'Go to', t: 'Alerts', icon: 'bell', href: '/alerts', k: 'Alt+2' },
         { g: 'Go to', t: 'Sessions', icon: 'clock', href: '/sessions', k: 'Alt+3' },
+        { g: 'Go to', t: 'Exams', icon: 'terminal', href: '/lms/exams' },
       ];
       if (canInstructor) {
         nav.push(

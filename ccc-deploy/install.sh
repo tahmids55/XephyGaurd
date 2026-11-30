@@ -113,6 +113,7 @@ say "Preparing $STATE"
 install -d -m 0755 "$STATE" "$STATE/mysql"
 install -d -m 0755 -o 33 -g 33 "$STATE/net" "$STATE/storage" /var/log/xephyguard   # web app runs as www-data (uid 33) and writes here
 install -d -m 0711 "$STATE/ca"
+install -d -m 0755 "$STATE/piston"                               # LMS code runner language packages
 install -d -m 0700 -o 1500 -g 1500 "$STATE/mitmproxy"          # proxy container runs as uid 1500
 install -d -m 0750 -o 1500 -g 1500 /var/log/xephyguard/proxy
 ENV="$DEPLOY/.env"
@@ -233,6 +234,10 @@ say "Starting XephyGuard"
 docker compose up -d
 install -m 0755 "$DEPLOY/bin/xephyguard-ccc" /usr/local/sbin/xephyguard-ccc
 sed -i "s|^XG_DEPLOY=.*|XG_DEPLOY=$DEPLOY|" /usr/local/sbin/xephyguard-ccc
+say "Installing the LMS code runner languages (C, C++, Python, Java; downloads once)"
+# Not fatal: monitoring works without it; only the exam Run button needs these packages.
+bash "$DEPLOY/bin/xg-piston-packages.sh" \
+  || warn "code runner languages not installed; run later: sudo bash $DEPLOY/bin/xg-piston-packages.sh"
 sleep 5
 FP=$(openssl x509 -in "$STATE/ca/ca.crt" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f')
 cat <<DONE
