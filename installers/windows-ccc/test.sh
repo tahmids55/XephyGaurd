@@ -72,5 +72,13 @@ staged=$( (grep -oE '\$P/[a-z-]+' "$HERE/build-exe.sh" | cut -d/ -f2
 for d in $(grep -oE 'RMDir /r "\$INSTDIR\\[a-z-]+"' "$HERE/xephyguard-server.nsi" | sed -E 's/.*\\([a-z-]+)"$/\1/'); do
     grep -qx "$d" <<< "$staged" || { echo "FAIL: uninstaller removes $d, which build-exe.sh does not stage"; fail=1; }
 done
+# firstrun.ps1 reads exactly the XG_SETUP_* variables the NSIS script sets, is staged, and builds no command strings.
+nsi_env=$(grep -oE 'SetEnv "XG_SETUP_[A-Z_]+"' "$HERE/xephyguard-server.nsi" | grep -oE 'XG_SETUP_[A-Z_]+' | sort -u)
+ps_env=$(grep -oE "Get-Input 'XG_SETUP_[A-Z_]+'" "$HERE/firstrun.ps1" | grep -oE 'XG_SETUP_[A-Z_]+' | sort -u)
+[ -n "$nsi_env" ] && [ "$nsi_env" = "$ps_env" ] || { echo "FAIL: firstrun.ps1 inputs differ from the XG_SETUP_* the NSIS script sets"; fail=1; }
+grep -q 'install -m 0644 "$HERE/firstrun.ps1" "$P/firstrun.ps1"' "$HERE/build-exe.sh" || { echo "FAIL: build-exe.sh does not stage firstrun.ps1"; fail=1; }
+if grep -niE 'Invoke-Expression|\biex\b|cmd(\.exe)? +/c|Start-Process' "$HERE/firstrun.ps1"; then
+    echo "FAIL: firstrun.ps1 runs a command string; use & exe @(args)"; fail=1
+fi
 [ "$fail" = 0 ] && echo "windows-ccc tests passed"
 exit "$fail"

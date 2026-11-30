@@ -83,16 +83,19 @@ Gateway mode is not offered (code stays, untouched). The Docker `install.sh` pat
       `nginx -t` run on Linux with a spaced data dir; Windows nginx / MySQL / WinSW quoting not run.
 - [x] 5.3b server: `WinswServiceManager` enter/grant/register set the NT SERVICE ACLs (icacls, SIDs) when each file is
       created (firstrun runs before / after install only; owner 2026-11-30); links refused; tests. Not run on Windows.
-- [ ] 5.3 `firstrun.ps1`: `extension_dir` in `php\php.ini` (absolute), data dir base ACL (owner Administrators,
+- [x] 5.3 `firstrun.ps1`: `extension_dir` in `php\php.ini` (absolute), data dir base ACL (owner Administrators,
       only SYSTEM + Administrators, children inherit; per-service ACLs are 5.3b), MySQL init, artisan install, WinSW register, firewall, trust lab CA on
       this PC only (THREAT_MODEL entry). Input from env XG_SETUP_PROGRAM_DIR/DATA_DIR/CCC_IP/LAB_SUBNET/LAB_NAME
       (xephyguard-server.nsi); add firstrun.ps1 to build-exe.sh; take ownership of a data dir a user pre-created;
       start the 9 services at the end (on an upgrade NSIS stopped them and install skips its done `start` step).
+      Done 2026-11-30: written, test.sh + bash -n pass; never run (no PowerShell here). Doctor is not run by it (as the
+      Linux wrapper); 5.4 adds Status.
 - [ ] 5.4 Start menu: Dashboard, Start / Stop / Status (doctor).
 - [ ] 5.5 [ASK] Windows 10/11 test with WINDOWS_TEST_CHECKLIST.md; fixes as follow-up commits.
 
 ### Phase 6: backup, import, docs (Sonnet; Opus for 6.1-6.2)
 - [ ] 6.1 server: `xephyguard:backup` / `restore` (DB dump, CA, `.env`); tests.
 - [ ] 6.2 server: import a Docker `xephyguard-ccc backup` archive (check its format first); tests.
-- [ ] 6.3 uninstall: deb remove keeps data, purge deletes; NSIS asks before deleting data.
+- [ ] 6.3 uninstall: deb remove keeps data, purge deletes; NSIS asks before deleting data; NSIS removes the firewall
+      group `XephyGuard Server` and the lab CA from LocalMachine\Root (firstrun.ps1 adds both).
 - [ ] 6.4 docs: RUNNING_THE_SERVER setup E, SETUP_CCC, README status.
