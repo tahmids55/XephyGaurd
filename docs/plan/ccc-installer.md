@@ -99,8 +99,9 @@ Gateway mode is not offered (code stays, untouched). The Docker `install.sh` pat
 - [x] G.1 server + ccc-deploy/native + installers service lists: `xephyguard-screen` systemd/WinSW templates, nginx
       `/screen-gw/` (Docker rules), `screen.env` / XML secrets, WinSW ACL, 10 services; setup re-runs services, mysql,
       migrate, start every time (upgrades); tests; `nginx -t` on Linux.
-- [ ] G.2 installers: build-exe.sh and build-deb.sh build the gateway (`GOTOOLCHAIN=go1.27.4`, `-mod=readonly`,
-      `-trimpath`) into `screen/`; uninstall removes it; test.sh; rebuild the .exe.
+- [x] G.2 installers: build-exe.sh and build-deb.sh build the gateway (`GOTOOLCHAIN=go1.27.4`, `-mod=readonly`,
+      `-trimpath`) into `screen/`; uninstall removes it; test.sh; rebuild the .exe. Built 0.1.2 .exe + .deb; the Linux
+      binary answers /screen-gw/health; Windows not run.
 
 ### Phase 6: backup, import, docs (Sonnet; Opus for 6.1-6.2)
 - [ ] 6.1 server: `xephyguard:backup` / `restore` (DB dump, CA, `.env`); tests.
