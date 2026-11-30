@@ -95,7 +95,7 @@ class InstallStepsTest extends TestCase
         $net = json_decode((string) file_get_contents($this->dir.'/net/state.json'), true);
         $this->assertSame('proxy_only', $net['network_mode']);
         $this->assertInterceptionCa();
-        $this->assertCount(9, $this->app->make(ServiceManager::class)->started);
+        $this->assertCount(10, $this->app->make(ServiceManager::class)->started);
         $this->assertDirectoryExists($this->dir.'/storage/framework/views');
         $this->assertDirectoryExists($this->dir.'/nginx/tmp');   // nginx creates its temp folders only one level deep
     }
@@ -135,7 +135,7 @@ class InstallStepsTest extends TestCase
         $state['done'] = array_values(array_diff($state['done'], ['interception_ca']));
         file_put_contents($this->dir.'/install-state.json', json_encode($state));
         $this->install()->expectsOutputToContain('[interception_ca] interception CA created; xephyguard-proxy restarted')
-            ->expectsOutputToContain('[start] already done')->assertSuccessful();
+            ->expectsOutputToContain('[start] started 10 services')->assertSuccessful();
         $this->assertSame(['xephyguard-proxy'], $m->restarted);
         $this->assertFileDoesNotExist($this->dir.'/mitmproxy/mitmproxy-ca.p12');
         $this->assertInterceptionCa();
@@ -155,8 +155,21 @@ class InstallStepsTest extends TestCase
     {
         $this->install()->assertSuccessful();
         $crt = file_get_contents($this->dir.'/ca/server.crt');
-        $this->install()->expectsOutputToContain('[ca] already done')->assertSuccessful();
+        $this->install()->expectsOutputToContain('[ca] already done')->expectsOutputToContain('[bootstrap] already done')
+            ->expectsOutputToContain('[database] already done')->assertSuccessful();
         $this->assertSame($crt, file_get_contents($this->dir.'/ca/server.crt'));
+    }
+
+    public function test_rerun_repeats_the_upgrade_steps(): void
+    {
+        $this->install()->assertSuccessful();
+        $m = $this->app->make(ServiceManager::class);
+        $m->started = [];
+        // An upgrade: services, templates and migrations may be new, and the installer stopped every service.
+        $this->install()->expectsOutputToContain('[services] registered and enabled')
+            ->expectsOutputToContain('[mysql] not MySQL; skipped')->expectsOutputToContain('[migrate] ok')
+            ->expectsOutputToContain('[start] started 10 services')->assertSuccessful();
+        $this->assertContains('xephyguard-screen', $m->started);
     }
 
     public function test_failed_step_stops_and_next_run_resumes(): void
@@ -170,7 +183,7 @@ class InstallStepsTest extends TestCase
         $this->assertMatchesRegularExpression('/ ERROR \\[ca\\] .*\n.* FIX Could not create the lab CA/', $log);
         $this->assertSame('0600', substr(sprintf('%o', fileperms($this->dir.'/install.log')), -4));
         unlink($this->dir.'/ca');
-        $this->install()->expectsOutputToContain('[migrate] already done')->assertSuccessful();
+        $this->install()->expectsOutputToContain('[proxy_only] already done')->expectsOutputToContain('[migrate] ok')->assertSuccessful();
         $this->assertSame(['services', 'mysql', 'database', 'migrate', 'proxy_only', 'ca', 'bootstrap', 'interception_ca', 'start'], $this->state());
         $this->assertStringContainsString('INFO install steps complete', (string) file_get_contents($this->dir.'/install.log'));
     }

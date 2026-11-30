@@ -95,6 +95,13 @@ Gateway mode is not offered (code stays, untouched). The Docker `install.sh` pat
       (asks for admin rights through UAC itself); test.sh + bash -n pass; compiles; never run on Windows.
 - [ ] 5.5 [ASK] Windows 10/11 test with WINDOWS_TEST_CHECKLIST.md; fixes as follow-up commits.
 
+### Phase 5G: screen gateway on the native CCC (Opus; owner 2026-11-30, DECISIONS #37)
+- [x] G.1 server + ccc-deploy/native + installers service lists: `xephyguard-screen` systemd/WinSW templates, nginx
+      `/screen-gw/` (Docker rules), `screen.env` / XML secrets, WinSW ACL, 10 services; setup re-runs services, mysql,
+      migrate, start every time (upgrades); tests; `nginx -t` on Linux.
+- [ ] G.2 installers: build-exe.sh and build-deb.sh build the gateway (`GOTOOLCHAIN=go1.27.4`, `-mod=readonly`,
+      `-trimpath`) into `screen/`; uninstall removes it; test.sh; rebuild the .exe.
+
 ### Phase 6: backup, import, docs (Sonnet; Opus for 6.1-6.2)
 - [ ] 6.1 server: `xephyguard:backup` / `restore` (DB dump, CA, `.env`); tests.
 - [ ] 6.2 server: import a Docker `xephyguard-ccc backup` archive (check its format first); tests.

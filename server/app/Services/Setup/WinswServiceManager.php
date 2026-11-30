@@ -13,7 +13,7 @@ final class WinswServiceManager implements ServiceManager
     private const LARAVEL = ['xephyguard-php', 'xephyguard-reverb', 'xephyguard-queue', 'xephyguard-scheduler'];
 
     private const ALL = [...self::LARAVEL, 'xephyguard-mysql', 'xephyguard-nginx', 'xephyguard-analysis',
-        'xephyguard-proxy', 'xephyguard-discovery'];
+        'xephyguard-proxy', 'xephyguard-discovery', 'xephyguard-screen'];
 
     /** Data sub-folder => services with Modify rights (NativeRuntime::WRITABLE top level; Linux ReadWritePaths). */
     private const WRITERS = ['mysql' => ['xephyguard-mysql'], 'logs' => self::ALL, 'ca' => self::LARAVEL,
