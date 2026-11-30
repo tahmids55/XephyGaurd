@@ -132,6 +132,7 @@ http {
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection $connection_upgrade;
             proxy_set_header Host $host;
+            proxy_set_header Origin "https://xg-agent.invalid";   # agents send no Origin; Reverb allows only this marker + the dashboard host
             proxy_set_header X-Agent-Cert-Fingerprint "";
             proxy_set_header X-SSL-Client-Verify "";
             proxy_set_header X-SSL-Client-Cert "";
