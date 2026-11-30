@@ -3,6 +3,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include "fakes.hpp"
 #include "xg/artifact_scan.hpp"
@@ -20,6 +23,22 @@
 
 using namespace xg;
 namespace fs = std::filesystem;
+
+namespace {
+// agent.toml is saved with a SYSTEM/Administrators-only DACL (I-AGENT-2), so on Windows only an elevated
+// process can rename it into place. The agent always runs as SYSTEM or elevated admin; a test run may not.
+bool can_save_secret_files() {
+#ifdef _WIN32
+    BYTE sid[SECURITY_MAX_SID_SIZE];
+    DWORD n = sizeof sid;
+    BOOL member = FALSE;
+    return CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, sid, &n) &&
+           CheckTokenMembership(nullptr, sid, &member) && member;
+#else
+    return true;
+#endif
+}
+}  // namespace
 
 TEST_CASE("util helpers") {
     CHECK(normalize_exe("C:\\Program Files\\Ollama\\Ollama.EXE") == "ollama");
@@ -292,6 +311,7 @@ TEST_CASE("process tracker diffs snapshots") {
 }
 
 TEST_CASE("config round trip") {
+    if (!can_save_secret_files()) SKIP("Windows: needs an elevated test run (agent.toml has an admin-only DACL)");
     auto path = (fs::temp_directory_path() / ("xg-" + random_hex(4) + ".toml")).string();
     Config c = Config::defaults();
     c.ccc_host = "192.168.10.2";
@@ -307,6 +327,7 @@ TEST_CASE("config round trip") {
 }
 
 TEST_CASE("config drops the old screen gateway token and address on save") {
+    if (!can_save_secret_files()) SKIP("Windows: needs an elevated test run (agent.toml has an admin-only DACL)");
     auto path = (fs::temp_directory_path() / ("xg-" + random_hex(4) + ".toml")).string();
     {
         std::ofstream f(path);
