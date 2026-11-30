@@ -187,6 +187,27 @@ class NativeServicesTest extends TestCase
         return str_replace('/', '\\', $path);
     }
 
+    /** Every header the Docker nginx sets on a mTLS agent location, the native template sets too (Reverb needs Origin). */
+    public function test_native_agent_locations_set_every_docker_proxy_header(): void
+    {
+        $docker = (string) file_get_contents(dirname(base_path()).'/ccc-deploy/nginx/xephyguard.conf');
+        $native = (string) file_get_contents($this->root().'/nginx/nginx.conf.in');
+        $agentBlock = function (string $conf, string $loc): string {
+            preg_match_all('/location '.preg_quote($loc, '/').' \{(.*?)\n\s*\}/s', $conf, $m);
+            $hits = array_values(array_filter($m[1], fn ($b) => str_contains($b, '$ssl_client_verify != SUCCESS')));
+            $this->assertCount(1, $hits, "one mTLS $loc block");
+
+            return $hits[0];
+        };
+        foreach (['^~ /app/', '= /screen-gw/agent'] as $loc) {
+            preg_match_all('/proxy_set_header \S+ [^;]+;/', $agentBlock($docker, $loc), $want);
+            $this->assertNotEmpty($want[0]);
+            foreach ($want[0] as $line) {
+                $this->assertStringContainsString($line, $agentBlock($native, $loc), "native $loc misses: $line");
+            }
+        }
+    }
+
     public function test_windows_service_sid_matches_the_known_trustedinstaller_sid(): void
     {
         $this->assertSame('S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464', WinswServiceManager::sid('TrustedInstaller'));
