@@ -16,6 +16,7 @@ use App\Http\Controllers\Web\SessionController;
 use App\Http\Controllers\Web\SetupController;
 use App\Http\Controllers\Web\SignatureController;
 use App\Lms\Http\Controllers\CodeRunController;
+use App\Lms\Http\Controllers\EditorEventController;
 use App\Lms\Http\Controllers\ExamController;
 use App\Lms\Http\Controllers\OptionController;
 use App\Lms\Http\Controllers\QuestionController;
@@ -47,6 +48,8 @@ Route::prefix('lms')->name('lms.')->group(function () {
         Route::post('/attempts/{attempt}/submit', [StudentExamController::class, 'submit'])->whereNumber('attempt')->name('submit');
         // limits, rate (1 per 3 s) and the run queue are in the controller (P3)
         Route::post('/attempts/{attempt}/run', CodeRunController::class)->whereNumber('attempt')->name('run');
+        // code editor ticks and pastes, replayed and checked in the controller (P4)
+        Route::post('/attempts/{attempt}/events', EditorEventController::class)->whereNumber('attempt')->name('events');
     });
 });
 

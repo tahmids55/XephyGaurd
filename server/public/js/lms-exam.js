@@ -1,5 +1,7 @@
 // LMS exam page: autosave per answer, countdown, auto-submit at the deadline (CSP-safe, no dependencies).
-// The server decides the deadline; this clock only shows it and asks for the submit.
+// The server decides the deadline; this clock only shows it and asks for the submit. Code questions are run
+// by the Vite-bundled editor (resources/js/lms/editor.js), which exposes window.xgLmsFlush and listens for
+// the `lms:ended` and `lms:leave` events sent here.
 (() => {
   const root = document.getElementById('lms-exam');
   if (!root) return;
@@ -31,6 +33,7 @@
   const signedOut = res => [401, 403, 419].includes(res.status);
   const leave = url => {
     unsaved.clear(); // no "unsaved changes" prompt on a forced navigation
+    root.dispatchEvent(new Event('lms:leave'));
     window.location.assign(url);
   };
 
@@ -97,17 +100,21 @@
     if (!window.confirm('Submit the exam? You cannot change your answers afterwards.')) return;
     const button = form.querySelector('button');
     button.disabled = true;
-    if (await save()) {
+    // code editors first: their last ticks must reach the server before the attempt closes
+    const codeSaved = typeof window.xgLmsFlush === 'function' ? await window.xgLmsFlush() : true;
+    if (await save() && codeSaved) {
+      root.dispatchEvent(new Event('lms:leave'));
       form.submit();
     } else {
       button.disabled = false;
-      window.alert('Some answers are not saved yet, so the exam was not submitted. Check the connection and try again.');
+      window.alert('Some answers or code are not saved yet, so the exam was not submitted. Check the connection and try again.');
     }
   });
 
   async function timeUp() {
     clearTimeout(retry);
-    root.querySelectorAll('input, button').forEach(el => { el.disabled = true; });
+    root.querySelectorAll('input, button, textarea').forEach(el => { el.disabled = true; });
+    root.dispatchEvent(new Event('lms:ended'));
     show('Time is up. Submitting…', 'watch');
     let res = null;
     try {

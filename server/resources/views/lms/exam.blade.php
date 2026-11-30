@@ -12,6 +12,10 @@
 <link rel="stylesheet" href="css/xg.css">
 @if ($open)
 <script defer src="js/lms-exam.js?v={{ filemtime(public_path('js/lms-exam.js')) }}"></script>
+@if ($editors)
+<script type="application/json" id="lms-editors">{!! json_encode($editors, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) !!}</script>
+@vite('resources/js/lms/editor.js')
+@endif
 @endif
 </head>
 <body>
@@ -30,6 +34,9 @@
   data-answer-url="{{ route('lms.answers.save', $attempt->id, false) }}"
   data-submit-url="{{ route('lms.submit', $attempt->id, false) }}"
   data-login-url="{{ route('lms.login', [], false) }}"
+  data-events-url="{{ route('lms.events', $attempt->id, false) }}"
+  data-run-url="{{ route('lms.run', $attempt->id, false) }}"
+  data-paste-policy="{{ $attempt->exam->paste_policy }}"
   data-remaining="{{ $attempt->remainingSeconds() }}">
   <div class="panel-head" style="position:sticky;top:0;z-index:5;background:var(--surface);border-radius:14px 14px 0 0;flex-wrap:wrap;padding:12px 28px">
     <div style="margin-right:auto">
@@ -59,7 +66,12 @@
       </div>
       <div><button type="button" class="btn btn-sm btn-quiet" data-clear="{{ $question->id }}">Clear answer</button></div>
       @else
-      <div class="note"><span>This is a code question. It cannot be answered on this page yet.</span></div>
+      <div class="small muted">{{ ['c' => 'C', 'cpp' => 'C++', 'python' => 'Python', 'java' => 'Java'][$question->language] ?? $question->language }} · your code saves automatically{{ $attempt->exam->paste_policy === 'block_log' ? ' · pasting is turned off for this exam' : '' }}</div>
+      <div data-editor="{{ $question->id }}" aria-label="Code for question {{ $loop->iteration }}" style="border:1px solid var(--border);border-radius:var(--r);min-height:240px;overflow:hidden"></div>
+      <label class="stack" style="--gap:4px"><span class="label">Input (stdin) for Run</span>
+        <textarea class="textarea mono" rows="3" data-stdin="{{ $question->id }}" spellcheck="false" autocomplete="off"></textarea></label>
+      <div class="row" style="gap:10px"><button type="button" class="btn btn-sm" data-run="{{ $question->id }}">Run</button><span class="small muted" data-run-status="{{ $question->id }}" role="status" aria-live="polite"></span></div>
+      <pre class="mono small" data-run-output="{{ $question->id }}" hidden style="margin:0;padding:10px;border:1px solid var(--border);border-radius:var(--r);max-height:280px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></pre>
       @endif
     </section>
     @empty
