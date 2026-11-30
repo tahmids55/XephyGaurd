@@ -137,6 +137,9 @@ Route::group([], function () {
             Route::get('/health', [AdminController::class, 'health'])->name('admin.health');
             Route::get('/health.html', [AdminController::class, 'health'])->name('admin.health.html');
             Route::get('/admin-health.html', [AdminController::class, 'health'])->name('admin.health.alias');
+            Route::get('/debug', [AdminController::class, 'debug'])->name('admin.debug');
+            Route::get('/debug.json', [AdminController::class, 'debug'])->name('admin.debug.json');
+            Route::post('/debug/ping/{pc}', [AdminController::class, 'debugPing'])->name('admin.debug.ping');
             Route::get('/settings', [AdminController::class, 'settings'])->name('admin.settings');
             Route::get('/settings.html', [AdminController::class, 'settings'])->name('admin.settings.html');
             Route::get('/admin-settings.html', [AdminController::class, 'settings'])->name('admin.settings.alias');

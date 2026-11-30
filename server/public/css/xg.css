@@ -610,3 +610,14 @@ html:has(.backdrop),body:has(.backdrop){overflow:auto}
   .paper{box-shadow:none;border:0;padding:0;max-width:none}
   .paper tr{break-inside:avoid}
 }
+
+/* diagnostics page (admin.debug) */
+.diag-flow{display:flex;flex-wrap:wrap;padding:10px 12px}
+.diag-flow li{display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid var(--border-2);background:var(--surface-2);margin:0 22px 6px 0;position:relative}
+.diag-flow li:not(:last-child)::after{content:"\2192";position:absolute;right:-17px;color:var(--muted)}
+.diag-flow li.bad{border-color:var(--alert);background:var(--alert-soft)}
+.diag-flow li.warn{border-color:var(--watch);background:var(--watch-soft)}
+.diag-flow li.ok{border-color:var(--ok);background:var(--ok-soft)}
+.diag-v{font-weight:600}
+.diag-v.bad{color:var(--alert)}.diag-v.warn{color:var(--watch)}.diag-v.ok{color:var(--ok)}
+.diag-filter{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--border);background:var(--chrome)}

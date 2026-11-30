@@ -7,9 +7,12 @@ namespace App\Http\Controllers\Web;
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use App\Models\Lab;
+use App\Models\Pc;
 use App\Models\Setting;
 use App\Models\User;
+use App\Services\AgentDiagnostics;
 use App\Services\Audit;
+use App\Services\CommandBus;
 use App\Services\HealthChecks;
 use App\Services\NetworkPolicyWriter;
 use App\Services\NetworkSeed;
@@ -35,6 +38,49 @@ class AdminController extends Controller
                 || ($p->capabilities['keys'] ?? true) === false),
             'disk' => $checks->disk(),
         ]);
+    }
+
+    /** Agent <-> CCC link diagnostics (docs/DEBUGGING.md): where a PC's round trip breaks. */
+    public function debug(Request $request, HealthChecks $checks, AgentDiagnostics $diag)
+    {
+        $f = $request->validate(['pc' => 'nullable|integer|min:1', 'status' => 'nullable|in:sent,ok,failed,ignored,local,stuck']);
+        $rows = $diag->pcs();
+        $data = [
+            'chain' => $diag->chain($checks->run()),
+            'rows' => $rows,
+            'commands' => $diag->commands(isset($f['pc']) ? (int) $f['pc'] : null, $f['status'] ?? null),
+            'filter' => $f,
+            'generated' => now(),
+        ];
+        if ($request->wantsJson() || $request->routeIs('admin.debug.json')) {
+            return response()->json([
+                'generated_at' => $data['generated']->toIso8601String(),
+                'chain' => collect($data['chain'])->map(fn ($h) => ['hop' => $h['label'], 'state' => $h['state'],
+                    'failing' => collect($h['failing'])->map(fn ($c) => $c['check'].': '.$c['detail'])->all()])->all(),
+                'pcs' => $rows->map(fn ($r) => ['pc' => $r['pc']->name, 'id' => $r['pc']->id, 'level' => $r['level'], 'where' => $r['where'],
+                    'why' => $r['why'], 'fix' => $r['fix'], 'online' => $r['online'], 'last_seen_s' => $r['seen_ago_s'],
+                    'realtime' => $r['realtime'], 'queue_depth' => $r['queue_depth'], 'helpers' => $r['helpers'],
+                    'agent_version' => $r['agent']?->version, 'cert_expires_at' => $r['agent']?->cert_expires_at?->toIso8601String(),
+                    'clock_offset_ms' => $r['clock_offset_ms'], 'commands_24h' => $r['cmd_total'], 'stuck' => $r['cmd_stuck'],
+                    'failed' => $r['cmd_failed'], 'ack_median_ms' => $r['ack_median_ms']])->values()->all(),
+                'commands' => $data['commands']->map(fn ($c) => ['id' => $c->id, 'pc' => $c->pc?->name, 'type' => $c->type,
+                    'status' => $c->status, 'sent_at' => $c->created_at?->toIso8601String(), 'acked_at' => $c->acked_at?->toIso8601String(),
+                    'args' => AgentDiagnostics::argsText($c->args), 'result' => AgentDiagnostics::resultText($c->result)])->all(),
+            ]);
+        }
+
+        return view('admin.debug', $data);
+    }
+
+    /** Sends a 'ping' (flush the queue) to one PC; its ack proves the Reverb path end to end. */
+    public function debugPing(Pc $pc, CommandBus $bus)
+    {
+        abort_if($pc->retired_at !== null, 404);
+        $cmd = $bus->send($pc, 'ping', [], auth()->user());
+        Audit::log('pc.debug.ping', $pc, ['command_id' => $cmd->id]);
+
+        return redirect()->route('admin.debug', ['pc' => $pc->id])
+            ->with('status', "Ping #{$cmd->id} sent to {$pc->name}. Reload in a few seconds: status \"ok\" means the command path works.");
     }
 
     public function settings()
