@@ -4,6 +4,7 @@ use App\Http\Middleware\AuthenticateAgent;
 use App\Http\Middleware\EnsureSetupComplete;
 use App\Http\Middleware\InternalToken;
 use App\Http\Middleware\RequireRole;
+use App\Lms\Http\Middleware\EnsureStudentAttempt;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -22,6 +23,7 @@ $app = Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'agent' => AuthenticateAgent::class,
             'internal' => InternalToken::class,
+            'lms.student' => EnsureStudentAttempt::class,
             'role' => RequireRole::class,
         ]);
         // Runs before route middleware (auth), so a fresh install always lands on the wizard.
