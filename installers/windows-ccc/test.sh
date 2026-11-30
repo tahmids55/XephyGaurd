@@ -89,6 +89,10 @@ for a in $(grep -oE '^  !insertmacro ControlShortcut "[^"]+" "[a-z]+"' "$HERE/xe
     grep -qE "ValidateSet\(([^)]*)'$a'" "$HERE/xephyguard-server.ps1" || { echo "FAIL: shortcut action $a is not in xephyguard-server.ps1"; fail=1; }
 done
 [ "$(grep -c '^  !insertmacro ControlShortcut' "$HERE/xephyguard-server.nsi")" = 3 ] || { echo "FAIL: expected 3 control shortcuts"; fail=1; }
+# Files are copied / removed only after the services have stopped (a running mysqld locks its DLLs).
+[ "$(grep -c '^  !insertmacro ForEachService "stop"' "$HERE/xephyguard-server.nsi")" = 1 ] &&
+    [ "$(grep -c '^  !insertmacro StopServicesAndWait' "$HERE/xephyguard-server.nsi")" = 2 ] ||
+    { echo "FAIL: stop the services with StopServicesAndWait (install and uninstall), not a bare sc.exe stop"; fail=1; }
 # The Go pin for the screen gateway matches go.mod and the Docker builder image.
 gomod=$(sed -n 's/^go //p' "$HERE/../../xephyguard-screen/gateway/go.mod")
 docker_go=$(sed -n 's/^FROM golang:\([0-9.]*\)-.*/\1/p' "$HERE/../../ccc-deploy/docker/screen-gateway.Dockerfile")
