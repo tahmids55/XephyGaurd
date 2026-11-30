@@ -103,7 +103,10 @@ class InspectorQueries
                 ]),
             'timeline' => $events->map(fn ($e) => ['type' => $e->type, 'at' => $e->occurred_at->format('H:i:s'),
                 'summary' => self::summarize($e->type, $e->data), 'user' => $e->user]),
-            'running_processes' => $latestSnap?->data['list'] ?? [],
+            // `start` as a string: Windows start ticks (~1.3e17) exceed JavaScript's exact integer range (2^53), so a
+            // number would reach the browser rounded and the Close button's kill would name the wrong start time.
+            'running_processes' => array_map(fn ($p) => is_array($p) && is_int($p['start'] ?? null)
+                ? ['start' => (string) $p['start']] + $p : $p, $latestSnap?->data['list'] ?? []),
             'processes_updated_at' => $latestSnap?->occurred_at?->format('H:i:s'),
             'extensions' => $latestExt?->data['ai'] ?? [],
             'extensions_total' => $latestExt?->data['count'] ?? 0,

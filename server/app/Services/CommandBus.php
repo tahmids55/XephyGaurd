@@ -72,6 +72,10 @@ class CommandBus
         if ($type === 'kill' && ! isset($args['pid'])) {
             unset($args['start_time']);
         }
+        // The dashboard sends start_time as a digit string (beyond JavaScript's 2^53); the agent gets an exact int.
+        if ($type === 'kill' && isset($args['start_time'])) {
+            $args['start_time'] = (int) $args['start_time'];
+        }
         if ($type === 'kill' && isset($args['pid'])) {
             $this->requireRunning($pc, (int) $args['pid'], isset($args['start_time']) ? (int) $args['start_time'] : null);
         }

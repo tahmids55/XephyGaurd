@@ -74,6 +74,23 @@ class KillCommandTest extends TestCase
         $this->assertSame(['pid' => 555, 'start_time' => 42], Command::where('type', 'kill')->sole()->args);
     }
 
+    public function test_windows_start_time_beyond_javascript_precision_survives_the_round_trip(): void
+    {
+        $this->bootLab();
+        [$pc] = $this->enrolledPc();
+        $this->actingAs($this->user('assistant'));
+        $start = 134405523092032299;   // Windows FILETIME ticks: > 2^53, a JS number would round it
+        $this->processSnapshot($pc, [['pid' => 15304, 'exe' => 'brave', 'start' => $start]]);
+
+        // The dashboard gets the start time as a string, so the browser keeps every digit ...
+        $proc = $this->getJson("/pcs/{$pc->id}")->assertOk()->json('running_processes.0');
+        $this->assertSame('134405523092032299', $proc['start']);
+        // ... and sends it back as one; a rounded number (what JSON.parse made of it) is refused.
+        $this->postJson("/pcs/{$pc->id}/kill", ['pid' => 15304, 'start_time' => 134405523092032300])->assertStatus(422);
+        $this->postJson("/pcs/{$pc->id}/kill", ['pid' => 15304, 'start_time' => $proc['start']])->assertOk();
+        $this->assertSame(['pid' => 15304, 'start_time' => $start], Command::where('type', 'kill')->sole()->args);
+    }
+
     public function test_every_command_type_has_its_own_argument_rules(): void
     {
         $this->bootLab();
