@@ -1370,12 +1370,14 @@ Defined in `server/routes/console.php`.
   `installers/windows-ccc/xephyguard-server.nsi` (plan step 5.2) packs it: folder page, lab page (this PC's IPv4
   addresses with their subnet, or typed; lab name), vc_redist, preflight (first install), then `firstrun.ps1` (5.3)
   with input only in environment variables; program dir `Program Files\XephyGuard Server`, data dir
-  `ProgramData\XephyGuard Server`; uninstaller stops and deletes the 9 services, removes only staged folders, keeps
-  data. Compiles with NSIS 3.09 to `dist/XephyGuard-Server-Setup-<ver>.exe` (143 MB, unsigned); never run on Windows. `installers/windows-ccc/firstrun.ps1` (5.3, staged by
+  `ProgramData\XephyGuard Server`; uninstaller stops and deletes the 10 services, removes only staged folders, keeps
+  data. Screen gateway (DECISIONS #37): 10th service `xephyguard-screen` (127.0.0.1:8082, nginx `/screen-gw/` as in
+  Docker); setup re-runs services, mysql, migrate and start on every run so upgrades pick up new services and
+  migrations. Compiles with NSIS 3.09 to `dist/XephyGuard-Server-Setup-<ver>.exe` (143 MB, unsigned); never run on Windows. `installers/windows-ccc/firstrun.ps1` (5.3, staged by
   build-exe.sh): absolute `extension_dir`, data folder created with only SYSTEM + Administrators (an empty folder
   someone else made is replaced, a full one refused, links refused), `xephyguard:install`, firewall rules for
   80/443/8443/8080 + UDP 47474 from the lab subnet only (warns if the firewall is off), lab CA trusted in this PC's
-  machine Root store, the 9 services started; never run (no PowerShell here). Start menu (5.4): Dashboard
+  machine Root store, the 10 services started; never run (no PowerShell here). Start menu (5.4): Dashboard
   (`https://127.0.0.1/`), Start / Stop / Status shortcuts run `xephyguard-server.ps1 start|stop|status` (status =
   service list + `xephyguard:doctor`; relaunches itself elevated through UAC); never run. `php artisan xephyguard:preflight [--data-dir=] [--json]` works
   on Linux (read-only: admin, OS, 64-bit, RAM, disk, ports with owner, Docker/native install, DHCP warning; exit 1
@@ -1403,7 +1405,7 @@ Defined in `server/routes/console.php`.
   analysis localhost-only by `IPAddressDeny`, `.env` + CA key hidden from services that do not need them);
   placeholders in `ccc-deploy/native/README.md`. Checked with `systemd-analyze verify`/`security --offline` and
   `php-fpm -t` only; never started.
-  Windows: 9 WinSW 2.x service files `ccc-deploy/native/winsw/xephyguard-*.xml.in` (same commands; php-cgi on
+  Windows: 10 WinSW 2.x service files `ccc-deploy/native/winsw/xephyguard-*.xml.in` (same commands; php-cgi on
   127.0.0.1:9000; per-service `NT SERVICE\` logon and ACLs set by the installer; env values inline, analysis XML holds
   its two secrets). Checked with `xmllint` and a sample render only; never run on Windows.
   Install step `services` (first step) renders all of them from `<program-dir>/ccc-deploy/native/` (configs into the
@@ -1419,7 +1421,7 @@ Defined in `server/routes/console.php`.
   `ca/interception-ca.crt` (published to agents, S-75); P-256, pathlen:0, the CCC IP, `xephyguard-ccc` and `localhost`
   excluded by name constraints (PHP twin of `xg-interception-ca.sh`). Keeps a valid one; replaces the lab-root bundle of
   older native installs on a setup re-run and then restarts xephyguard-proxy. Native doctor check "Proxy interception
-  CA" fails while the proxy holds the lab root. Last step `start`: starts all 9 services (Windows `sc.exe start`, "already running" is fine). systemctl / sc.exe / WinSW / mysqld /
+  CA" fails while the proxy holds the lab root. Last step `start`: starts all 10 services (Windows `sc.exe start`, "already running" is fine). systemctl / sc.exe / WinSW / mysqld /
   chown faked in tests; never run for real.
 - **Test:** 1. `php artisan test --filter=PreflightTest` (8 tests, stub host) and `--filter=HostProbeParseTest` (2).
   2. `--filter=InstallEnvTest` (6 tests, temp dir). 3. `--filter=InstallStepsTest` (5 tests, SQLite, temp dir).

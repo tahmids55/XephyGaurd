@@ -4,7 +4,7 @@
 #   XG_SETUP_PROGRAM_DIR, XG_SETUP_DATA_DIR, XG_SETUP_CCC_IP, XG_SETUP_LAB_SUBNET, XG_SETUP_LAB_NAME
 # Steps: extension_dir in php.ini -> data folder (SYSTEM + Administrators only) -> artisan xephyguard:install
 # (MySQL init, WinSW services with per-service ACLs, CA, ...) -> firewall (lab subnet) -> trust the lab CA on this
-# PC -> start the 9 services. External programs get argument arrays; nothing is built into a command string.
+# PC -> start the 10 services. External programs get argument arrays; nothing is built into a command string.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3
 trap { Write-Output "ERROR: $($_.Exception.Message)"; exit 1 }
@@ -152,7 +152,7 @@ if (-not (Test-Path -LiteralPath "Cert:\LocalMachine\Root\$($ca.Thumbprint)")) {
 Write-Output 'Starting the services...'
 $ids = Get-ChildItem -LiteralPath (Join-Path $ProgramDir 'ccc-deploy\native\winsw') -Filter 'xephyguard-*.xml.in' |
     ForEach-Object { $_.Name -replace '\.xml\.in$', '' }
-if (@($ids).Count -ne 9) { Fail "Expected 9 service templates, found $(@($ids).Count)" 'Run the installer again to copy the program files.' }
+if (@($ids).Count -ne 10) { Fail "Expected 10 service templates, found $(@($ids).Count)" 'Run the installer again to copy the program files.' }
 $ids = @('xephyguard-mysql') + @($ids | Where-Object { $_ -ne 'xephyguard-mysql' })   # the others need the database
 foreach ($s in $ids) {
     try { Start-Service -Name $s } catch { Fail "Service $s did not start: $($_.Exception.Message)" "See $DataDir\logs\$s.*.log, then run this setup again." }

@@ -81,6 +81,8 @@ Page custom LabPage LabPageLeave
   Pop $R9
   nsExec::ExecToLog 'sc.exe ${ACTION} xephyguard-discovery'
   Pop $R9
+  nsExec::ExecToLog 'sc.exe ${ACTION} xephyguard-screen'
+  Pop $R9
   nsExec::ExecToLog 'sc.exe ${ACTION} xephyguard-mysql'
   Pop $R9
 !macroend
