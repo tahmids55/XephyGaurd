@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Lab;
 use App\Models\Setting;
 use App\Models\User;
+use App\Services\CertificateAuthority;
 use App\Services\Setup\MysqlProvisioner;
 use App\Services\Setup\ServiceManager;
 use Dotenv\Dotenv;
@@ -45,6 +46,13 @@ class InstallStepsTest extends TestCase
             {
                 $this->started = [...$this->started, ...$ids];
             }
+
+            public array $restarted = [];
+
+            public function restart(array $ids): void
+            {
+                $this->restarted = [...$this->restarted, ...$ids];
+            }
         });
     }
 
@@ -74,7 +82,7 @@ class InstallStepsTest extends TestCase
     {
         $this->install()->expectsOutputToContain('[database] not MySQL; skipped')
             ->doesntExpectOutputToContain('base64:')->assertSuccessful();
-        $this->assertSame(['services', 'mysql', 'database', 'migrate', 'proxy_only', 'ca', 'bootstrap', 'start'], $this->state());
+        $this->assertSame(['services', 'mysql', 'database', 'migrate', 'proxy_only', 'ca', 'bootstrap', 'interception_ca', 'start'], $this->state());
         $this->assertSame('0600', substr(sprintf('%o', fileperms($this->dir.'/install-state.json')), -4));
         $this->assertSame('proxy_only', Setting::get('network_mode'));
         $this->assertSame('192.168.10.1', Setting::get('ccc_ip'));
@@ -86,12 +94,51 @@ class InstallStepsTest extends TestCase
         $this->assertSame('0600', substr(sprintf('%o', fileperms($this->dir.'/ca/ca.key')), -4));
         $net = json_decode((string) file_get_contents($this->dir.'/net/state.json'), true);
         $this->assertSame('proxy_only', $net['network_mode']);
-        $this->assertSame(file_get_contents($this->dir.'/ca/ca.key').file_get_contents($this->dir.'/ca/ca.crt'),
-            file_get_contents($this->dir.'/mitmproxy/mitmproxy-ca.pem'));
-        $this->assertSame('0600', substr(sprintf('%o', fileperms($this->dir.'/mitmproxy/mitmproxy-ca.pem')), -4));
+        $this->assertInterceptionCa();
         $this->assertCount(9, $this->app->make(ServiceManager::class)->started);
         $this->assertDirectoryExists($this->dir.'/storage/framework/views');
         $this->assertDirectoryExists($this->dir.'/nginx/tmp');   // nginx creates its temp folders only one level deep
+    }
+
+    /** mitmproxy holds its own CA, never the lab root key (DECISIONS #33); agents get its cert (S-75). */
+    private function assertInterceptionCa(): void
+    {
+        $ca = new CertificateAuthority($this->dir.'/ca');
+        $bundle = (string) file_get_contents($this->dir.'/mitmproxy/mitmproxy-ca.pem');
+        $this->assertStringNotContainsString(trim((string) file_get_contents($this->dir.'/ca/ca.key')), $bundle);
+        $this->assertFalse($ca->isLabRootCert($this->dir.'/mitmproxy/mitmproxy-ca.pem'));
+        $this->assertTrue(openssl_x509_check_private_key($bundle, openssl_pkey_get_private($bundle)));
+        $this->assertSame('0600', substr(sprintf('%o', fileperms($this->dir.'/mitmproxy/mitmproxy-ca.pem')), -4));
+        $crt = (string) file_get_contents($this->dir.'/ca/interception-ca.crt');
+        $this->assertSame($crt, file_get_contents($this->dir.'/mitmproxy/mitmproxy-ca-cert.pem'));
+        $this->assertSame(openssl_x509_fingerprint($bundle, 'sha256'), $ca->interceptionFingerprint());
+        $ext = openssl_x509_parse($crt)['extensions'];
+        $this->assertStringContainsString('pathlen:0', $ext['basicConstraints']);
+        foreach (['IP:192.168.10.1/255.255.255.255', 'DNS:xephyguard-ccc', 'DNS:localhost'] as $n) {
+            $this->assertStringContainsString($n, $ext['nameConstraints']);
+        }
+    }
+
+    public function test_rerun_replaces_an_old_lab_root_proxy_bundle_and_restarts_the_proxy(): void
+    {
+        $this->install()->assertSuccessful();
+        $m = $this->app->make(ServiceManager::class);
+        $fp = (new CertificateAuthority($this->dir.'/ca'))->interceptionFingerprint();
+        $this->install()->expectsOutputToContain('[interception_ca] already done')->assertSuccessful();
+        $this->assertSame($fp, (new CertificateAuthority($this->dir.'/ca'))->interceptionFingerprint());
+
+        // An install from before this step: lab key in the bundle, a .p12 mitmproxy made from it, no interception_ca.
+        file_put_contents($this->dir.'/mitmproxy/mitmproxy-ca.pem', file_get_contents($this->dir.'/ca/ca.key').file_get_contents($this->dir.'/ca/ca.crt'));
+        touch($this->dir.'/mitmproxy/mitmproxy-ca.p12');
+        unlink($this->dir.'/ca/interception-ca.crt');
+        $state = json_decode((string) file_get_contents($this->dir.'/install-state.json'), true);
+        $state['done'] = array_values(array_diff($state['done'], ['interception_ca']));
+        file_put_contents($this->dir.'/install-state.json', json_encode($state));
+        $this->install()->expectsOutputToContain('[interception_ca] interception CA created; xephyguard-proxy restarted')
+            ->expectsOutputToContain('[start] already done')->assertSuccessful();
+        $this->assertSame(['xephyguard-proxy'], $m->restarted);
+        $this->assertFileDoesNotExist($this->dir.'/mitmproxy/mitmproxy-ca.p12');
+        $this->assertInterceptionCa();
     }
 
     public function test_next_step_shows_setup_token_until_an_admin_exists_and_never_logs_it(): void
@@ -124,7 +171,7 @@ class InstallStepsTest extends TestCase
         $this->assertSame('0600', substr(sprintf('%o', fileperms($this->dir.'/install.log')), -4));
         unlink($this->dir.'/ca');
         $this->install()->expectsOutputToContain('[migrate] already done')->assertSuccessful();
-        $this->assertSame(['services', 'mysql', 'database', 'migrate', 'proxy_only', 'ca', 'bootstrap', 'start'], $this->state());
+        $this->assertSame(['services', 'mysql', 'database', 'migrate', 'proxy_only', 'ca', 'bootstrap', 'interception_ca', 'start'], $this->state());
         $this->assertStringContainsString('INFO install steps complete', (string) file_get_contents($this->dir.'/install.log'));
     }
 

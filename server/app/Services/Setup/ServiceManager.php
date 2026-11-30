@@ -24,4 +24,7 @@ interface ServiceManager
 
     /** @param  list<string>  $ids  start the services; already running or failed earlier is fine */
     public function start(array $ids): void;
+
+    /** @param  list<string>  $ids  restart running services (e.g. the proxy after a new interception CA) */
+    public function restart(array $ids): void;
 }
