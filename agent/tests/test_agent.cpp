@@ -712,11 +712,13 @@ TEST_CASE("agent heartbeat reports honest capabilities.gpu from IGpuMonitor::ava
 
     Config cfg = Config::defaults();
     cfg.data_dir = dir2.string();
-    Agent a(cfg, (dir2 / "agent.toml").string(), plat2);
-    CHECK(a.build_heartbeat()["capabilities"]["gpu"] == false);
+    {  // the agent holds queue.db open; Windows cannot delete the directory until it is gone
+        Agent a(cfg, (dir2 / "agent.toml").string(), plat2);
+        CHECK(a.build_heartbeat()["capabilities"]["gpu"] == false);
 
-    gpu_ptr->avail = true;
-    CHECK(a.build_heartbeat()["capabilities"]["gpu"] == true);
+        gpu_ptr->avail = true;
+        CHECK(a.build_heartbeat()["capabilities"]["gpu"] == true);
+    }
     std::filesystem::remove_all(dir2);
 }
 
