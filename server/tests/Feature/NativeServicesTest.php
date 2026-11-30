@@ -168,6 +168,58 @@ class NativeServicesTest extends TestCase
         $this->assertThrows(fn () => NativeRuntime::mysql($m, $v, $env, fn () => true), \RuntimeException::class, 'not empty');
     }
 
+    private function win(string $path): string
+    {
+        return str_replace('/', '\\', $path);
+    }
+
+    public function test_windows_service_sid_matches_the_known_trustedinstaller_sid(): void
+    {
+        $this->assertSame('S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464', WinswServiceManager::sid('TrustedInstaller'));
+    }
+
+    public function test_windows_acls_give_each_service_only_its_files_and_keep_ca_key_from_nginx(): void
+    {
+        Process::fake();
+        $d = $this->dir;
+        $sid = fn (string $id, string $r) => '*'.WinswServiceManager::sid("xephyguard-$id").":$r";
+        foreach (['ca', 'mitmproxy', 'logs', 'services'] as $sub) {
+            mkdir("$d/$sub");
+        }
+        foreach (['.env', 'mysql.cnf', 'ca/ca.crt', 'ca/ca.key', 'ca/server.crt', 'ca/server.key', 'services/xephyguard-analysis.exe'] as $f) {
+            touch("$d/$f");
+        }
+        $m = new WinswServiceManager("$d/services/xephyguard-analysis.exe", "$d/services");
+        $m->enter($d);
+        $m->grant(["$d/ca", "$d/mitmproxy", "$d/logs"]);
+        $m->register(['xephyguard-analysis.xml' => '<service/>']);
+
+        $laravel = array_map(fn ($id) => $sid($id, '(OI)(CI)(M)'), ['php', 'reverb', 'queue', 'scheduler']);
+        $ran = fn (array $cmd) => Process::assertRan(fn ($p) => $p->command === $cmd);
+        $ran(['icacls', $this->win("$d/ca"), '/grant:r', ...$laravel, '/Q']);
+        $ran(['icacls', $this->win("$d/ca/ca.crt"), '/grant:r', $sid('nginx', '(R)'), $sid('discovery', '(R)'), '/Q']);
+        $ran(['icacls', $this->win("$d/ca/server.key"), '/grant:r', $sid('nginx', '(R)'), '/Q']);
+        $ran(['icacls', $this->win("$d/mitmproxy"), '/grant:r', $sid('proxy', '(OI)(CI)(M)'), '/Q']);
+        $ran(['icacls', $this->win("$d/.env"), '/grant:r', ...array_map(fn ($id) => $sid($id, '(R)'), ['php', 'reverb', 'queue', 'scheduler']), '/Q']);
+        $ran(['icacls', $this->win("$d/mysql.cnf"), '/grant:r', $sid('mysql', '(R)'), '/Q']);
+        $ran(['icacls', $this->win("$d/services/xephyguard-analysis.xml"), '/grant:r', $sid('analysis', '(RX)'), '/Q']);
+        Process::assertRan(fn ($p) => $p->command[0] === 'icacls' && $p->command[1] === $this->win("$d/logs") && count($p->command) === 13);
+        Process::assertRan(fn ($p) => $p->command[1] === $this->win($d) && count($p->command) === 13 && $p->command[3] === $sid('php', '(RX)'));
+        Process::assertNotRan(fn ($p) => $p->command[1] === $this->win("$d/ca/ca.key"));
+    }
+
+    public function test_windows_acls_refuse_links_and_unknown_folders(): void
+    {
+        Process::fake();
+        mkdir($this->dir.'/logs');
+        symlink('/', $this->dir.'/logs/sys');
+        $m = new WinswServiceManager($this->dir.'/WinSW-x64.exe', $this->dir.'/services');
+        $this->assertThrows(fn () => $m->grant([$this->dir.'/logs']), \RuntimeException::class, 'is a link');
+        mkdir($this->dir.'/other');
+        $this->assertThrows(fn () => $m->grant([$this->dir.'/other']), InvalidArgumentException::class, 'No Windows ACL rule');
+        Process::assertNothingRan();
+    }
+
     public function test_windows_start_accepts_already_running_and_fails_otherwise(): void
     {
         $m = new WinswServiceManager($this->dir.'/WinSW-x64.exe', $this->dir);

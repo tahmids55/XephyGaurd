@@ -33,7 +33,7 @@ my.cnf and WinSW command lines is quoted. systemd units and php-fpm.conf (Linux,
 | `@@CCC_IP@@`, `@@LAB_NAME@@` (Windows) | `XG_CCC_IP`, `XG_LAB_NAME` from `.env` |
 
 Windows services (WinSW has no env file, no sandbox): the installer sets each service's logon to its virtual account
-`NT SERVICE\xephyguard-*` (never LocalSystem) and the folder ACLs (plan step 5.3); the rendered analysis XML holds two
+`NT SERVICE\xephyguard-*` (never LocalSystem) and `WinswServiceManager` sets per-account ACLs by SID (data folder lockdown first: `firstrun.ps1`); the rendered analysis XML holds two
 secrets, so only Administrators, SYSTEM and that account may read it. Laravel services get `XG_ENV_DIR=@@DATA_DIR@@`;
 step 3.4 makes `server/bootstrap/app.php` load `.env` from there. Only 80/443/8443/8080/UDP 47474 get firewall rules
 (lab subnet); mysql, reverb and php-cgi bind 127.0.0.1, analysis binds 0.0.0.0:8090 and relies on the firewall.
