@@ -28,6 +28,9 @@ Route::get('/proxy.pac', [PublicController::class, 'proxyPac'])->name('proxy.pac
 Route::get('/downloads', [PublicController::class, 'downloadsIndex'])->name('downloads.index');
 Route::get('/downloads.html', [PublicController::class, 'downloadsIndex'])->name('downloads.html');
 Route::get('/downloads/{file}', [PublicController::class, 'download'])->name('downloads');
+// F102 read-only view of the shared clipboard for lab PCs; only instructors write it (POST /share, below).
+Route::get('/shared', [PublicController::class, 'sharedView'])->name('shared.view')->middleware('throttle:120,1');
+Route::get('/shared/raw', [PublicController::class, 'sharedRaw'])->name('shared.raw')->middleware('throttle:120,1');
 
 Route::group([], function () {
     Route::get('/setup', [SetupController::class, 'show'])->name('setup.show');

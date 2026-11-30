@@ -1091,8 +1091,12 @@ No login needed for any of these.
 
 ### F102. Shared clipboard / text share ⚠SEC ⚠PRIV
 - **What:** a page instructors and admins can read and write; keeps the last 20 texts; polls every 2.5 s.
-- **Trigger:** `GET /share` (+ `/share.html`), `POST /share`, `GET /share/raw`.
-- **Code:** `PublicController::shareIndex`, `shareSave`, `shareRaw`; settings `shared_clipboard`,
+  Lab PCs read it at `/shared` (no login, read only): the latest text with a Copy button and the earlier
+  shares with their times, never the name of who shared; refreshes every 5 s.
+- **Trigger:** `GET /share` (+ `/share.html`), `POST /share`, `GET /share/raw`; read only: `GET /shared`,
+  `GET /shared/raw` (120 requests/min per IP).
+- **Code:** `PublicController::shareIndex`, `shareSave`, `shareRaw`, `sharedView`, `sharedRaw`,
+  `resources/views/public/shared.blade.php`, `public/js/shared.js`; settings `shared_clipboard`,
   `shared_clipboard_at`, `shared_clipboard_history`.
 - **Status:** working; instructor/admin login required since S-8 (before that it had no login and
   worked as a message board between exam seats, `docs/HISTORY.md`).
@@ -1100,6 +1104,8 @@ No login needed for any of these.
   label shows your name. 3. As assistant, `/share` is 403. Automated: `tests/Feature/ShareAccessTest.php`.
 - **Changed (S-8, 2026-11-18):** kept (owner, 2026-11-17), behind login + instructor role; the label is the
   real user name, no anonymous "Instructor".
+- **Changed (2026-11-30):** lab PCs can read it at `/shared` (owner: "just teacher can share text through
+  it", students only read); writing stays instructor-only. `ShareAccessTest` covers the read-only view.
 
 ---
 
