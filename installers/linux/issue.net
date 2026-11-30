@@ -1,3 +1,5 @@
 This lab computer is monitored by XephyGuard. During lab sessions the use of AI tools is recorded
-and, during tests, blocked. Keystrokes, clipboard text and screen content are never recorded.
+and, during tests, blocked. Programs, websites and typing/paste statistics are recorded, never what
+you type or your clipboard text. Lab staff can view this screen live and may save a screenshot as
+evidence; every view is logged.
 Details: http://<CCC address>/notice
