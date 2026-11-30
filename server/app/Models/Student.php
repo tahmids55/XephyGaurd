@@ -4,12 +4,23 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use Illuminate\Auth\Authenticatable;
+use Illuminate\Contracts\Auth\Authenticatable as AuthenticatableContract;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
-class Student extends Model
+/** A roster entry. It has no password: on the `student` guard it signs in to one LMS exam with that exam's PIN. */
+class Student extends Model implements AuthenticatableContract
 {
+    use Authenticatable;
+
+    /** No remember-me token: the table has no column for one. */
+    public function getRememberTokenName(): string
+    {
+        return '';
+    }
+
     protected $fillable = ['student_number', 'name', 'login', 'pseudonym', 'exempt', 'exempt_reason'];
 
     protected $casts = ['exempt' => 'boolean'];

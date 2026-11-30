@@ -26,3 +26,6 @@ test_dns.obj
 
 # screen gateway binary
 /xephyguard-screen/gateway/gateway.exe
+
+# local Windows dev tools (nginx binary, its logs and pid): not part of the project
+/tools/

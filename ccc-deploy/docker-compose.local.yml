@@ -121,6 +121,27 @@ services:
     depends_on:
       mysql: { condition: service_healthy }
 
+  piston:     # LMS code runner, as production: 127.0.0.1:2000 only, jobs without network
+    image: ${XG_PISTON_IMAGE:-ghcr.io/engineer-man/piston:latest}
+    network_mode: host
+    privileged: true   # Piston's isolate sandbox needs cgroups and namespaces
+    restart: unless-stopped
+    environment:   # no env_file (I-CCC-13); limits = server PistonClient constants
+      PISTON_BIND_ADDRESS: 127.0.0.1:2000
+      PISTON_DISABLE_NETWORKING: "true"
+      PISTON_MAX_CONCURRENT_JOBS: "8"
+      PISTON_RUN_CPU_TIME: "3000"
+      PISTON_RUN_TIMEOUT: "5000"
+      PISTON_RUN_MEMORY_LIMIT: "268435456"
+      PISTON_COMPILE_CPU_TIME: "10000"
+      PISTON_COMPILE_TIMEOUT: "10000"
+      PISTON_COMPILE_MEMORY_LIMIT: "536870912"
+      PISTON_MAX_PROCESS_COUNT: "64"
+      PISTON_OUTPUT_MAX_SIZE: "65536"
+    volumes:
+      - xg_local_piston:/piston/packages   # bin/xg-piston-packages.sh installs C, C++, Python, Java
+    tmpfs: [ "/piston/jobs:exec,uid=1000,gid=1000,mode=711", "/tmp:exec" ]
+
   discovery:
     image: xephyguard/ccc-discovery:local
     build: { context: .., dockerfile: ccc-deploy/docker/discovery.Dockerfile, network: host }
@@ -168,3 +189,4 @@ volumes:
   xg_local_mitmproxy:
   xg_local_logs:
   xg_local_proxy_logs:
+  xg_local_piston:
