@@ -51,6 +51,36 @@ class NativeServicesTest extends TestCase
         $this->assertThrows(fn () => NativeTemplates::render('@@LAB_NAME@@', ['LAB_NAME' => 'CSE Lab']), InvalidArgumentException::class);
     }
 
+    public function test_render_allows_a_space_only_where_the_template_keeps_it_one_token(): void
+    {
+        $p = ['P' => 'C:/Program Files/X'];
+        $this->assertSame('root "C:/Program Files/X/public";', NativeTemplates::render('root "@@P@@/public";', $p));
+        $this->assertSame("# in C:/Program Files/X\nx", NativeTemplates::render("# in @@P@@\nx", $p));
+        $this->assertSame('<executable>C:/Program Files/X</executable>', NativeTemplates::render('<executable>@@P@@</executable>', $p, true));
+        $this->assertSame('<arguments>-p "C:/Program Files/X/"</arguments>', NativeTemplates::render('<arguments>-p "@@P@@/"</arguments>', $p, true));
+        foreach (['root @@P@@/public;', "\"a\"\nroot @@P@@;", 'x "a" @@P@@'] as $t) {
+            $this->assertThrows(fn () => NativeTemplates::render($t, $p), InvalidArgumentException::class, 'does not quote');
+        }
+        foreach (['<arguments>-p @@P@@</arguments>', '<stoparguments>-s @@P@@</stoparguments>'] as $t) {
+            $this->assertThrows(fn () => NativeTemplates::render($t, $p, true), InvalidArgumentException::class, 'does not quote');
+        }
+    }
+
+    public function test_windows_default_folders_with_spaces_render_every_template(): void
+    {
+        Process::fake(["*'query'*" => Process::result(exitCode: 1060), '*' => Process::result()]);
+        touch($this->dir.'/WinSW-x64.exe');
+        $data = $this->dir.'/Program Data/XephyGuard Server';
+        $v = NativeTemplates::values('winsw', 'C:\\Program Files\\XephyGuard Server', $data, $this->env);
+        NativeTemplates::install(new WinswServiceManager($this->dir.'/WinSW-x64.exe', "$data/services"), $this->root(), $v);
+
+        $nginx = simplexml_load_file("$data/services/xephyguard-nginx.xml");
+        $this->assertSame('C:/Program Files/XephyGuard Server/nginx/nginx.exe', (string) $nginx->executable);
+        $this->assertSame("-p \"$data/\" -c \"$data/nginx/nginx.conf\"", (string) $nginx->arguments);
+        $this->assertStringContainsString("datadir=\"$data/mysql\"\n", (string) file_get_contents("$data/mysql.cnf"));
+        $this->assertStringContainsString("ssl_client_certificate \"$data/ca/ca.crt\";", (string) file_get_contents("$data/nginx/nginx.conf"));
+    }
+
     public function test_linux_renders_configs_units_and_enables_nine_services(): void
     {
         Process::fake();
