@@ -9,6 +9,9 @@ use RuntimeException;
 /** Renders ccc-deploy/native/ templates (placeholders and rules: ccc-deploy/native/README.md) and registers the services. */
 final class NativeTemplates
 {
+    /** nginx, php, mysql, reverb, queue, scheduler, analysis, proxy, discovery (DECISIONS #34) + screen (#37). */
+    public const SERVICES = 10;
+
     /** @return array<string, string> placeholder => value; paths with forward slashes */
     public static function values(string $kind, string $programDir, string $dataDir, array $env): array
     {
@@ -27,21 +30,46 @@ final class NativeTemplates
             'ANALYSIS_DB_URL' => $db, 'INTERNAL_TOKEN' => (string) ($env['XG_INTERNAL_TOKEN'] ?? ''),
             'ANALYSIS_TOKEN' => (string) ($env['XG_ANALYSIS_TOKEN'] ?? ''),
             'CCC_IP' => (string) ($env['XG_CCC_IP'] ?? ''), 'LAB_NAME' => (string) ($env['XG_LAB_NAME'] ?? ''),
+            'SCREEN_GATEWAY' => "$p/screen/xephyguard-screen-gateway".($win ? '.exe' : ''),
+            'SCREEN_SECRET' => (string) ($env['SCREEN_GATEWAY_SECRET'] ?? ''),
         ];
     }
 
-    /** Replaces every @@NAME@@; refuses unknown names, empty values and characters that could break out of the file syntax. */
+    /**
+     * Replaces every @@NAME@@; refuses unknown names, empty values and characters that could break out of the file
+     * syntax. A space (e.g. C:/Program Files/...) only where the template keeps the value in one token (spaceOk).
+     */
     public static function render(string $text, array $values, bool $xml = false): string
     {
-        return preg_replace_callback('/@@([A-Z_]+)@@/', function (array $m) use ($values, $xml) {
-            $v = $values[$m[1]] ?? throw new InvalidArgumentException("Template placeholder @@{$m[1]}@@ has no value");
-            $bad = '/[;{}"\'$#\\\\\x00-\x1f\x7f]|@@'.($xml && $m[1] === 'LAB_NAME' ? '' : '| ').($xml ? '|[&<>%]' : '').'/';
+        return preg_replace_callback('/@@([A-Z_]+)@@/', function (array $m) use ($text, $values, $xml) {
+            $name = $m[1][0];
+            $v = $values[$name] ?? throw new InvalidArgumentException("Template placeholder @@{$name}@@ has no value");
+            $bad = '/[;{}"\'$#\\\\\x00-\x1f\x7f]|@@'.($xml ? '|[&<>%]' : '').'/';
             if ($v === '' || preg_match($bad, $v)) {
-                throw new InvalidArgumentException("Unsafe or empty value for @@{$m[1]}@@ (no ; { } \" ' \$ # \\ or spaces)");
+                throw new InvalidArgumentException("Unsafe or empty value for @@{$name}@@ (no ; { } \" ' \$ # \\)");
+            }
+            if (str_contains($v, ' ') && ! self::spaceOk($text, $m[0][1], $xml)) {
+                throw new InvalidArgumentException("@@{$name}@@ has a space, but the template does not quote it there");
             }
 
             return $v;
-        }, $text);
+        }, $text, flags: PREG_OFFSET_CAPTURE);
+    }
+
+    /**
+     * Values hold no quote, # or newline, so they cannot leave a "..." string or a # comment. Inside "..." on the
+     * placeholder's line, after a # (nginx / my.cnf comment), or in XML text that is no WinSW command line
+     * (<arguments>, <stoparguments>: split at spaces) a space stays part of the value.
+     */
+    private static function spaceOk(string $text, int $at, bool $xml): bool
+    {
+        $start = strrpos(substr($text, 0, $at), "\n");
+        $before = substr($text, $start === false ? 0 : $start + 1, $at - ($start === false ? 0 : $start + 1));
+        if (substr_count($before, '"') % 2 === 1) {
+            return true;
+        }
+
+        return $xml ? ! preg_match('/arguments>[^<]*$/', $before) : str_contains($before, '#');
     }
 
     /** Writes the configs into the data folder, then the service files through $m. */
@@ -58,9 +86,12 @@ final class NativeTemplates
         // analysis its DB URL and own scoring token (I-ANALYSIS-17), the proxy the internal token (I-PROXY-13).
         $win || self::write("$d/analysis.env", self::render("XG_DB_URL=@@ANALYSIS_DB_URL@@\nXG_ANALYSIS_TOKEN=@@ANALYSIS_TOKEN@@\n", $v), 0600);
         $win || self::write("$d/proxy.env", self::render("XG_INTERNAL_TOKEN=@@INTERNAL_TOKEN@@\n", $v), 0600);
+        // The screen gateway: its viewer-token key and the internal bearer for the agent-to-PC lookup (DECISIONS #37).
+        $win || self::write("$d/screen.env", self::render(
+            "SCREEN_GATEWAY_SECRET=@@SCREEN_SECRET@@\nSCREEN_GATEWAY_INTERNAL_TOKEN=@@INTERNAL_TOKEN@@\n", $v), 0600);
         $units = glob("$root/{$m->kind()}/xephyguard-*.in") ?: [];
-        if (count($units) !== 9) {
-            throw new RuntimeException("Expected 9 service templates in $root/{$m->kind()}, found ".count($units));
+        if (count($units) !== self::SERVICES) {
+            throw new RuntimeException('Expected '.self::SERVICES." service templates in $root/{$m->kind()}, found ".count($units));
         }
         $files = [];
         foreach ($units as $f) {

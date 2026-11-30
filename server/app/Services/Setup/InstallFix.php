@@ -35,6 +35,7 @@ final class InstallFix
         return match ($step) {
             'migrate' => 'Database migration failed. Check MySQL is running and the DB user can create tables, then run again.',
             'ca' => 'Could not create the lab CA. Check XG_CA_DIR in .env points to a writable folder, then run again.',
+            'interception_ca' => 'Could not create the proxy\'s interception CA. Check the ca step finished and the data folder is writable, then run again.',
             'bootstrap' => 'Could not create the first lab. Check the database step finished (see above), then run again.',
             default => 'Fix the problem shown above and run the installer again; finished steps are skipped.',
         };

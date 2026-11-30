@@ -59,6 +59,10 @@ Gateway mode is not offered (code stays, untouched). The Docker `install.sh` pat
 - [x] 3.5 server: MySQL datadir init (`--initialize-insecure`) + start mysql before `database`; service-user ownership
       of writable data dirs (Linux); `mitmproxy/mitmproxy-ca.pem` from the CA; start all services after `bootstrap`; tests.
 
+- [x] 3.6 server: native install gives mitmproxy its own interception CA (DECISIONS #33), never the lab root key: new
+      step `interception_ca` (replaces an old lab-root bundle, restarts the proxy), `interception-ca.crt` for S-75,
+      doctor fails on a lab-root bundle; tests. (Found after merging main; done before 5.1.)
+
 ### Phase 4: Linux .deb, installers/linux-ccc/ (Sonnet)
 - [x] 4.1 [ASK] pin file (MySQL 8.4 tarball, wheel hashes) + `build-deb.sh` (stage, wheelhouse, `composer --no-dev`,
       `npm run build`, `dpkg-deb`), Depends php8.3-fpm/nginx/python3; `xephyguard-server` wrapper.
@@ -68,16 +72,40 @@ Gateway mode is not offered (code stays, untouched). The Docker `install.sh` pat
       too (postinst sets 0700 root, purge deletes it), so agent and CCC cannot share one PC yet.
 
 ### Phase 5: Windows .exe, installers/windows-ccc/ (Opus)
-- [ ] 5.1 [ASK] Windows pins (PHP 8.3 NTS zip, nginx, MySQL 8.4 zip, Python embeddable, WinSW, vc_redist) + `build-exe.sh`
-      staging (win_amd64 wheels, embeddable `._pth`).
-- [ ] 5.2 NSIS script: pages (folder, lab IP from list, lab name), preflight, files, vc_redist, shortcuts, uninstaller.
-- [ ] 5.3 `firstrun.ps1`: ProgramData ACLs, MySQL init, artisan install, WinSW register, firewall, trust lab CA on
-      this PC only (THREAT_MODEL entry).
-- [ ] 5.4 Start menu: Dashboard, Start / Stop / Status (doctor).
+- [x] 5.1 [ASK] Windows pins (PHP 8.3 NTS zip, nginx, MySQL 8.4 zip, Python embeddable, WinSW, vc_redist) + `build-exe.sh`
+      staging (win_amd64 wheels, embeddable `._pth`). Approved 2026-11-30. Python is 3.13.17 (3.12 has no Windows
+      builds after 3.12.10); staged 613 MB on Linux, never run on Windows.
+- [x] 5.2 NSIS script: pages (folder, lab IP from list, lab name), preflight, files, vc_redist, shortcuts, uninstaller.
+      Data dir `ProgramData\XephyGuard Server` (owner 2026-11-30). Compiles with NSIS 3.09 (2026-11-30, after 2 fixes:
+      `NSD_Edit_SetTextLimit`, lab-name character list in a variable); never run on Windows.
+      Open: on Linux the agent's state dir and the CCC data dir are both /var/lib/xephyguard.
+- [x] 5.3a server + ccc-deploy/native: template paths may contain spaces where quoted (the NSIS defaults `Program Files\
+      XephyGuard Server`, `ProgramData\XephyGuard Server` were refused; owner chose this fix 2026-11-30); tests.
+      `nginx -t` run on Linux with a spaced data dir; Windows nginx / MySQL / WinSW quoting not run.
+- [x] 5.3b server: `WinswServiceManager` enter/grant/register set the NT SERVICE ACLs (icacls, SIDs) when each file is
+      created (firstrun runs before / after install only; owner 2026-11-30); links refused; tests. Not run on Windows.
+- [x] 5.3 `firstrun.ps1`: `extension_dir` in `php\php.ini` (absolute), data dir base ACL (owner Administrators,
+      only SYSTEM + Administrators, children inherit; per-service ACLs are 5.3b), MySQL init, artisan install, WinSW register, firewall, trust lab CA on
+      this PC only (THREAT_MODEL entry). Input from env XG_SETUP_PROGRAM_DIR/DATA_DIR/CCC_IP/LAB_SUBNET/LAB_NAME
+      (xephyguard-server.nsi); add firstrun.ps1 to build-exe.sh; take ownership of a data dir a user pre-created;
+      start the 9 services at the end (on an upgrade NSIS stopped them and install skips its done `start` step).
+      Done 2026-11-30: written, test.sh + bash -n pass; never run (no PowerShell here). Doctor is not run by it (as the
+      Linux wrapper); 5.4 adds Status.
+- [x] 5.4 Start menu: Dashboard, Start / Stop / Status (doctor). `xephyguard-server.ps1 start|stop|status [-Pause]`
+      (asks for admin rights through UAC itself); test.sh + bash -n pass; compiles; never run on Windows.
 - [ ] 5.5 [ASK] Windows 10/11 test with WINDOWS_TEST_CHECKLIST.md; fixes as follow-up commits.
+
+### Phase 5G: screen gateway on the native CCC (Opus; owner 2026-11-30, DECISIONS #37)
+- [x] G.1 server + ccc-deploy/native + installers service lists: `xephyguard-screen` systemd/WinSW templates, nginx
+      `/screen-gw/` (Docker rules), `screen.env` / XML secrets, WinSW ACL, 10 services; setup re-runs services, mysql,
+      migrate, start every time (upgrades); tests; `nginx -t` on Linux.
+- [x] G.2 installers: build-exe.sh and build-deb.sh build the gateway (`GOTOOLCHAIN=go1.27.4`, `-mod=readonly`,
+      `-trimpath`) into `screen/`; uninstall removes it; test.sh; rebuild the .exe. Built 0.1.2 .exe + .deb; the Linux
+      binary answers /screen-gw/health; Windows not run.
 
 ### Phase 6: backup, import, docs (Sonnet; Opus for 6.1-6.2)
 - [ ] 6.1 server: `xephyguard:backup` / `restore` (DB dump, CA, `.env`); tests.
 - [ ] 6.2 server: import a Docker `xephyguard-ccc backup` archive (check its format first); tests.
-- [ ] 6.3 uninstall: deb remove keeps data, purge deletes; NSIS asks before deleting data.
+- [ ] 6.3 uninstall: deb remove keeps data, purge deletes; NSIS asks before deleting data; NSIS removes the firewall
+      group `XephyGuard Server` and the lab CA from LocalMachine\Root (firstrun.ps1 adds both).
 - [ ] 6.4 docs: RUNNING_THE_SERVER setup E, SETUP_CCC, README status.

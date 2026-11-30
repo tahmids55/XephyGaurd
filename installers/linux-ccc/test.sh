@@ -79,5 +79,11 @@ done
 if grep -v '^#' "$HERE/wheels.lock" | grep -vqE '^[a-z0-9.-]+==[^ ]+ --hash=sha256:[0-9a-f]{64}$'; then
     echo "FAIL: unpinned line in wheels.lock"; fail=1
 fi
+# The Go pin for the screen gateway matches go.mod and the Docker builder image.
+GO_VERSION=$(sed -n 's/^GO_VERSION=//p' "$HERE/pins.env")
+gomod=$(sed -n 's/^go //p' "$HERE/../../xephyguard-screen/gateway/go.mod")
+docker_go=$(sed -n 's/^FROM golang:\([0-9.]*\)-.*/\1/p' "$HERE/../../ccc-deploy/docker/screen-gateway.Dockerfile")
+[ "$GO_VERSION" = "$gomod" ] && [ "$GO_VERSION" = "$docker_go" ] ||
+    { echo "FAIL: GO_VERSION=$GO_VERSION, go.mod $gomod, Dockerfile $docker_go"; fail=1; }
 [ "$fail" = 0 ] && echo "linux-ccc tests passed"
 exit "$fail"

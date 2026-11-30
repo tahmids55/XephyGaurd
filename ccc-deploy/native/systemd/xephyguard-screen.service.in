@@ -1,0 +1,22 @@
+# XephyGuard native CCC (Linux), rendered by `xephyguard:install`; placeholders: ccc-deploy/native/README.md
+[Unit]
+Description=XephyGuard CCC: screen gateway (127.0.0.1:8082)
+After=network.target
+[Service]
+Type=exec
+# Flags, not env: a .env SCREEN_GATEWAY_ADDR cannot widen the bind (as the Docker service). nginx on this host passes
+# the verified agent certificate from :8443/screen-gw/agent; the gateway looks up its PC on 127.0.0.1:8000.
+ExecStart=@@SCREEN_GATEWAY@@ -addr 127.0.0.1:8082 -trusted-proxy 127.0.0.1
+# SCREEN_GATEWAY_SECRET + SCREEN_GATEWAY_INTERNAL_TOKEN only (0600, written by the installer).
+EnvironmentFile=@@DATA_DIR@@/screen.env
+Restart=on-failure
+RestartSec=2
+User=@@SERVICE_USER@@
+Group=@@SERVICE_USER@@
+CapabilityBoundingSet=
+# Writes no files (logs go to the journal).
+InaccessiblePaths=-@@DATA_DIR@@/.env -@@DATA_DIR@@/ca/ca.key
+IPAddressDeny=any
+IPAddressAllow=localhost
+[Install]
+WantedBy=multi-user.target

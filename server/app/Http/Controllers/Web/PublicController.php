@@ -210,6 +210,30 @@ JS;
         return response()->json(['ok' => true, 'updated_at' => $last]);
     }
 
+    /** Read-only page for lab PCs (owner, 2026-11-30): the text and times, never the name of who shared it. */
+    public function sharedView(): Response
+    {
+        return response()->view('public.shared', $this->sharedForStudents());
+    }
+
+    public function sharedRaw()
+    {
+        return response()->json($this->sharedForStudents());
+    }
+
+    /** @return array{text: string, earlier: list<array{t: string, v: string}>} earlier = history without the latest text */
+    private function sharedForStudents(): array
+    {
+        $text = (string) Setting::get('shared_clipboard', '');
+        $hist = array_map(fn ($h) => ['t' => (string) ($h['t'] ?? ''), 'v' => (string) ($h['v'] ?? '')],
+            array_values(array_filter((array) Setting::get('shared_clipboard_history', []), 'is_array')));
+        if ($text !== '' && $hist !== [] && $hist[0]['v'] === mb_substr($text, 0, 2000)) {
+            array_shift($hist);   // the history keeps the latest share too
+        }
+
+        return ['text' => $text, 'earlier' => $hist];
+    }
+
     public function shareRaw()
     {
         return response()->json([

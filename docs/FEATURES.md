@@ -1091,8 +1091,12 @@ No login needed for any of these.
 
 ### F102. Shared clipboard / text share ⚠SEC ⚠PRIV
 - **What:** a page instructors and admins can read and write; keeps the last 20 texts; polls every 2.5 s.
-- **Trigger:** `GET /share` (+ `/share.html`), `POST /share`, `GET /share/raw`.
-- **Code:** `PublicController::shareIndex`, `shareSave`, `shareRaw`; settings `shared_clipboard`,
+  Lab PCs read it at `/shared` (no login, read only): the latest text with a Copy button and the earlier
+  shares with their times, never the name of who shared; refreshes every 5 s.
+- **Trigger:** `GET /share` (+ `/share.html`), `POST /share`, `GET /share/raw`; read only: `GET /shared`,
+  `GET /shared/raw` (120 requests/min per IP).
+- **Code:** `PublicController::shareIndex`, `shareSave`, `shareRaw`, `sharedView`, `sharedRaw`,
+  `resources/views/public/shared.blade.php`, `public/js/shared.js`; settings `shared_clipboard`,
   `shared_clipboard_at`, `shared_clipboard_history`.
 - **Status:** working; instructor/admin login required since S-8 (before that it had no login and
   worked as a message board between exam seats, `docs/HISTORY.md`).
@@ -1100,6 +1104,8 @@ No login needed for any of these.
   label shows your name. 3. As assistant, `/share` is 403. Automated: `tests/Feature/ShareAccessTest.php`.
 - **Changed (S-8, 2026-11-18):** kept (owner, 2026-11-17), behind login + instructor role; the label is the
   real user name, no anonymous "Instructor".
+- **Changed (2026-11-30):** lab PCs can read it at `/shared` (owner: "just teacher can share text through
+  it", students only read); writing stays instructor-only. `ShareAccessTest` covers the read-only view.
 
 ---
 
@@ -1353,11 +1359,27 @@ Defined in `server/routes/console.php`.
   User CLI `xephyguard-server setup|doctor|backup|restore`. Gateway mode is not offered (DECISIONS #34).
 - **Code:** `server/app/Console/Commands/PreflightCommand.php`, `server/app/Services/Setup/` (Preflight, Linux/Windows
   HostProbe, EnvWriter, InstallState, InstallLog, InstallFix, MysqlProvisioner), `server/app/Console/Commands/InstallCommand.php`,
-  `server/resources/setup/native.env`. `xephyguard:doctor` checks (F4). `ccc-deploy/native/`, `installers/linux-ccc/` (.deb build). Planned: `installers/windows-ccc/`.
+  `server/resources/setup/native.env`. `xephyguard:doctor` checks (F4). `ccc-deploy/native/`, `installers/linux-ccc/` (.deb build). `installers/windows-ccc/` (bundle + NSIS).
 - **Status:** in progress (docs/plan/ccc-installer.md). `installers/linux-ccc/build-deb.sh` builds
   `xephyguard-server_<ver>_amd64.deb` (pinned MySQL 8.4.13 + 53 wheels, `composer --no-dev`, built web assets, wrapper
   `sudo xephyguard-server setup|doctor`; postinst only creates the `xephyguard` user). Built and its MySQL, Python and
-  artisan run from an extracted copy; never installed. `php artisan xephyguard:preflight [--data-dir=] [--json]` works
+  artisan run from an extracted copy; never installed. `installers/windows-ccc/build-exe.sh` (plan step 5.1) stages
+  `dist/xephyguard-server-<ver>-win64/` on Linux: pinned PHP 8.3.37 NTS (+ `php.ini`), nginx 1.30.8, MySQL 8.4.13
+  (server + client tools, no debug files), Python 3.13.17 embeddable (`._pth` = stdlib zip, `Lib\site-packages`,
+  `..\analysis`, `..\proxy`), 55 win_amd64 wheels, WinSW 2.12.0, vc_redist; staged (613 MB), never run on Windows;
+  `installers/windows-ccc/xephyguard-server.nsi` (plan step 5.2) packs it: folder page, lab page (this PC's IPv4
+  addresses with their subnet, or typed; lab name), vc_redist, preflight (first install), then `firstrun.ps1` (5.3)
+  with input only in environment variables; program dir `Program Files\XephyGuard Server`, data dir
+  `ProgramData\XephyGuard Server`; uninstaller stops and deletes the 10 services, removes only staged folders, keeps
+  data. Screen gateway (DECISIONS #37): 10th service `xephyguard-screen` (127.0.0.1:8082, nginx `/screen-gw/` as in
+  Docker); setup re-runs services, mysql, migrate and start on every run so upgrades pick up new services and
+  migrations. Compiles with NSIS 3.09 to `dist/XephyGuard-Server-Setup-<ver>.exe` (143 MB, unsigned); never run on Windows. `installers/windows-ccc/firstrun.ps1` (5.3, staged by
+  build-exe.sh): absolute `extension_dir`, data folder created with only SYSTEM + Administrators (an empty folder
+  someone else made is replaced, a full one refused, links refused), `xephyguard:install`, firewall rules for
+  80/443/8443/8080 + UDP 47474 from the lab subnet only (warns if the firewall is off), lab CA trusted in this PC's
+  machine Root store, the 10 services started; never run (no PowerShell here). Start menu (5.4): Dashboard
+  (`https://127.0.0.1/`), Start / Stop / Status shortcuts run `xephyguard-server.ps1 start|stop|status` (status =
+  service list + `xephyguard:doctor`; relaunches itself elevated through UAC); never run. `php artisan xephyguard:preflight [--data-dir=] [--json]` works
   on Linux (read-only: admin, OS, 64-bit, RAM, disk, ports with owner, Docker/native install, DHCP warning; exit 1
   on any error). Windows probe: not run. `php artisan xephyguard:install --ccc-ip= --lab-subnet= [--lab-name=]
   [--timezone=] [--data-dir=]` part 1 writes `<data-dir>/.env` (0600, proxy_only, random secrets); re-run keeps every
@@ -1383,7 +1405,7 @@ Defined in `server/routes/console.php`.
   analysis localhost-only by `IPAddressDeny`, `.env` + CA key hidden from services that do not need them);
   placeholders in `ccc-deploy/native/README.md`. Checked with `systemd-analyze verify`/`security --offline` and
   `php-fpm -t` only; never started.
-  Windows: 9 WinSW 2.x service files `ccc-deploy/native/winsw/xephyguard-*.xml.in` (same commands; php-cgi on
+  Windows: 10 WinSW 2.x service files `ccc-deploy/native/winsw/xephyguard-*.xml.in` (same commands; php-cgi on
   127.0.0.1:9000; per-service `NT SERVICE\` logon and ACLs set by the installer; env values inline, analysis XML holds
   its two secrets). Checked with `xmllint` and a sample render only; never run on Windows.
   Install step `services` (first step) renders all of them from `<program-dir>/ccc-deploy/native/` (configs into the
@@ -1394,8 +1416,12 @@ Defined in `server/routes/console.php`.
   the service user (Linux `chown -R -P`; Windows ACLs: plan 5.3), initializes an empty datadir once with
   `--initialize-insecure --init-file` (temporary 0600 file, removed after) that sets DB_ROOT_PASSWORD on root@localhost
   and a new root@127.0.0.1 (skip-name-resolve: TCP logins match only that one), starts xephyguard-mysql, waits 60 s
-  for :3306. Last step `start`: `mitmproxy/mitmproxy-ca.pem` (lab CA key + cert, 0600) + `mitmproxy-ca-cert.pem`,
-  then starts all 9 services (Windows `sc.exe start`, "already running" is fine). systemctl / sc.exe / WinSW / mysqld /
+  for :3306. Step `interception_ca` (DECISIONS #33, plan step 3.6): mitmproxy gets its own self-signed interception
+  CA, never the lab CA key: `mitmproxy/mitmproxy-ca.pem` (key + cert, 0600), `mitmproxy-ca-cert.pem` and
+  `ca/interception-ca.crt` (published to agents, S-75); P-256, pathlen:0, the CCC IP, `xephyguard-ccc` and `localhost`
+  excluded by name constraints (PHP twin of `xg-interception-ca.sh`). Keeps a valid one; replaces the lab-root bundle of
+  older native installs on a setup re-run and then restarts xephyguard-proxy. Native doctor check "Proxy interception
+  CA" fails while the proxy holds the lab root. Last step `start`: starts all 10 services (Windows `sc.exe start`, "already running" is fine). systemctl / sc.exe / WinSW / mysqld /
   chown faked in tests; never run for real.
 - **Test:** 1. `php artisan test --filter=PreflightTest` (8 tests, stub host) and `--filter=HostProbeParseTest` (2).
   2. `--filter=InstallEnvTest` (6 tests, temp dir). 3. `--filter=InstallStepsTest` (5 tests, SQLite, temp dir).
