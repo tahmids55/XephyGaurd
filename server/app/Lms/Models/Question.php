@@ -17,6 +17,9 @@ class Question extends Model
 
     public const TYPES = ['mcq', 'code'];
 
+    /** Languages the code runner offers. */
+    public const LANGUAGES = ['c', 'cpp', 'python', 'java'];
+
     protected $table = 'lms_questions';
 
     protected $fillable = ['exam_id', 'type', 'body', 'points', 'language', 'starter_code', 'position'];

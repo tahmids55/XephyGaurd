@@ -47,6 +47,22 @@ class Attempt extends Model
         );
     }
 
+    /** The server clock alone decides: from deadline_at on, nothing more is accepted. */
+    public function isOverdue(): bool
+    {
+        return now()->greaterThanOrEqualTo($this->deadline_at);
+    }
+
+    public function acceptsAnswers(): bool
+    {
+        return $this->submitted_at === null && ! $this->isOverdue();
+    }
+
+    public function remainingSeconds(): int
+    {
+        return max(0, (int) ceil(now()->diffInSeconds($this->deadline_at, false)));
+    }
+
     /** @return BelongsTo<Exam, $this> */
     public function exam(): BelongsTo
     {
