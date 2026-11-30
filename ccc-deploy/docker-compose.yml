@@ -117,6 +117,29 @@ services:
     depends_on:
       mysql: { condition: service_healthy }
 
+  piston:     # LMS code runner (docs/plan/LMS_PLAN.md P3): 127.0.0.1:2000 only, never the LAN (host networking, I-CCC-18)
+    # Student code runs here on the CCC, never on the lab PC. Pin a digest with XG_PISTON_IMAGE for a fixed lab build.
+    image: ${XG_PISTON_IMAGE:-ghcr.io/engineer-man/piston:latest}
+    network_mode: host
+    # Piston's isolate sandbox creates cgroups and namespaces per job: privileged is its documented requirement.
+    # Jobs get their own empty network namespace (PISTON_DISABLE_NETWORKING), so student code has no network.
+    privileged: true
+    restart: unless-stopped
+    environment:   # no env_file: the runner gets no secret (I-CCC-13). Limits = server PistonClient constants.
+      PISTON_BIND_ADDRESS: 127.0.0.1:2000
+      PISTON_DISABLE_NETWORKING: "true"
+      PISTON_MAX_CONCURRENT_JOBS: "8"        # the app queues at 8 too (RunnerSlots)
+      PISTON_RUN_CPU_TIME: "3000"            # ms
+      PISTON_RUN_TIMEOUT: "5000"             # ms wall
+      PISTON_RUN_MEMORY_LIMIT: "268435456"   # 256 MB
+      PISTON_COMPILE_CPU_TIME: "10000"
+      PISTON_COMPILE_TIMEOUT: "10000"
+      PISTON_COMPILE_MEMORY_LIMIT: "536870912"
+      PISTON_MAX_PROCESS_COUNT: "64"
+      PISTON_OUTPUT_MAX_SIZE: "65536"        # bytes per stream
+    volumes: [ "/var/lib/xephyguard/piston:/piston/packages" ]   # C, C++, Python, Java: bin/xg-piston-packages.sh
+    tmpfs: [ "/piston/jobs:exec,uid=1000,gid=1000,mode=711", "/tmp:exec" ]
+
   discovery:  # answers agent auto-discovery broadcasts (UDP 47474)
     image: xephyguard/ccc-discovery:${XG_VERSION:-latest}
     build: { context: .., dockerfile: ccc-deploy/docker/discovery.Dockerfile }

@@ -32,6 +32,13 @@ return [
     'analysis_url' => env('XG_ANALYSIS_URL', 'http://analysis:8090'),
     'analysis_token' => env('XG_ANALYSIS_TOKEN'),            // CCC -> analysis /score only; must differ from internal_token
 
+    // LMS code runner: Piston on the CCC (ccc-deploy `piston` service), loopback only, never reachable from lab PCs.
+    'piston_url' => env('XG_PISTON_URL', 'http://127.0.0.1:2000'),
+    'piston_slots' => 8,                                     // runs at once; more wait for a free slot
+    'piston_wait_s' => (int) env('XG_PISTON_WAIT', 20),      // longest wait for a slot before "runner busy"
+    // Piston package versions, installed by ccc-deploy/bin/xg-piston-packages.sh (keep both in step).
+    'piston_versions' => ['c' => '10.2.0', 'cpp' => '10.2.0', 'python' => '3.12.0', 'java' => '15.0.2'],
+
     // Agent behaviour
     'heartbeat_timeout_s' => (int) env('XG_HEARTBEAT_TIMEOUT', 45),   // 3 missed heartbeats (15 s default)
     'max_events_per_batch' => 500,

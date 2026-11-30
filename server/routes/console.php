@@ -1,6 +1,7 @@
 <?php
 
 use App\Jobs\PurgeRetention;
+use App\Lms\Services\AttemptSubmitter;
 use App\Services\CertificateAuthority;
 use App\Services\HealthChecks;
 use App\Services\SessionManager;
@@ -27,5 +28,7 @@ Schedule::call(function () {
 })->everyMinute()->name('xg-signatures-autopublish')->withoutOverlapping();
 // Scheduler heartbeat for xephyguard:doctor.
 Schedule::call(fn () => Cache::forever(HealthChecks::HEARTBEAT_KEY, time()))->everyMinute()->name('xg-heartbeat');
+// LMS: grade attempts whose deadline passed while the student's browser did not submit.
+Schedule::call(fn () => app(AttemptSubmitter::class)->submitOverdue())->everyMinute()->name('xg-lms-autosubmit')->withoutOverlapping();
 // Retention purge of raw events.
 Schedule::job(new PurgeRetention)->dailyAt('03:15');

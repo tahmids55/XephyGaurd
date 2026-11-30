@@ -37,7 +37,7 @@ doctor() {
   free=$(df -BG --output=avail /var/lib/xephyguard | tail -1 | tr -dc 0-9)
   [ "${free:-0}" -gt 5 ] && ok "${free} GB free on /var/lib/xephyguard" || bad "Low disk space (${free} GB)" "shorten raw-event retention in Settings or add disk"
   echo "Services"
-  for s in mysql web reverb worker scheduler netpolicy proxy analysis discovery; do
+  for s in mysql web reverb worker scheduler netpolicy proxy analysis piston discovery; do
     st=$(dc ps --format '{{.Service}} {{.State}}' 2>/dev/null | awk -v s=$s '$1==s{print $2}')
     [ "$st" = running ] && ok "$s running" || bad "$s is ${st:-not running}" "sudo xephyguard-ccc logs $s"
   done
@@ -69,6 +69,12 @@ doctor() {
   else
     ok "Proxy signs with its own interception CA, not the lab root"
   fi
+  # The LMS Run button needs C, C++, Python and Java in Piston (loopback only).
+  langs=$(curl -sf --max-time 3 http://127.0.0.1:2000/api/v2/runtimes | jq -r '[.[].language] | unique | join(" ")' 2>/dev/null || true)
+  case " $langs " in
+    *" c "*" c++ "*" java "*" python "*) ok "Code runner languages: $langs" ;;
+    *) bad "Code runner is missing languages (has: ${langs:-none})" "sudo bash $XG_DEPLOY/bin/xg-piston-packages.sh" ;;
+  esac
   echo "Application"
   dc exec -T -u www-data web php artisan xephyguard:doctor || FAIL=1
   exit $FAIL

@@ -1,0 +1,65 @@
+/* Code playground exam page (resources/views/lms/_ide.blade.php): a full-window IDE built on the site's colour
+   tokens from css/xg.css, so it follows the light/dark theme like every other XephyGuard page. */
+html.lms-ide-page, html.lms-ide-page body { height: 100%; margin: 0; overflow: hidden; background: var(--bg); }
+
+.ide { display: grid; grid-template-rows: auto auto 1fr; height: 100vh; height: 100dvh; color: var(--text); }
+.ide .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.ide-top { display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: var(--surface);
+  border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.ide-title { margin-right: auto; min-width: 0; }
+.ide-exam { font-weight: 650; font-size: 15px; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ide-who { font-size: 12px; color: var(--muted); }
+.ide-top form { margin: 0; }
+
+.ide-tabs { display: flex; gap: 2px; padding: 0 10px; background: var(--surface-2); border-bottom: 1px solid var(--border);
+  overflow-x: auto; scrollbar-width: thin; }
+.ide-tabs button { appearance: none; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 13px;
+  padding: 9px 14px; cursor: pointer; border-bottom: 2px solid transparent; white-space: nowrap; }
+.ide-tabs button:hover { color: var(--text); }
+.ide-tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+.ide-tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ide-marks { color: var(--faint); font-weight: 400; margin-left: 4px; }
+
+.ide-q { display: grid; grid-template-columns: minmax(240px, 30%) 1fr; min-height: 0; }
+.ide-q[hidden] { display: none; }
+
+.ide-statement { display: flex; flex-direction: column; min-height: 0; background: var(--surface); border-right: 1px solid var(--border); }
+.ide-statement-body { padding: 14px 16px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; flex: 1; }
+.ide-hint { margin: 0 16px 14px; font-size: 12px; color: var(--watch); }
+
+.ide-work { display: grid; grid-template-rows: auto minmax(0, 1fr) minmax(150px, 32%); min-width: 0; min-height: 0; }
+.ide-toolbar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.ide-file { font-size: 12px; padding: 4px 10px; border-radius: var(--r-sm); background: var(--surface); border: 1px solid var(--border); }
+.ide-lang select { min-width: 110px; }
+.ide-spacer { flex: 1; }
+.ide-run { gap: 6px; }
+
+.ide-editor { min-height: 0; overflow: hidden; background: var(--surface); }
+
+.ide-io { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--border); min-height: 0; }
+.ide-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--surface); margin: 0; }
+.ide-pane + .ide-pane { border-left: 1px solid var(--border); }
+.ide-pane-head { display: flex; align-items: center; gap: 8px; padding: 6px 12px; font-size: 11px; font-weight: 650;
+  letter-spacing: .06em; text-transform: uppercase; color: var(--muted); background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.ide-run-status { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 500; }
+.ide-run-status.ok { color: var(--ok); }
+.ide-run-status.bad { color: var(--alert); }
+.ide-stdin, .ide-output { flex: 1; min-height: 0; margin: 0; padding: 10px 12px; font-size: 13px; line-height: 1.5;
+  background: var(--surface); color: var(--text); border: 0; overflow: auto; }
+.ide-stdin { resize: none; }
+.ide-stdin:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ide-output { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ide-output.idle { color: var(--faint); }
+.ide-output .err { color: var(--alert); }
+
+@media (max-width: 900px) {
+  html.lms-ide-page, html.lms-ide-page body { overflow: auto; height: auto; }
+  .ide { height: auto; min-height: 100vh; }
+  .ide-q { grid-template-columns: 1fr; }
+  .ide-statement { border-right: 0; border-bottom: 1px solid var(--border); max-height: 35vh; }
+  .ide-work { grid-template-rows: auto 60vh auto; }
+  .ide-io { grid-template-columns: 1fr; }
+  .ide-pane { min-height: 140px; }
+  .ide-pane + .ide-pane { border-left: 0; border-top: 1px solid var(--border); }
+}
