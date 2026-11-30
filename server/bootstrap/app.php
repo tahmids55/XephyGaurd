@@ -34,7 +34,7 @@ $app = Application::configure(basePath: dirname(__DIR__))
         $middleware->trustProxies(at: ['127.0.0.1', '172.16.0.0/12', '10.0.0.0/8'], headers: Request::HEADER_X_FORWARDED_FOR | Request::HEADER_X_FORWARDED_PROTO);
         $middleware->redirectGuestsTo(fn () => route('login'));
         // LMS program text: leading indentation and trailing newlines are part of the value.
-        $middleware->trimStrings(except: ['starter_code', 'stdin', 'expected_stdout']);
+        $middleware->trimStrings(except: ['starter_code', 'stdin', 'expected_stdout', 'code']);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(
