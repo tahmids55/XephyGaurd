@@ -83,6 +83,9 @@ PIP=(python3 -I -m pip --disable-pip-version-check)
     -r "$HERE/wheels-win.lock"
 rm -rf "${SITE:?}/bin" "${SITE:?}/Scripts"   # console scripts; services use "python -m"
 
+echo "== firstrun.ps1 (run by the NSIS script after the files are copied)"
+install -m 0644 "$HERE/firstrun.ps1" "$P/firstrun.ps1"
+
 echo "== WinSW, vc_redist"
 fetch WINSW
 install -m 0755 "$CACHE/$WINSW_FILE" "$P/winsw/WinSW-x64.exe"
@@ -92,7 +95,7 @@ install -m 0755 "$CACHE/$VCREDIST_FILE" "$P/redist/vc_redist.x64.exe"
 for f in php/php.exe php/php-cgi.exe php/ext/php_pdo_mysql.dll nginx/nginx.exe nginx/conf/mime.types \
         mysql/bin/mysqld.exe mysql/share/english/errmsg.sys python/python.exe "python/${pth%._pth}.zip" \
         "$SITE/mitmproxy_windows" "$SITE/sklearn" server/vendor/autoload.php server/public/build/manifest.json \
-        winsw/WinSW-x64.exe redist/vc_redist.x64.exe services/discovery.py; do
+        winsw/WinSW-x64.exe redist/vc_redist.x64.exe services/discovery.py firstrun.ps1; do
     [ -e "$f" ] || [ -e "$P/$f" ] || { echo "staging incomplete, missing: $f" >&2; exit 1; }
 done
 chmod -R go-w "$P"
