@@ -1,5 +1,5 @@
 /* ==========================================================================
-   XephyGuard · UI v2
+   XephyGuard · UI v2 (+ classic skin at the end of this file)
    Light + dark themes, one accent, quiet type. Colour is used for meaning.
    Theme is set with <html data-theme="light|dark">.
    ========================================================================== */
@@ -610,3 +610,156 @@ html:has(.backdrop),body:has(.backdrop){overflow:auto}
   .paper{box-shadow:none;border:0;padding:0;max-width:none}
   .paper tr{break-inside:avoid}
 }
+
+/* ==========================================================================
+   Classic skin (2026-11-30, owner request)
+   A plain, conservative admin-console look: square corners, grey workspace,
+   navy title bar, bevelled buttons, ruled tables, framed panels. Overrides
+   only, active while <html data-skin="classic"> (View menu; default). Without
+   it the original "modern" look above shows. Markup is unchanged.
+   ========================================================================== */
+:root[data-skin="classic"]:not([data-theme="dark"]){
+  --bg:#e9e9e5; --surface:#ffffff; --surface-2:#f5f5f2; --surface-3:#e3e3de; --chrome:#f0f0ec;
+  --border:#c4c4bc; --border-2:#9c9c94; --text:#1a1a1a; --text-2:#3a3a3a; --muted:#5f5f5a; --faint:#8f8f88;
+  --accent:#1f4e8c; --accent-hi:#173d70; --accent-soft:#dde7f4; --accent-text:#1a4680; --on-accent:#ffffff;
+  --ok:#2e7d32; --ok-soft:#e5f1e5; --watch:#9a5b00; --watch-soft:#fbf0d9; --alert:#b3261e; --alert-soft:#f9e3e1;
+  --iso:#6a3d9a; --iso-soft:#eee6f6; --info:#1f5f99; --info-soft:#e2ecf6;
+  --shadow-sm:none; --shadow-md:2px 2px 0 rgba(0,0,0,.12); --shadow-lg:3px 3px 0 rgba(0,0,0,.18);
+  --bar:#1f3b5c; --bar-2:#2b4d74; --bar-text:#ffffff; --bar-edge:#0e1d30;
+  --th:linear-gradient(#fbfbf9,#e8e8e3); --btn:linear-gradient(#ffffff,#e6e6e1); --btn-hover:linear-gradient(#ffffff,#dcdcd6);
+  --field:#ffffff;
+  --hatch:repeating-linear-gradient(135deg,#ececE8 0 6px,#e2e2dd 6px 12px);
+}
+:root[data-skin="classic"][data-theme="dark"]{
+  --bg:#262626; --surface:#303030; --surface-2:#2b2b2b; --surface-3:#3a3a3a; --chrome:#2a2a2a;
+  --border:#4a4a4a; --border-2:#646464; --text:#e8e8e8; --text-2:#cfcfcf; --muted:#a3a3a3; --faint:#7c7c7c;
+  --accent:#6f9fd8; --accent-hi:#8db4e3; --accent-soft:rgba(111,159,216,.18); --accent-text:#9cc0ea; --on-accent:#0f1a28;
+  --shadow-sm:none; --shadow-md:2px 2px 0 rgba(0,0,0,.4); --shadow-lg:3px 3px 0 rgba(0,0,0,.5);
+  --bar:#16253a; --bar-2:#1f334f; --bar-text:#f0f0f0; --bar-edge:#0a1320;
+  --th:linear-gradient(#383838,#2e2e2e); --btn:linear-gradient(#3e3e3e,#323232); --btn-hover:linear-gradient(#464646,#383838);
+  --field:#202020;
+  --hatch:repeating-linear-gradient(135deg,#333 0 6px,#2d2d2d 6px 12px);
+}
+:root[data-skin="classic"]{--f-ui:"Segoe UI",Tahoma,"DejaVu Sans",Verdana,system-ui,sans-serif;--f-mono:Consolas,"DejaVu Sans Mono","IBM Plex Mono",ui-monospace,monospace;--r:2px;--r-sm:2px}
+:where(html[data-skin="classic"]) body{font:400 12.5px/1.45 var(--f-ui);font-feature-settings:normal}
+:where(html[data-skin="classic"]) a:hover{text-underline-offset:1px}
+:where(html[data-skin="classic"]) ::-webkit-scrollbar-thumb{border-radius:0;border-width:2px}
+
+/* title bar + menus */
+:where(html[data-skin="classic"]) .titlebar-app{height:36px;background:linear-gradient(var(--bar-2),var(--bar));border-bottom:1px solid var(--bar-edge);color:var(--bar-text)}
+:where(html[data-skin="classic"]) .brand{color:var(--bar-text);font-weight:700;font-size:13px;letter-spacing:0}
+:where(html[data-skin="classic"]) .brand img{border-radius:0;width:20px;height:20px}
+:where(html[data-skin="classic"]) .menu>button{height:26px;border-radius:0;color:var(--bar-text);font-weight:400}
+:where(html[data-skin="classic"]) .menu>button:hover,:where(html[data-skin="classic"]) .menu.open>button{background:rgba(255,255,255,.16);color:var(--bar-text)}
+:where(html[data-skin="classic"]) .dropdown{top:31px;padding:2px;border-radius:0;border:1px solid var(--border-2);box-shadow:var(--shadow-md)}
+:where(html[data-skin="classic"]) .dropdown a,:where(html[data-skin="classic"]) .dropdown button{height:24px;border-radius:0}
+:where(html[data-skin="classic"]) .searchbtn{height:24px;border-radius:0;border-color:var(--bar-edge);background:var(--field);color:var(--muted);box-shadow:inset 1px 1px 0 rgba(0,0,0,.12)}
+:where(html[data-skin="classic"]) .searchbtn kbd{border-radius:0}
+:where(html[data-skin="classic"]) .titlebar-app .iconbtn{color:var(--bar-text);border-radius:0}
+:where(html[data-skin="classic"]) .titlebar-app .iconbtn:hover{background:rgba(255,255,255,.16)}
+:where(html[data-skin="classic"]) .livepill{height:24px;border-radius:0;border-color:rgba(255,255,255,.3);color:var(--bar-text);font-weight:400}
+:where(html[data-skin="classic"]) .livepill:hover{border-color:rgba(255,255,255,.6)}
+:where(html[data-skin="classic"]) .avatar{border-radius:0}
+
+/* side rail */
+:where(html[data-skin="classic"]) .rail{background:var(--chrome);border-right:1px solid var(--border-2);padding:6px 0}
+:where(html[data-skin="classic"]) .tool{border-radius:0;border:1px solid transparent;color:var(--text-2)}
+:where(html[data-skin="classic"]) .tool:hover{background:var(--surface);border-color:var(--border);color:var(--text)}
+:where(html[data-skin="classic"]) .tool[aria-current="page"]{background:var(--surface);border-color:var(--border-2);color:var(--accent-text);box-shadow:inset 3px 0 0 var(--accent)}
+:where(html[data-skin="classic"]) .tool .n{border-radius:0}
+:where(html[data-skin="classic"]) .tool-sep{background:var(--border)}
+:where(html[data-skin="classic"]) [data-tip]:hover::after{border-radius:0}
+
+/* page header, status bar */
+:where(html[data-skin="classic"]) .optbar{min-height:44px;padding:6px 16px;background:var(--surface);border-bottom:1px solid var(--border-2);box-shadow:inset 0 -2px 0 var(--surface-3)}
+:where(html[data-skin="classic"]) .otitle{font-size:15px;font-weight:700;letter-spacing:0}
+:where(html[data-skin="classic"]) .statusbar{height:24px;padding:0 2px;background:var(--chrome);border-top:1px solid var(--border-2);color:var(--text-2)}
+:where(html[data-skin="classic"]) .statusbar span{height:18px;margin:0 1px;padding:0 8px;border:1px solid var(--border);border-right-color:var(--surface);border-bottom-color:var(--surface)}
+:where(html[data-skin="classic"]) .statusbar .sp{border:0}
+
+/* panels: framed boxes with a header strip */
+:where(html[data-skin="classic"]) .panel{border:1px solid var(--border-2);border-radius:0}
+:where(html[data-skin="classic"]) .panel-head{min-height:32px;padding:4px 12px;background:var(--th);border-bottom:1px solid var(--border-2)}
+:where(html[data-skin="classic"]) .panel-head .h2,:where(html[data-skin="classic"]) .panel .h2{font-size:12.5px;font-weight:700}
+:where(html[data-skin="classic"]) .h1{font-size:18px;font-weight:700;letter-spacing:0}
+:where(html[data-skin="classic"]) .h2{font-size:13px;font-weight:700;letter-spacing:0}
+:where(html[data-skin="classic"]) .note{border-radius:0;border-left:3px solid var(--border-2)}
+:where(html[data-skin="classic"]) .note.warn{border-left-color:var(--watch)}
+
+/* buttons */
+:where(html[data-skin="classic"]) .btn{height:26px;padding:0 12px;border:1px solid var(--border-2);border-radius:2px;background:var(--btn);font-weight:400;box-shadow:inset 0 1px 0 rgba(255,255,255,.35)}
+:where(html[data-skin="classic"]) .btn:hover{background:var(--btn-hover);border-color:var(--accent)}
+:where(html[data-skin="classic"]) .btn:active{background:var(--surface-3);box-shadow:inset 1px 1px 2px rgba(0,0,0,.2)}
+:where(html[data-skin="classic"]) .btn-solid,:where(html[data-skin="classic"]) .btn-brand{background:linear-gradient(#2f62a5,#1f4e8c);border-color:#163a69;color:#fff;font-weight:600;box-shadow:inset 0 1px 0 rgba(255,255,255,.2)}
+:where(html[data-skin="classic"]) .btn-solid:hover,:where(html[data-skin="classic"]) .btn-brand:hover{background:linear-gradient(#2a5896,#173d70);border-color:#0f2c52}
+:where(html[data-skin="classic"]) .btn-quiet{background:none;box-shadow:none;border-color:transparent}
+:where(html[data-skin="classic"]) .btn-quiet:hover{background:var(--surface-3);border-color:var(--border)}
+:where(html[data-skin="classic"]) .btn-sm{height:22px}
+:where(html[data-skin="classic"]) .xbtn,:where(html[data-skin="classic"]) .iconbtn{border-radius:0}
+
+/* chips, segmented controls, pills */
+:where(html[data-skin="classic"]) .chip{height:20px;padding:0 6px;border-radius:0;border:1px solid var(--border);font-size:11.5px}
+:where(html[data-skin="classic"]) .chip.alert{border-color:color-mix(in srgb,var(--alert) 40%,transparent)}
+:where(html[data-skin="classic"]) .chip.watch{border-color:color-mix(in srgb,var(--watch) 40%,transparent)}
+:where(html[data-skin="classic"]) .chip.ok{border-color:color-mix(in srgb,var(--ok) 40%,transparent)}
+:where(html[data-skin="classic"]) .chip.info{border-color:color-mix(in srgb,var(--info) 40%,transparent)}
+:where(html[data-skin="classic"]) .chip.iso{border-color:color-mix(in srgb,var(--iso) 40%,transparent)}
+:where(html[data-skin="classic"]) .seg{padding:0;gap:0;border:1px solid var(--border-2);border-radius:2px;background:var(--btn)}
+:where(html[data-skin="classic"]) .seg button{height:24px;border-radius:0;border-right:1px solid var(--border)}
+:where(html[data-skin="classic"]) .seg button:last-child{border-right:0}
+:where(html[data-skin="classic"]) .seg button[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent-text);box-shadow:inset 1px 1px 2px rgba(0,0,0,.15)}
+:where(html[data-skin="classic"]) .pill{height:24px;border-radius:2px;background:var(--btn)}
+:where(html[data-skin="classic"]) .pill[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent);box-shadow:inset 1px 1px 2px rgba(0,0,0,.12)}
+
+/* form controls */
+:where(html[data-skin="classic"]) .input,:where(html[data-skin="classic"]) .select,:where(html[data-skin="classic"]) .textarea{border-radius:0;border-color:var(--border-2);background-color:var(--field);box-shadow:inset 1px 1px 0 rgba(0,0,0,.08)}
+:where(html[data-skin="classic"]) .input:focus,:where(html[data-skin="classic"]) .select:focus,:where(html[data-skin="classic"]) .textarea:focus{border-color:var(--accent);box-shadow:inset 1px 1px 0 rgba(0,0,0,.08),0 0 0 1px var(--accent)}
+:where(html[data-skin="classic"]) .label,:where(html[data-skin="classic"]) .field>span:first-child{font-weight:600}
+:where(html[data-skin="classic"]) .switch i{border-radius:2px}
+:where(html[data-skin="classic"]) .switch i::after{border-radius:1px}
+
+/* tables: ruled grid, zebra rows */
+:where(html[data-skin="classic"]) .tbl th{padding:5px 10px;font-size:12px;font-weight:700;color:var(--text-2);background:var(--th);border-bottom:1px solid var(--border-2);border-right:1px solid var(--border)}
+:where(html[data-skin="classic"]) .tbl td{padding:5px 10px;border-bottom:1px solid var(--border);border-right:1px solid color-mix(in srgb,var(--border) 55%,transparent)}
+:where(html[data-skin="classic"]) .tbl th:first-child,:where(html[data-skin="classic"]) .tbl td:first-child{padding-left:10px}
+:where(html[data-skin="classic"]) .tbl th:last-child,:where(html[data-skin="classic"]) .tbl td:last-child{padding-right:10px;border-right:0}
+:where(html[data-skin="classic"]) .tbl tbody tr:nth-child(even){background:var(--surface-2)}
+:where(html[data-skin="classic"]) .tbl tbody tr:hover{background:var(--accent-soft)}
+:where(html[data-skin="classic"]) .pager button{border-radius:0}
+
+/* tabs: folder tabs joined to the content */
+:where(html[data-skin="classic"]) .tabs{gap:2px;padding:6px 12px 0;background:var(--chrome);border-bottom:1px solid var(--border-2)}
+:where(html[data-skin="classic"]) .tabs button{height:28px;padding:0 14px;margin-bottom:-1px;border:1px solid transparent;border-bottom:0;color:var(--text-2)}
+:where(html[data-skin="classic"]) .tabs button:hover{background:var(--surface-3)}
+:where(html[data-skin="classic"]) .tabs button[aria-selected="true"]{background:var(--surface);border-color:var(--border-2);color:var(--text);font-weight:600}
+:where(html[data-skin="classic"]) .tabs button[aria-selected="true"]::after{display:none}
+:where(html[data-skin="classic"]) .insp-nav button{border-radius:0}
+:where(html[data-skin="classic"]) .insp-nav button[aria-selected="true"]{box-shadow:inset 3px 0 0 var(--accent)}
+
+/* dialogs: navy caption strip */
+:where(html[data-skin="classic"]) .modal,:where(html[data-skin="classic"]) .palette,:where(html[data-skin="classic"]) .window{border-radius:0;border:1px solid var(--border-2);box-shadow:var(--shadow-lg)}
+:where(html[data-skin="classic"]) .modal-head{padding:7px 10px 7px 12px;background:linear-gradient(var(--bar-2),var(--bar));color:var(--bar-text)}
+:where(html[data-skin="classic"]) .modal-head .h2,:where(html[data-skin="classic"]) .modal-head h2,:where(html[data-skin="classic"]) .modal-head .xbtn{color:var(--bar-text)}
+:where(html[data-skin="classic"]) .modal-foot{background:var(--chrome);border-top:1px solid var(--border)}
+:where(html[data-skin="classic"]) .toast{border-radius:0;border-left:4px solid var(--accent)}
+:where(html[data-skin="classic"]) .cmd,:where(html[data-skin="classic"]) .cmd pre,:where(html[data-skin="classic"]) .key,:where(html[data-skin="classic"]) .key code{border-radius:0}
+:where(html[data-skin="classic"]) .dsec-head{min-height:32px;background:var(--th);border-bottom:1px solid var(--border)}
+
+/* lab map, wall, inspector, misc */
+:where(html[data-skin="classic"]) .seat,:where(html[data-skin="classic"]) .tile{border-radius:0;box-shadow:none;border-color:var(--border-2)}
+:where(html[data-skin="classic"]) .seat:hover,:where(html[data-skin="classic"]) .tile:hover{box-shadow:var(--shadow-md)}
+:where(html[data-skin="classic"]) .tile .acts button,:where(html[data-skin="classic"]) .tile .ov .chip{border-radius:0;backdrop-filter:none}
+:where(html[data-skin="classic"]) .screenbox,:where(html[data-skin="classic"]) .screenbox canvas{border-radius:0}
+:where(html[data-skin="classic"]) .meter,:where(html[data-skin="classic"]) .meter i,:where(html[data-skin="classic"]) .scorebar,:where(html[data-skin="classic"]) .scorebar i,:where(html[data-skin="classic"]) .bars i{border-radius:0}
+:where(html[data-skin="classic"]) .opt,:where(html[data-skin="classic"]) .rep,:where(html[data-skin="classic"]) .datebox,:where(html[data-skin="classic"]) .slot,:where(html[data-skin="classic"]) .q-item,:where(html[data-skin="classic"]) .plist li,:where(html[data-skin="classic"]) .index a,:where(html[data-skin="classic"]) .searchbtn kbd{border-radius:0}
+
+/* diagnostics page (admin.debug) */
+.diag-flow{display:flex;flex-wrap:wrap;padding:10px 12px}
+.diag-flow li{display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid var(--border-2);background:var(--surface-2);margin:0 22px 6px 0;position:relative}
+.diag-flow li:not(:last-child)::after{content:"\2192";position:absolute;right:-17px;color:var(--muted)}
+.diag-flow li.bad{border-color:var(--alert);background:var(--alert-soft)}
+.diag-flow li.warn{border-color:var(--watch);background:var(--watch-soft)}
+.diag-flow li.ok{border-color:var(--ok);background:var(--ok-soft)}
+.diag-v{font-weight:600}
+.diag-v.bad{color:var(--alert)}.diag-v.warn{color:var(--watch)}.diag-v.ok{color:var(--ok)}
+.diag-filter{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--border);background:var(--chrome)}
