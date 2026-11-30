@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-/** One uploaded batch of editor ticks, pastes and runs. */
+/** One uploaded batch of editor ticks and pastes of one code question, with the flags the server's replay raised. */
 class AttemptEvent extends Model
 {
     /** @use HasFactory<AttemptEventFactory> */
@@ -19,9 +19,9 @@ class AttemptEvent extends Model
 
     protected $table = 'lms_attempt_events';
 
-    protected $fillable = ['attempt_id', 'question_id', 'seq_from', 'seq_to', 'batch', 'hash_ok', 'received_at'];
+    protected $fillable = ['attempt_id', 'question_id', 'seq_from', 'seq_to', 'batch', 'hash_ok', 'flags', 'received_at'];
 
-    protected $casts = ['seq_from' => 'integer', 'seq_to' => 'integer', 'batch' => 'array', 'hash_ok' => 'boolean',
+    protected $casts = ['seq_from' => 'integer', 'seq_to' => 'integer', 'batch' => 'array', 'hash_ok' => 'boolean', 'flags' => 'array',
         'received_at' => 'datetime'];
 
     protected static function newFactory(): AttemptEventFactory

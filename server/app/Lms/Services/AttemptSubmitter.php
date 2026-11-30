@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * Closes an attempt and auto-grades its MCQ answers. A correct option earns the question's points, a wrong
  * one loses the exam's negative mark, no answer counts 0; the total never goes below 0. Code questions are
- * not graded here (their auto_score stays null).
+ * not graded here (their auto_score stays null); their last saved code is kept as final_code.
  */
 final class AttemptSubmitter
 {
@@ -40,6 +40,8 @@ final class AttemptSubmitter
                 $answer->update(['auto_score' => $score]);
                 $total += $score;
             }
+            // the code as the server replayed it from the editor events (P4)
+            $locked->answers()->whereNotNull('code')->update(['final_code' => DB::raw('code')]);
             // A late submit (the scheduler, a returning browser) is dated at the deadline.
             $locked->update([
                 'submitted_at' => $locked->isOverdue() ? $locked->deadline_at : now(),
