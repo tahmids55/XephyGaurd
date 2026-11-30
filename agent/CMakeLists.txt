@@ -9,6 +9,13 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "" FORCE)
 endif()
 
+# Windows: link the C/C++ runtime statically when the vcpkg triplet is static (x64-windows-static, as the
+# installer README says). OpenSSL and SQLite from that triplet are built with /MT; linking them into /MD code
+# puts two C runtimes in one process, and the .exe would need the VC++ redistributable, which lab PCs may lack.
+if(MSVC AND VCPKG_TARGET_TRIPLET MATCHES "-static$")
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 option(XG_BUILD_TESTS "Build unit tests" ON)
 option(XG_WITH_X11 "Build X11 window/clipboard/indicator support into the Linux helper" ON)
 

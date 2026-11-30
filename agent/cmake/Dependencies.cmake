@@ -6,7 +6,15 @@ set(FETCHCONTENT_QUIET ON)
 
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3.0 REQUIRED)
-find_package(SQLite3 REQUIRED)
+# vcpkg's config package has per-configuration libraries. FindSQLite3 picks one file for every configuration
+# and on vcpkg it found debug/lib/sqlite3.lib, so Release linked the debug SQLite and debug CRT (LNK4098).
+find_package(unofficial-sqlite3 CONFIG QUIET)
+if(unofficial-sqlite3_FOUND)
+  add_library(SQLite::SQLite3 INTERFACE IMPORTED)
+  set_target_properties(SQLite::SQLite3 PROPERTIES INTERFACE_LINK_LIBRARIES unofficial::sqlite3::sqlite3)
+else()
+  find_package(SQLite3 REQUIRED)
+endif()
 
 find_package(nlohmann_json 3.11 QUIET)
 if(NOT nlohmann_json_FOUND)

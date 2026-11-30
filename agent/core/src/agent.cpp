@@ -1188,9 +1188,19 @@ void Agent::check_integrity(bool initial) {
     // Binaries vs. install manifest ("<sha256>  <path>" lines written by the package).
     std::map<std::string, std::string> manifest;
     bool mok = false;
-    for (const auto& line : split(read_file(cfg_.manifest_file, &mok), '\n')) {
-        auto parts = split(trim(line), ' ');
-        if (parts.size() >= 2) manifest[parts.back()] = to_lower(parts.front());
+    // The path is everything after the hash: Windows installs under "C:\Program Files\...", which has a space.
+    // Windows paths compare case-insensitively.
+#ifdef _WIN32
+    const auto path_key = [](const std::string& p) { return to_lower(p); };
+#else
+    const auto path_key = [](const std::string& p) { return p; };
+#endif
+    for (const auto& raw : split(read_file(cfg_.manifest_file, &mok), '\n')) {
+        const auto line = trim(raw);
+        const auto sp = line.find_first_of(" \t");
+        if (sp == std::string::npos) continue;
+        const auto path = trim(line.substr(sp));
+        if (!path.empty()) manifest[path_key(path)] = to_lower(line.substr(0, sp));
     }
     std::vector<std::string> watched = {cfg_.helper_path};
     if (plat_.system) watched.insert(watched.begin(), plat_.system->self_exe_path());
@@ -1201,7 +1211,7 @@ void Agent::check_integrity(bool initial) {
             if (path == cfg_.helper_path && !initial) report("helper_binary_missing", {{"path", path}});
             continue;
         }
-        if (auto it = manifest.find(path); it != manifest.end() && it->second != *h)
+        if (auto it = manifest.find(path_key(path)); it != manifest.end() && it->second != *h)
             report("binary_hash_mismatch", {{"path", path}, {"expected", it->second}, {"actual", *h}});
         auto& prev = file_hashes_[path];
         if (!initial && !prev.empty() && prev != *h) report("binary_changed", {{"path", path}});
