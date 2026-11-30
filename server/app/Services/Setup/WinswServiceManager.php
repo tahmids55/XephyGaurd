@@ -52,4 +52,22 @@ final class WinswServiceManager implements ServiceManager
             }
         }
     }
+
+    /** sc.exe stop returns before the service has stopped, so start is retried for up to 30 s. */
+    public function restart(array $ids): void
+    {
+        foreach ($ids as $id) {
+            Process::timeout(60)->run(['sc.exe', 'stop', $id]);   // 1062 (not started) is fine
+            for ($i = 0; ; $i++) {
+                $r = Process::timeout(60)->run(['sc.exe', 'start', $id]);
+                if ($r->successful() || $i >= 30) {
+                    break;
+                }
+                usleep(1_000_000);
+            }
+            if ($r->failed()) {
+                throw new \RuntimeException("sc.exe start $id failed after stop: ".trim($r->output()));
+            }
+        }
+    }
 }

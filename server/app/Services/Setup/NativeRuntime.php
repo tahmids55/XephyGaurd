@@ -2,10 +2,11 @@
 
 namespace App\Services\Setup;
 
+use App\Services\CertificateAuthority;
 use InvalidArgumentException;
 use RuntimeException;
 
-/** Native CCC first start (DECISIONS #34): data folders, MySQL initialization, mitmproxy CA file, starting services. */
+/** Native CCC first start (DECISIONS #34): data folders, MySQL initialization, mitmproxy interception CA, starting services. */
 final class NativeRuntime
 {
     /** Folders the services write (README: ccc-deploy/native/), handed to the service account. */
@@ -62,19 +63,33 @@ final class NativeRuntime
         return "$note; xephyguard-mysql running";
     }
 
-    /** mitmproxy signs with the lab CA (same files as ccc-deploy/install.sh), then every service is started. */
-    public static function start(ServiceManager $m, string $root, string $dataDir): string
+    /**
+     * mitmproxy gets its own interception CA, never the lab root key (DECISIONS #33): the CCC IP and the server
+     * certificate's names (ca:init defaults) are excluded name constraints. Replaces the lab-root bundle older native
+     * installs wrote; a proxy already running ($running) is restarted so it drops the old key.
+     */
+    public static function interceptionCa(ServiceManager $m, string $dataDir, string $cccIp, bool $running): string
     {
-        $ca = "$dataDir/ca";
-        $key = @file_get_contents("$ca/ca.key");
-        $crt = @file_get_contents("$ca/ca.crt");
-        if ($key === false || $crt === false) {
-            throw new RuntimeException("Lab CA missing in $ca (ca step)");
+        $ca = new CertificateAuthority("$dataDir/ca");
+        if (! is_file($ca->certPath())) {
+            throw new RuntimeException("Lab CA missing in {$ca->dir()} (ca step)");
         }
         self::prepare($m, $dataDir);
-        NativeTemplates::write("$dataDir/mitmproxy/mitmproxy-ca.pem", $key.$crt, 0600);
-        NativeTemplates::write("$dataDir/mitmproxy/mitmproxy-ca-cert.pem", $crt, 0644);
+        $state = $ca->ensureInterceptionCa("$dataDir/mitmproxy", ["IP:$cccIp", 'DNS:xephyguard-ccc', 'DNS:localhost']);
         $m->grant(["$dataDir/mitmproxy"]);
+        if ($state === 'created' && $running) {
+            $m->restart(['xephyguard-proxy']);
+
+            return 'interception CA created; xephyguard-proxy restarted';
+        }
+
+        return "interception CA $state";
+    }
+
+    /** Starts every service (after interceptionCa, so mitmproxy never makes a CA of its own). */
+    public static function start(ServiceManager $m, string $root, string $dataDir): string
+    {
+        self::prepare($m, $dataDir);
         $ids = array_map(fn ($f) => basename(basename($f, '.in'), $m->kind() === 'winsw' ? '.xml' : '.service'),
             glob("$root/{$m->kind()}/xephyguard-*.in") ?: []);
         $m->start($ids);

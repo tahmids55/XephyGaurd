@@ -112,6 +112,28 @@ class DoctorChecksTest extends TestCase
         $this->assertStringContainsString('xephyguard-scheduler', $this->check('Scheduler')['fix']);
     }
 
+    public function test_native_proxy_holding_the_lab_root_key_is_an_error(): void
+    {
+        $this->assertNull($this->check('Proxy interception CA'));   // Docker: xephyguard-ccc doctor checks it
+        config(['xephyguard.native' => true, 'xephyguard.ca_dir' => ($d = sys_get_temp_dir().'/xg-doc-'.bin2hex(random_bytes(4))).'/ca']);
+        $ca = CertificateAuthority::fromConfig();
+        $ca->create('Lab');
+        mkdir("$d/mitmproxy");
+        $this->assertSame('Missing or not published: '."$d/mitmproxy/mitmproxy-ca-cert.pem", $this->check('Proxy interception CA')['detail']);
+        copy($ca->certPath(), "$d/mitmproxy/mitmproxy-ca-cert.pem");   // what native installs before plan step 3.6 wrote
+        $c = $this->check('Proxy interception CA');
+        $this->assertFalse($c['ok']);
+        $this->assertSame('error', $c['level']);
+        $this->assertSame('The proxy holds the lab root CA key', $c['detail']);
+        $this->assertStringContainsString('xephyguard-server setup', $c['fix']);
+        $ca->ensureInterceptionCa("$d/mitmproxy", ['IP:192.168.10.1']);
+        $this->assertTrue($this->check('Proxy interception CA')['ok']);
+        array_map('unlink', [...glob("$d/ca/*"), ...glob("$d/mitmproxy/*")]);
+        rmdir("$d/ca");
+        rmdir("$d/mitmproxy");
+        rmdir($d);
+    }
+
     public function test_mtls_endpoint_down_is_reported_with_a_fix(): void
     {
         config(['xephyguard.agent_port' => $this->closedPort()]);

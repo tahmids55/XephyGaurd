@@ -1394,8 +1394,12 @@ Defined in `server/routes/console.php`.
   the service user (Linux `chown -R -P`; Windows ACLs: plan 5.3), initializes an empty datadir once with
   `--initialize-insecure --init-file` (temporary 0600 file, removed after) that sets DB_ROOT_PASSWORD on root@localhost
   and a new root@127.0.0.1 (skip-name-resolve: TCP logins match only that one), starts xephyguard-mysql, waits 60 s
-  for :3306. Last step `start`: `mitmproxy/mitmproxy-ca.pem` (lab CA key + cert, 0600) + `mitmproxy-ca-cert.pem`,
-  then starts all 9 services (Windows `sc.exe start`, "already running" is fine). systemctl / sc.exe / WinSW / mysqld /
+  for :3306. Step `interception_ca` (DECISIONS #33, plan step 3.6): mitmproxy gets its own self-signed interception
+  CA, never the lab CA key: `mitmproxy/mitmproxy-ca.pem` (key + cert, 0600), `mitmproxy-ca-cert.pem` and
+  `ca/interception-ca.crt` (published to agents, S-75); P-256, pathlen:0, the CCC IP, `xephyguard-ccc` and `localhost`
+  excluded by name constraints (PHP twin of `xg-interception-ca.sh`). Keeps a valid one; replaces the lab-root bundle of
+  older native installs on a setup re-run and then restarts xephyguard-proxy. Native doctor check "Proxy interception
+  CA" fails while the proxy holds the lab root. Last step `start`: starts all 9 services (Windows `sc.exe start`, "already running" is fine). systemctl / sc.exe / WinSW / mysqld /
   chown faked in tests; never run for real.
 - **Test:** 1. `php artisan test --filter=PreflightTest` (8 tests, stub host) and `--filter=HostProbeParseTest` (2).
   2. `--filter=InstallEnvTest` (6 tests, temp dir). 3. `--filter=InstallStepsTest` (5 tests, SQLite, temp dir).

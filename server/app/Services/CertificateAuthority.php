@@ -85,6 +85,93 @@ class CertificateAuthority
         return $pem === null ? null : openssl_x509_fingerprint($pem, 'sha256');
     }
 
+    /**
+     * Native install (DECISIONS #33, #34): the PHP twin of ccc-deploy/bin/xg-interception-ca.sh. Gives mitmproxy its
+     * own self-signed CA (P-256, pathlen:0, the $excluded `IP:a.b.c.d` / `DNS:name` as excluded name constraints), so
+     * the lab root key never enters the proxy. Writes $mitmDir/mitmproxy-ca.pem (key + cert, 0600),
+     * mitmproxy-ca-cert.pem and interception-ca.crt here (0644). Keeps a valid one ("unchanged"); replaces one that is
+     * the lab root, not a CA, unreadable, within 30 days of expiry or excluding other names ("created").
+     *
+     * @param  list<string>  $excluded
+     */
+    public function ensureInterceptionCa(string $mitmDir, array $excluded): string
+    {
+        $want = [];
+        foreach ($excluded as $n) {
+            [$t, $v] = explode(':', $n, 2) + [1 => ''];
+            $want[] = match (true) {
+                $t === 'IP' && filter_var($v, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false => "IP:$v/255.255.255.255",
+                $t === 'DNS' && preg_match('/^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/D', $v) === 1 => "DNS:$v",
+                default => throw new RuntimeException("expected IP:a.b.c.d or DNS:name, got: $n"),
+            };
+        }
+        $want = array_values(array_unique($want));
+        sort($want);
+        $bundle = "$mitmDir/mitmproxy-ca.pem";
+        $state = 'unchanged';
+        if (! $this->interceptionBundleValid($bundle, $want)) {
+            $conf = $this->opensslConfig();
+            $nc = $want === [] ? '' : 'nameConstraints = critical,'.implode(',', array_map(fn ($w) => "excluded;$w", $want));
+            file_put_contents($conf, "\n[ ica ]\nbasicConstraints = critical,CA:TRUE,pathlen:0\n"
+                ."keyUsage = critical,keyCertSign,cRLSign\nsubjectKeyIdentifier = hash\n$nc\n", FILE_APPEND);
+            $key = openssl_pkey_new(['private_key_type' => OPENSSL_KEYTYPE_EC, 'curve_name' => 'prime256v1', 'config' => $conf]);
+            $csr = openssl_csr_new(['commonName' => 'XephyGuard Interception CA', 'organizationName' => 'XephyGuard'], $key,
+                ['digest_alg' => 'sha256', 'config' => $conf]);
+            $cert = $csr === false ? false : openssl_csr_sign($csr, null, $key, 3650,
+                ['digest_alg' => 'sha256', 'config' => $conf, 'x509_extensions' => 'ica'], random_int(1, PHP_INT_MAX));
+            if ($cert === false) {
+                @unlink($conf);
+                throw new RuntimeException('interception CA creation failed: '.openssl_error_string());
+            }
+            openssl_x509_export($cert, $certPem);
+            openssl_pkey_export($key, $keyPem, null, ['config' => $conf]);
+            @unlink($conf);
+            $this->writeSecret("$bundle.tmp", $keyPem.$certPem);
+            rename("$bundle.tmp", $bundle);
+            // Files mitmproxy may have made next to an old bundle; the .p12 would hold the old (lab root) key.
+            foreach (['mitmproxy-ca.p12', 'mitmproxy-ca-cert.p12', 'mitmproxy-ca-cert.cer'] as $f) {
+                @unlink("$mitmDir/$f");
+            }
+            $state = 'created';
+        }
+        chmod($bundle, 0600);
+        openssl_x509_export((string) file_get_contents($bundle), $pem);
+        foreach (["$mitmDir/mitmproxy-ca-cert.pem", $this->interceptionCertPath()] as $out) {
+            file_put_contents($out, $pem);
+            chmod($out, 0644);
+        }
+
+        return $state;
+    }
+
+    /** True when $pemFile holds a certificate whose public key is the lab root's (the old native and Docker setup). */
+    public function isLabRootCert(string $pemFile): bool
+    {
+        // openssl_x509_read takes the first CERTIFICATE block, also after a private key (the mitmproxy bundle).
+        $pub = fn (string $pem) => ($c = @openssl_x509_read($pem)) && ($k = openssl_pkey_get_public($c))
+            ? openssl_pkey_get_details($k)['key'] : null;
+        $mine = $pub((string) @file_get_contents($pemFile));
+
+        return $mine !== null && $mine === $pub($this->certPem());
+    }
+
+    /** @param  list<string>  $want  sorted excluded names, `IP:a.b.c.d/255.255.255.255` or `DNS:name` */
+    private function interceptionBundleValid(string $bundle, array $want): bool
+    {
+        $pem = @file_get_contents($bundle);
+        $key = $pem === false ? false : @openssl_pkey_get_private($pem);
+        $info = $key === false ? false : @openssl_x509_parse($pem);
+        if (! is_array($info) || ! openssl_x509_check_private_key($pem, $key) || $this->isLabRootCert($bundle)) {
+            return false;
+        }
+        preg_match_all('/^\s*((?:IP|DNS):\S+)/m', (string) ($info['extensions']['nameConstraints'] ?? ''), $m);
+        $have = array_values(array_unique($m[1]));
+        sort($have);
+
+        return stripos((string) ($info['extensions']['basicConstraints'] ?? ''), 'CA:TRUE') !== false
+            && $info['validTo_time_t'] > time() + 30 * 86400 && $have === $want;
+    }
+
     public function expiresAt(): ?\DateTimeImmutable
     {
         $info = openssl_x509_parse($this->certPem());

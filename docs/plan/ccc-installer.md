@@ -59,6 +59,10 @@ Gateway mode is not offered (code stays, untouched). The Docker `install.sh` pat
 - [x] 3.5 server: MySQL datadir init (`--initialize-insecure`) + start mysql before `database`; service-user ownership
       of writable data dirs (Linux); `mitmproxy/mitmproxy-ca.pem` from the CA; start all services after `bootstrap`; tests.
 
+- [x] 3.6 server: native install gives mitmproxy its own interception CA (DECISIONS #33), never the lab root key: new
+      step `interception_ca` (replaces an old lab-root bundle, restarts the proxy), `interception-ca.crt` for S-75,
+      doctor fails on a lab-root bundle; tests. (Found after merging main; done before 5.1.)
+
 ### Phase 4: Linux .deb, installers/linux-ccc/ (Sonnet)
 - [x] 4.1 [ASK] pin file (MySQL 8.4 tarball, wheel hashes) + `build-deb.sh` (stage, wheelhouse, `composer --no-dev`,
       `npm run build`, `dpkg-deb`), Depends php8.3-fpm/nginx/python3; `xephyguard-server` wrapper.
