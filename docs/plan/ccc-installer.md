@@ -81,9 +81,13 @@ Gateway mode is not offered (code stays, untouched). The Docker `install.sh` pat
 - [x] 5.3a server + ccc-deploy/native: template paths may contain spaces where quoted (the NSIS defaults `Program Files\
       XephyGuard Server`, `ProgramData\XephyGuard Server` were refused; owner chose this fix 2026-11-30); tests.
       `nginx -t` run on Linux with a spaced data dir; Windows nginx / MySQL / WinSW quoting not run.
-- [ ] 5.3 `firstrun.ps1`: `extension_dir` in `php\php.ini` (absolute), ProgramData ACLs, MySQL init, artisan install, WinSW register, firewall, trust lab CA on
+- [x] 5.3b server: `WinswServiceManager` enter/grant/register set the NT SERVICE ACLs (icacls, SIDs) when each file is
+      created (firstrun runs before / after install only; owner 2026-11-30); links refused; tests. Not run on Windows.
+- [ ] 5.3 `firstrun.ps1`: `extension_dir` in `php\php.ini` (absolute), data dir base ACL (owner Administrators,
+      only SYSTEM + Administrators, children inherit; per-service ACLs are 5.3b), MySQL init, artisan install, WinSW register, firewall, trust lab CA on
       this PC only (THREAT_MODEL entry). Input from env XG_SETUP_PROGRAM_DIR/DATA_DIR/CCC_IP/LAB_SUBNET/LAB_NAME
-      (xephyguard-server.nsi); add firstrun.ps1 to build-exe.sh; take ownership of a data dir a user pre-created.
+      (xephyguard-server.nsi); add firstrun.ps1 to build-exe.sh; take ownership of a data dir a user pre-created;
+      start the 9 services at the end (on an upgrade NSIS stopped them and install skips its done `start` step).
 - [ ] 5.4 Start menu: Dashboard, Start / Stop / Status (doctor).
 - [ ] 5.5 [ASK] Windows 10/11 test with WINDOWS_TEST_CHECKLIST.md; fixes as follow-up commits.
 
