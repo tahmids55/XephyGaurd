@@ -79,16 +79,29 @@ class CommandBus
         return $args;
     }
 
-    /** A pid kill must target a process in the PC's latest process snapshot (same start time when one is given). */
+    /**
+     * A pid kill must target a process in the PC's latest process snapshot (same start time when one is given).
+     * Exception: the agent lists only its top 250 processes, re-sorted by activity every 2 s, so a process the staff
+     * member saw can drop out of a cut-off list. When the latest list is cut off (total_running > listed) and the
+     * kill names the start time, it goes ahead: the agent kills only that exact pid + start time and never a
+     * kill_exempt process (docs/THREAT_MODEL.md). A pid without a start time, or a full list, stays strict.
+     */
     private function requireRunning(Pc $pc, int $pid, ?int $start): void
     {
         $snap = Event::query()->where('pc_id', $pc->id)->where('type', 'process_snapshot')->orderByDesc('seq')->first();
         $list = is_array($snap?->data['list'] ?? null) ? $snap->data['list'] : [];
         foreach ($list as $p) {
-            if (is_array($p) && ($p['pid'] ?? null) === $pid
-                && ($start === null || ! isset($p['start']) || $p['start'] === $start)) {
-                return;
+            if (is_array($p) && ($p['pid'] ?? null) === $pid) {
+                if ($start === null || ! isset($p['start']) || $p['start'] === $start) {
+                    return;
+                }
+                // Listed with another start time: the pid was reused, the process the staff member saw is gone.
+                throw ValidationException::withMessages(['pid' => 'This process has ended (its process id is now used by another program).']);
             }
+        }
+        $total = $snap?->data['total_running'] ?? null;
+        if ($start !== null && is_int($total) && $total > count($list)) {
+            return;
         }
         throw ValidationException::withMessages(['pid' => 'This process is not in the PC\'s latest process list.']);
     }

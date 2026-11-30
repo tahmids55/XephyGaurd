@@ -54,6 +54,26 @@ class KillCommandTest extends TestCase
         $this->assertSame(1, Command::where('type', 'kill')->count());
     }
 
+    public function test_cut_off_snapshot_allows_a_pid_kill_only_with_its_start_time(): void
+    {
+        $this->bootLab();
+        [$pc] = $this->enrolledPc();
+        [$full] = $this->enrolledPc('192.168.10.22', 'PC-02');
+        $this->actingAs($this->user('assistant'));
+        // 286 running, 1 listed: pid 555 fell out of the agent's top-250 list since the staff member saw it.
+        $this->processSnapshot($pc, [['pid' => 77, 'exe' => 'ollama', 'start' => 500]], 1, 286);
+        $this->processSnapshot($full, [['pid' => 77, 'exe' => 'ollama', 'start' => 500]], 1);
+
+        $this->postJson("/pcs/{$pc->id}/kill", ['pid' => 555])->assertStatus(422);                         // no start time
+        $this->postJson("/pcs/{$pc->id}/kill", ['pid' => 77, 'start_time' => 499])->assertStatus(422)      // listed, reused
+            ->assertJsonValidationErrors('pid');
+        $this->postJson("/pcs/{$full->id}/kill", ['pid' => 555, 'start_time' => 42])->assertStatus(422);   // full list: strict
+        $this->assertSame(0, Command::where('type', 'kill')->count());
+
+        $this->postJson("/pcs/{$pc->id}/kill", ['pid' => 555, 'start_time' => 42])->assertOk();
+        $this->assertSame(['pid' => 555, 'start_time' => 42], Command::where('type', 'kill')->sole()->args);
+    }
+
     public function test_every_command_type_has_its_own_argument_rules(): void
     {
         $this->bootLab();
