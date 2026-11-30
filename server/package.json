@@ -27,6 +27,7 @@
         "@codemirror/view": "^6.44.2",
         "alpinejs": "^3.17.5",
         "laravel-echo": "^2.6.3",
+        "monaco-editor": "^0.52.2",
         "pusher-js": "^8.6.0"
     }
 }

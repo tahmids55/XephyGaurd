@@ -36,7 +36,8 @@ $app = Application::configure(basePath: dirname(__DIR__))
         // LMS program text: leading indentation and trailing newlines are part of the value.
         // Editor events carry whitespace-only inserts and an empty document as they are: no trim, no '' -> null.
         $editorEvents = fn (Request $request) => $request->is('lms/attempts/*/events');
-        $middleware->trimStrings(except: ['starter_code', 'stdin', 'expected_stdout', 'code', $editorEvents]);
+        $middleware->trimStrings(except: ['starter_code', 'stdin', 'expected_stdout', 'code',
+            'test_cases.*.stdin', 'test_cases.*.expected_stdout', $editorEvents]);
         $middleware->convertEmptyStringsToNull(except: [$editorEvents]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

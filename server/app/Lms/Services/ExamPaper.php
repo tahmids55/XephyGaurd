@@ -19,7 +19,8 @@ final class ExamPaper
     /** @return Collection<int, Question> each with its `options` relation in the same attempt's order */
     public static function for(Attempt $attempt): Collection
     {
-        $questions = $attempt->exam->questions()->with(['options' => fn ($q) => $q->orderBy('id')])->get();
+        // only questions of the exam's type: an MCQ paper shows no editor, a code playground no options
+        $questions = $attempt->exam->questions()->where('type', $attempt->exam->type)->with(['options' => fn ($q) => $q->orderBy('id')])->get();
         if (! $attempt->exam->shuffle) {
             return $questions;
         }

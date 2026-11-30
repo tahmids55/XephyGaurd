@@ -31,6 +31,12 @@ class ExamFactory extends Factory
         return $this->state(['status' => 'open']);
     }
 
+    /** A code playground exam. */
+    public function code(): static
+    {
+        return $this->state(['type' => 'code']);
+    }
+
     public function closed(): static
     {
         return $this->state(['status' => 'closed']);

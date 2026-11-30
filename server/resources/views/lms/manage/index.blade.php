@@ -6,11 +6,12 @@
   <div class="note warn" role="alert" style="margin:12px 20px"><span>{{ $errors->first() }}</span></div>
   @endif
   <section class="panel"><div class="table-wrap"><table class="tbl">
-    <thead><tr><th>Exam</th><th>Status</th><th>Starts</th><th>Minutes</th><th>Questions</th><th>Entered</th><th>Submitted</th></tr></thead>
+    <thead><tr><th>Exam</th><th>Type</th><th>Status</th><th>Starts</th><th>Minutes</th><th>Questions</th><th>Entered</th><th>Submitted</th></tr></thead>
     <tbody>
       @forelse ($exams as $exam)
       <tr>
         <td class="name"><a href="{{ route('lms.exams.show', $exam) }}">{{ $exam->title }}</a></td>
+        <td class="nw">{{ $exam->isCode() ? 'Code playground' : 'MCQ' }}</td>
         <td><span class="chip {{ ['draft' => 'plain', 'open' => 'ok', 'closed' => 'info'][$exam->status] ?? 'plain' }}">{{ ucfirst($exam->status) }}</span></td>
         <td class="nw">{{ $exam->starts_at?->copy()->setTimezone($tz)->format('Y-m-d H:i') ?? 'When opened' }}</td>
         <td class="num">{{ $exam->duration_min }}</td>
@@ -19,7 +20,7 @@
         <td class="num">{{ $exam->submitted_count }}</td>
       </tr>
       @empty
-      <tr><td colspan="7" class="muted" style="padding:18px 16px">No exams yet. Create one below.</td></tr>
+      <tr><td colspan="8" class="muted" style="padding:18px 16px">No exams yet. Create one below.</td></tr>
       @endforelse
     </tbody>
   </table></div>

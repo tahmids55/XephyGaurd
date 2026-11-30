@@ -38,7 +38,7 @@ class LmsCodeRunTest extends TestCase
         // without an admin every web request goes to the setup wizard
         User::create(['name' => 'Owner', 'email' => 'owner@lab.test', 'password' => 'correct-horse-battery', 'role' => 'admin']);
         Student::create(['student_number' => '2007001', 'name' => 'Test Student', 'login' => 's2007001']);
-        $this->exam = Exam::factory()->open()->pin('482913')->create(['duration_min' => 30]);
+        $this->exam = Exam::factory()->code()->open()->pin('482913')->create(['duration_min' => 30]);
         $this->question = Question::factory()->code('python')->create(['exam_id' => $this->exam->id]);
     }
 
@@ -81,7 +81,7 @@ class LmsCodeRunTest extends TestCase
         $attempt = $this->enter();
 
         $this->runCode($attempt, "    x = 1\nprint(x + 2)\n", " 1 2\n")->assertOk()->assertExactJson([
-            'run_id' => Run::query()->sole()->id, 'status' => 'ok', 'stdout' => "3\n", 'stderr' => '', 'exit_code' => 0,
+            'run_id' => Run::query()->sole()->id, 'language' => 'python', 'status' => 'ok', 'stdout' => "3\n", 'stderr' => '', 'exit_code' => 0,
             'time_ms' => 34, 'truncated' => false, 'remaining_s' => 1800,
         ]);
 
