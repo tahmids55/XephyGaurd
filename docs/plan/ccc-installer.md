@@ -90,7 +90,8 @@ Gateway mode is not offered (code stays, untouched). The Docker `install.sh` pat
       start the 9 services at the end (on an upgrade NSIS stopped them and install skips its done `start` step).
       Done 2026-11-30: written, test.sh + bash -n pass; never run (no PowerShell here). Doctor is not run by it (as the
       Linux wrapper); 5.4 adds Status.
-- [ ] 5.4 Start menu: Dashboard, Start / Stop / Status (doctor).
+- [x] 5.4 Start menu: Dashboard, Start / Stop / Status (doctor). `xephyguard-server.ps1 start|stop|status [-Pause]`
+      (asks for admin rights through UAC itself); test.sh + bash -n pass; not compiled, never run on Windows.
 - [ ] 5.5 [ASK] Windows 10/11 test with WINDOWS_TEST_CHECKLIST.md; fixes as follow-up commits.
 
 ### Phase 6: backup, import, docs (Sonnet; Opus for 6.1-6.2)

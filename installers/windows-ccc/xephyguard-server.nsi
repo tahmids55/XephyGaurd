@@ -84,6 +84,11 @@ Page custom LabPage LabPageLeave
   Pop $R9
 !macroend
 
+!macro ControlShortcut NAME ACTION
+  CreateShortcut "$SMPROGRAMS\XephyGuard Server\${NAME}.lnk" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" \
+    '-NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\xephyguard-server.ps1" ${ACTION} -Pause'
+!macroend
+
 Function .onInit
   ${If} ${Silent}
     Abort   ; no silent mode: lab IP and name are asked on a page
@@ -236,6 +241,14 @@ Section "XephyGuard Server" SecMain
   WriteRegDWORD HKLM "${UNINST_KEY}" "NoRepair" 1
   CreateDirectory "$SMPROGRAMS\XephyGuard Server"
   CreateShortcut "$SMPROGRAMS\XephyGuard Server\Uninstall XephyGuard Server.lnk" "$INSTDIR\uninstall.exe"
+  ; Start / Stop / Status run xephyguard-server.ps1, which asks for administrator rights itself (plan step 5.4).
+  ; No file-system redirection: the shortcuts must name the 64-bit powershell.exe, not SysWOW64.
+  WriteINIStr "$SMPROGRAMS\XephyGuard Server\XephyGuard Dashboard.url" "InternetShortcut" "URL" "https://127.0.0.1/"
+  ${DisableX64FSRedirection}
+  !insertmacro ControlShortcut "Start XephyGuard Server" "start"
+  !insertmacro ControlShortcut "Stop XephyGuard Server" "stop"
+  !insertmacro ControlShortcut "XephyGuard Server Status" "status"
+  ${EnableX64FSRedirection}
 
   DetailPrint "Installing the Visual C++ runtime (PHP and MySQL need it)..."
   ExecWait '"$INSTDIR\redist\vc_redist.x64.exe" /install /quiet /norestart' $0
@@ -299,6 +312,7 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\winsw"
   RMDir /r "$INSTDIR\redist"
   Delete "$INSTDIR\firstrun.ps1"
+  Delete "$INSTDIR\xephyguard-server.ps1"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   RMDir /r "$SMPROGRAMS\XephyGuard Server"

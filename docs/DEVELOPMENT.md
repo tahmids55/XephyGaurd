@@ -90,6 +90,8 @@ For tests, point `--data-dir` at a temp dir with a pre-seeded `.env` (`DB_CONNEC
 - `.exe`: `makensis -DVERSION=<version> installers/windows-ccc/xephyguard-server.nsi` after build-exe.sh
   (`-DSTAGE_DIR=` for another staged folder) → `XephyGuard-Server-Setup-<version>.exe`. Not compiled yet.
   The .exe then runs `firstrun.ps1` (elevated, input only in `XG_SETUP_*` environment variables; re-run safe).
+  On the CCC PC: `powershell -File "C:\Program Files\XephyGuard Server\xephyguard-server.ps1" start|stop|status`
+  (the Start menu shortcuts run the same).
 
 ## Conventions
 * Nothing about detections is hard-coded in the agent: rules are data (`data/signatures`), compiled
