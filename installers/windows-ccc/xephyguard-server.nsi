@@ -87,6 +87,15 @@ Page custom LabPage LabPageLeave
   Pop $R9
 !macroend
 
+; sc.exe stop returns at once, but MySQL may take up to its 120 s stop timeout, and its files (mysql\bin\*.dll) stay
+; locked until then: "Error opening file for writing". Stop-Service waits until every service has stopped. Fixed text.
+!macro StopServicesAndWait
+  !insertmacro ForEachService "stop"
+  nsExec::ExecToLog 'powershell.exe -NoProfile -NonInteractive -Command "Get-Service -Name xephyguard-* -ErrorAction SilentlyContinue | Stop-Service -Force -ErrorAction SilentlyContinue"'
+  Pop $R9
+  Sleep 2000
+!macroend
+
 !macro ControlShortcut NAME ACTION
   CreateShortcut "$SMPROGRAMS\XephyGuard Server\${NAME}.lnk" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" \
     '-NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\xephyguard-server.ps1" ${ACTION} -Pause'
@@ -230,8 +239,7 @@ FunctionEnd
 
 Section "XephyGuard Server" SecMain
   DetailPrint "Stopping XephyGuard Server services (upgrade)..."
-  !insertmacro ForEachService "stop"
-  Sleep 3000
+  !insertmacro StopServicesAndWait
 
   SetOutPath "$INSTDIR"
   File /r "${STAGE_DIR}\*.*"
@@ -300,8 +308,7 @@ SectionEnd
 Section "Uninstall"
   SetRegView 64
   SetShellVarContext all
-  !insertmacro ForEachService "stop"
-  Sleep 3000
+  !insertmacro StopServicesAndWait
   !insertmacro ForEachService "delete"
   ; Only the folders build-exe.sh stages: the user may have chosen a folder with other files in it.
   RMDir /r "$INSTDIR\server"
