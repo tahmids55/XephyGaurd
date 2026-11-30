@@ -11,7 +11,7 @@
   'userName' => auth()->user()->name,
 ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) !!}</script>
 <div class="doc" x-data="sharePage">
-  <div class="optbar"><span class="otitle">Shared clipboard</span><span class="osub">Send text, commands or links to every PC in one step.</span><span class="grow"></span></div><div class="canvas narrow">
+  <div class="optbar"><span class="otitle">Shared clipboard</span><span class="osub">Lab PCs read it (read only, without your name) at /shared. Do not share passwords or answers.</span><span class="grow"></span></div><div class="canvas narrow">
   
   <section class="panel" style="border-radius:0">
     <div class="panel-head"><h2 class="h2">New share</h2><span class="small muted" x-text="'Last: ' + last"></span></div>
