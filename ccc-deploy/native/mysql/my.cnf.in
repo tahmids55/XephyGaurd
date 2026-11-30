@@ -8,11 +8,11 @@
 # `socket` only names a pipe on Windows (named pipes and shared memory stay off there).
 
 [mysqld]
-basedir=@@MYSQL_DIR@@
-datadir=@@DATA_DIR@@/mysql
-socket=@@DATA_DIR@@/mysql/mysqld.sock
-pid-file=@@DATA_DIR@@/mysql/mysqld.pid
-log-error=@@DATA_DIR@@/logs/mysql-error.log
+basedir="@@MYSQL_DIR@@"
+datadir="@@DATA_DIR@@/mysql"
+socket="@@DATA_DIR@@/mysql/mysqld.sock"
+pid-file="@@DATA_DIR@@/mysql/mysqld.pid"
+log-error="@@DATA_DIR@@/logs/mysql-error.log"
 bind-address=127.0.0.1
 port=3306
 mysqlx=OFF
@@ -25,4 +25,4 @@ collation-server=utf8mb4_0900_ai_ci
 innodb_buffer_pool_size=512M
 
 [client]
-socket=@@DATA_DIR@@/mysql/mysqld.sock
+socket="@@DATA_DIR@@/mysql/mysqld.sock"

@@ -9,7 +9,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
 CACHE=${XG_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/xephyguard-deb}
 [[ $VERSION =~ ^[0-9][0-9A-Za-z.+~]*$ ]] || { echo "bad version: $VERSION" >&2; exit 2; }
-for t in git composer npm curl dpkg-deb sha256sum xz python3.12; do
+for t in git composer npm curl dpkg-deb sha256sum xz python3.12 go; do
     command -v "$t" >/dev/null || { echo "missing build tool: $t" >&2; exit 1; }
 done
 # shellcheck source=pins.env
@@ -64,6 +64,13 @@ rm -rf "${SITE:?}/bin"   # console scripts point at the build machine; services 
 printf 'home = /usr/bin\ninclude-system-site-packages = false\nversion = 3.12\n' > "$P/venv/pyvenv.cfg"
 ln -s /usr/bin/python3.12 "$P/venv/bin/python"
 python3.12 -I -m compileall -q -s "$ROOT" -p / "$SITE" "$P/analysis" "$P/proxy" "$P/services"
+
+echo "== screen gateway (Go $GO_VERSION, tracked sources only; DECISIONS #37)"
+mkdir -p "$WORK/gw" "$P/screen"
+git -C "$REPO" ls-files -z -- xephyguard-screen/gateway | tar -C "$REPO" --null --no-recursion -T - -cf - | tar -C "$WORK/gw" -xf -
+GOTOOLCHAIN=go$GO_VERSION GOFLAGS=-mod=readonly CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+    go -C "$WORK/gw/xephyguard-screen/gateway" build -trimpath -ldflags="-s -w" -o "$P/screen/xephyguard-screen-gateway" .
+chmod 0755 "$P/screen/xephyguard-screen-gateway"
 
 echo "== package"
 install -m 0755 "$HERE/xephyguard-server" "$ROOT/usr/bin/xephyguard-server"

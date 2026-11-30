@@ -16,12 +16,15 @@ interface ServiceManager
      */
     public function register(array $files): array;
 
-    /** Lets the service account enter the data folder without owning it (Linux group, 0750; Windows: plan 5.3). */
+    /** Lets the service account enter the data folder without owning it (Linux group, 0750; Windows ACLs). */
     public function enter(string $dataDir): void;
 
-    /** @param  list<string>  $paths  data folders / files the services must own (Linux chown; Windows ACLs: plan 5.3) */
+    /** @param  list<string>  $paths  data folders / files the services must own (Linux chown; Windows per-service ACLs) */
     public function grant(array $paths): void;
 
     /** @param  list<string>  $ids  start the services; already running or failed earlier is fine */
     public function start(array $ids): void;
+
+    /** @param  list<string>  $ids  restart running services (e.g. the proxy after a new interception CA) */
+    public function restart(array $ids): void;
 }

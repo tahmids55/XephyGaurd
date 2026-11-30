@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- XephyGuard native CCC (Windows, WinSW 2.x), rendered by xephyguard:install; placeholders: ccc-deploy/native/README.md.
+     Logon account: NT SERVICE\xephyguard-screen (set by the installer), never LocalSystem. -->
+<service>
+  <id>xephyguard-screen</id>
+  <name>XephyGuard CCC: screen gateway</name>
+  <description>Screen viewing relay on 127.0.0.1:8082 (nginx /screen-gw/)</description>
+  <executable>@@SCREEN_GATEWAY@@</executable>
+  <!-- Flags, not env: the bind cannot be widened. nginx on this host passes the verified agent certificate. -->
+  <arguments>-addr 127.0.0.1:8082 -trusted-proxy 127.0.0.1</arguments>
+  <!-- Secrets: viewer token key and the bearer for the agent-to-PC lookup. ACL like the analysis XML. -->
+  <env name="SCREEN_GATEWAY_SECRET" value="@@SCREEN_SECRET@@"/>
+  <env name="SCREEN_GATEWAY_INTERNAL_TOKEN" value="@@INTERNAL_TOKEN@@"/>
+  <startmode>Automatic</startmode>
+  <onfailure action="restart" delay="2 sec"/>
+  <resetfailure>1 hour</resetfailure>
+  <stoptimeout>15 sec</stoptimeout>
+  <logpath>@@DATA_DIR@@/logs</logpath>
+  <log mode="roll-by-size"><sizeThreshold>10240</sizeThreshold><keepFiles>5</keepFiles></log>
+</service>

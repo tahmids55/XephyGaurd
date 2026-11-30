@@ -6,7 +6,7 @@
   <name>XephyGuard CCC: MySQL 8.4</name>
   <description>MySQL 8.4 on 127.0.0.1:3306</description>
   <executable>@@MYSQL_DIR@@/bin/mysqld.exe</executable>
-  <arguments>--defaults-file=@@DATA_DIR@@/mysql.cnf</arguments>
+  <arguments>"--defaults-file=@@DATA_DIR@@/mysql.cnf"</arguments>
   <startmode>Automatic</startmode>
   <onfailure action="restart" delay="2 sec"/>
   <resetfailure>1 hour</resetfailure>

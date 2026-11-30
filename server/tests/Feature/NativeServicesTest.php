@@ -17,7 +17,8 @@ class NativeServicesTest extends TestCase
     private string $dir;
 
     private array $env = ['DB_USERNAME' => 'xephyguard', 'DB_PASSWORD' => 'ab12', 'DB_DATABASE' => 'xephyguard',
-        'XG_INTERNAL_TOKEN' => 'cd34', 'XG_ANALYSIS_TOKEN' => 'ef56', 'XG_CCC_IP' => '192.168.10.1', 'XG_LAB_NAME' => 'CSE Lab 3'];
+        'XG_INTERNAL_TOKEN' => 'cd34', 'XG_ANALYSIS_TOKEN' => 'ef56', 'XG_CCC_IP' => '192.168.10.1', 'XG_LAB_NAME' => 'CSE Lab 3',
+        'SCREEN_GATEWAY_SECRET' => 'gw78'];
 
     protected function setUp(): void
     {
@@ -51,6 +52,36 @@ class NativeServicesTest extends TestCase
         $this->assertThrows(fn () => NativeTemplates::render('@@LAB_NAME@@', ['LAB_NAME' => 'CSE Lab']), InvalidArgumentException::class);
     }
 
+    public function test_render_allows_a_space_only_where_the_template_keeps_it_one_token(): void
+    {
+        $p = ['P' => 'C:/Program Files/X'];
+        $this->assertSame('root "C:/Program Files/X/public";', NativeTemplates::render('root "@@P@@/public";', $p));
+        $this->assertSame("# in C:/Program Files/X\nx", NativeTemplates::render("# in @@P@@\nx", $p));
+        $this->assertSame('<executable>C:/Program Files/X</executable>', NativeTemplates::render('<executable>@@P@@</executable>', $p, true));
+        $this->assertSame('<arguments>-p "C:/Program Files/X/"</arguments>', NativeTemplates::render('<arguments>-p "@@P@@/"</arguments>', $p, true));
+        foreach (['root @@P@@/public;', "\"a\"\nroot @@P@@;", 'x "a" @@P@@'] as $t) {
+            $this->assertThrows(fn () => NativeTemplates::render($t, $p), InvalidArgumentException::class, 'does not quote');
+        }
+        foreach (['<arguments>-p @@P@@</arguments>', '<stoparguments>-s @@P@@</stoparguments>'] as $t) {
+            $this->assertThrows(fn () => NativeTemplates::render($t, $p, true), InvalidArgumentException::class, 'does not quote');
+        }
+    }
+
+    public function test_windows_default_folders_with_spaces_render_every_template(): void
+    {
+        Process::fake(["*'query'*" => Process::result(exitCode: 1060), '*' => Process::result()]);
+        touch($this->dir.'/WinSW-x64.exe');
+        $data = $this->dir.'/Program Data/XephyGuard Server';
+        $v = NativeTemplates::values('winsw', 'C:\\Program Files\\XephyGuard Server', $data, $this->env);
+        NativeTemplates::install(new WinswServiceManager($this->dir.'/WinSW-x64.exe', "$data/services"), $this->root(), $v);
+
+        $nginx = simplexml_load_file("$data/services/xephyguard-nginx.xml");
+        $this->assertSame('C:/Program Files/XephyGuard Server/nginx/nginx.exe', (string) $nginx->executable);
+        $this->assertSame("-p \"$data/\" -c \"$data/nginx/nginx.conf\"", (string) $nginx->arguments);
+        $this->assertStringContainsString("datadir=\"$data/mysql\"\n", (string) file_get_contents("$data/mysql.cnf"));
+        $this->assertStringContainsString("ssl_client_certificate \"$data/ca/ca.crt\";", (string) file_get_contents("$data/nginx/nginx.conf"));
+    }
+
     public function test_linux_renders_configs_units_and_enables_nine_services(): void
     {
         Process::fake();
@@ -58,9 +89,9 @@ class NativeServicesTest extends TestCase
         $v = NativeTemplates::values('systemd', '/opt/xephyguard', $data, $this->env);
         $msg = NativeTemplates::install(new SystemdServiceManager($this->dir.'/units'), $this->root(), $v);
 
-        $this->assertSame('registered and enabled 9 services (not started)', $msg);
+        $this->assertSame('registered and enabled 10 services (not started)', $msg);
         $units = glob($this->dir.'/units/xephyguard-*.service');
-        $this->assertCount(9, $units);
+        $this->assertCount(10, $units);
         $this->assertFileExists($this->dir.'/units/xephyguard-.service.d/hardening.conf');
         foreach ([...$units, "$data/nginx/nginx.conf", "$data/nginx/xg-php.conf", "$data/mysql.cnf", "$data/php/php-fpm.conf"] as $f) {
             $this->assertStringNotContainsString('@@', (string) file_get_contents($f), $f);
@@ -76,7 +107,16 @@ class NativeServicesTest extends TestCase
         $this->assertStringContainsString("EnvironmentFile=$data/proxy.env\n",
             (string) file_get_contents($this->dir.'/units/xephyguard-proxy.service'));
         Process::assertRan(fn ($p) => $p->command === ['systemctl', 'daemon-reload']);
-        Process::assertRan(fn ($p) => array_slice($p->command, 0, 3) === ['systemctl', 'enable', '--quiet'] && count($p->command) === 12);
+        // the screen gateway gets only its own key and the internal bearer (DECISIONS #37), never .env
+        $this->assertSame("SCREEN_GATEWAY_SECRET=gw78\nSCREEN_GATEWAY_INTERNAL_TOKEN=cd34\n", file_get_contents("$data/screen.env"));
+        $this->assertSame('0600', substr(sprintf('%o', fileperms("$data/screen.env")), -4));
+        $screen = (string) file_get_contents($this->dir.'/units/xephyguard-screen.service');
+        $this->assertStringContainsString("ExecStart=/opt/xephyguard/screen/xephyguard-screen-gateway -addr 127.0.0.1:8082 -trusted-proxy 127.0.0.1\n", $screen);
+        $this->assertStringContainsString("InaccessiblePaths=-$data/.env -$data/ca/ca.key\n", $screen);
+        $nginx = (string) file_get_contents("$data/nginx/nginx.conf");
+        $this->assertStringContainsString('proxy_pass http://127.0.0.1:8082/screen-gw/view;', $nginx);
+        $this->assertStringContainsString('proxy_pass http://127.0.0.1:8082/screen-gw/agent;', $nginx);
+        Process::assertRan(fn ($p) => array_slice($p->command, 0, 3) === ['systemctl', 'enable', '--quiet'] && count($p->command) === 13);
     }
 
     public function test_windows_copies_winsw_installs_missing_services_as_virtual_accounts(): void
@@ -87,7 +127,11 @@ class NativeServicesTest extends TestCase
         $v = NativeTemplates::values('winsw', 'C:\\XephyGuard', $data, $this->env);
         NativeTemplates::install(new WinswServiceManager($this->dir.'/WinSW-x64.exe', "$data/services"), $this->root(), $v);
 
-        $this->assertCount(9, glob("$data/services/xephyguard-*.exe"));
+        $this->assertCount(10, glob("$data/services/xephyguard-*.exe"));
+        $gw = simplexml_load_file("$data/services/xephyguard-screen.xml");
+        $this->assertSame('C:/XephyGuard/screen/xephyguard-screen-gateway.exe', (string) $gw->executable);
+        $this->assertSame('gw78', (string) $gw->xpath('env[@name="SCREEN_GATEWAY_SECRET"]')[0]['value']);
+        $this->assertFileDoesNotExist("$data/screen.env");
         $xml = simplexml_load_file("$data/services/xephyguard-discovery.xml");
         $this->assertSame('C:/XephyGuard/python/python.exe', (string) $xml->executable);
         $this->assertSame('CSE Lab 3', (string) $xml->xpath('env[@name="XG_LAB_NAME"]')[0]['value']);
@@ -136,6 +180,79 @@ class NativeServicesTest extends TestCase
         unlink($this->dir.'/mysql/mysql.ibd');
         touch($this->dir.'/mysql/stray');
         $this->assertThrows(fn () => NativeRuntime::mysql($m, $v, $env, fn () => true), \RuntimeException::class, 'not empty');
+    }
+
+    private function win(string $path): string
+    {
+        return str_replace('/', '\\', $path);
+    }
+
+    /** Every header the Docker nginx sets on a mTLS agent location, the native template sets too (Reverb needs Origin). */
+    public function test_native_agent_locations_set_every_docker_proxy_header(): void
+    {
+        $docker = (string) file_get_contents(dirname(base_path()).'/ccc-deploy/nginx/xephyguard.conf');
+        $native = (string) file_get_contents($this->root().'/nginx/nginx.conf.in');
+        $agentBlock = function (string $conf, string $loc): string {
+            preg_match_all('/location '.preg_quote($loc, '/').' \{(.*?)\n\s*\}/s', $conf, $m);
+            $hits = array_values(array_filter($m[1], fn ($b) => str_contains($b, '$ssl_client_verify != SUCCESS')));
+            $this->assertCount(1, $hits, "one mTLS $loc block");
+
+            return $hits[0];
+        };
+        foreach (['^~ /app/', '= /screen-gw/agent'] as $loc) {
+            preg_match_all('/proxy_set_header \S+ [^;]+;/', $agentBlock($docker, $loc), $want);
+            $this->assertNotEmpty($want[0]);
+            foreach ($want[0] as $line) {
+                $this->assertStringContainsString($line, $agentBlock($native, $loc), "native $loc misses: $line");
+            }
+        }
+    }
+
+    public function test_windows_service_sid_matches_the_known_trustedinstaller_sid(): void
+    {
+        $this->assertSame('S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464', WinswServiceManager::sid('TrustedInstaller'));
+    }
+
+    public function test_windows_acls_give_each_service_only_its_files_and_keep_ca_key_from_nginx(): void
+    {
+        Process::fake();
+        $d = $this->dir;
+        $sid = fn (string $id, string $r) => '*'.WinswServiceManager::sid("xephyguard-$id").":$r";
+        foreach (['ca', 'mitmproxy', 'logs', 'services'] as $sub) {
+            mkdir("$d/$sub");
+        }
+        foreach (['.env', 'mysql.cnf', 'ca/ca.crt', 'ca/ca.key', 'ca/server.crt', 'ca/server.key', 'services/xephyguard-analysis.exe'] as $f) {
+            touch("$d/$f");
+        }
+        $m = new WinswServiceManager("$d/services/xephyguard-analysis.exe", "$d/services");
+        $m->enter($d);
+        $m->grant(["$d/ca", "$d/mitmproxy", "$d/logs"]);
+        $m->register(['xephyguard-analysis.xml' => '<service/>']);
+
+        $laravel = array_map(fn ($id) => $sid($id, '(OI)(CI)(M)'), ['php', 'reverb', 'queue', 'scheduler']);
+        $ran = fn (array $cmd) => Process::assertRan(fn ($p) => $p->command === $cmd);
+        $ran(['icacls', $this->win("$d/ca"), '/grant:r', ...$laravel, '/Q']);
+        $ran(['icacls', $this->win("$d/ca/ca.crt"), '/grant:r', $sid('nginx', '(R)'), $sid('discovery', '(R)'), '/Q']);
+        $ran(['icacls', $this->win("$d/ca/server.key"), '/grant:r', $sid('nginx', '(R)'), '/Q']);
+        $ran(['icacls', $this->win("$d/mitmproxy"), '/grant:r', $sid('proxy', '(OI)(CI)(M)'), '/Q']);
+        $ran(['icacls', $this->win("$d/.env"), '/grant:r', ...array_map(fn ($id) => $sid($id, '(R)'), ['php', 'reverb', 'queue', 'scheduler']), '/Q']);
+        $ran(['icacls', $this->win("$d/mysql.cnf"), '/grant:r', $sid('mysql', '(R)'), '/Q']);
+        $ran(['icacls', $this->win("$d/services/xephyguard-analysis.xml"), '/grant:r', $sid('analysis', '(RX)'), '/Q']);
+        Process::assertRan(fn ($p) => $p->command[0] === 'icacls' && $p->command[1] === $this->win("$d/logs") && count($p->command) === 14);
+        Process::assertRan(fn ($p) => $p->command[1] === $this->win($d) && count($p->command) === 14 && $p->command[3] === $sid('php', '(RX)'));
+        Process::assertNotRan(fn ($p) => $p->command[1] === $this->win("$d/ca/ca.key"));
+    }
+
+    public function test_windows_acls_refuse_links_and_unknown_folders(): void
+    {
+        Process::fake();
+        mkdir($this->dir.'/logs');
+        symlink('/', $this->dir.'/logs/sys');
+        $m = new WinswServiceManager($this->dir.'/WinSW-x64.exe', $this->dir.'/services');
+        $this->assertThrows(fn () => $m->grant([$this->dir.'/logs']), \RuntimeException::class, 'is a link');
+        mkdir($this->dir.'/other');
+        $this->assertThrows(fn () => $m->grant([$this->dir.'/other']), InvalidArgumentException::class, 'No Windows ACL rule');
+        Process::assertNothingRan();
     }
 
     public function test_windows_start_accepts_already_running_and_fails_otherwise(): void

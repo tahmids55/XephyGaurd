@@ -9,7 +9,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Concerns\BuildsLab;
 use Tests\TestCase;
 
-/** F102 / S-8: the shared clipboard is instructor-only and labelled with the real user name. */
+/** F102 / S-8: only instructors write the shared clipboard (labelled with their name); lab PCs read it at /shared without the name. */
 class ShareAccessTest extends TestCase
 {
     use BuildsLab, RefreshDatabase;
@@ -25,6 +25,39 @@ class ShareAccessTest extends TestCase
         $this->postJson('/share', ['text' => 'from a lab seat'])->assertUnauthorized();
 
         $this->assertSame('secret answer', Setting::get('shared_clipboard'));
+    }
+
+    public function test_lab_pcs_read_the_shared_text_without_the_name_and_cannot_write(): void
+    {
+        $this->bootLab();
+        $user = $this->user('instructor');
+        $user->forceFill(['name' => 'Dr. Rahman'])->save();
+        $this->actingAs($user)->postJson('/share', ['text' => 'first link'])->assertOk();
+        $this->postJson('/share', ['text' => 'cd ~/lab3 && make'])->assertOk();
+        auth()->logout();
+
+        $raw = $this->getJson('/shared/raw')->assertOk()->json();
+        $this->assertSame('cd ~/lab3 && make', $raw['text']);
+        $this->assertSame(['first link'], array_column($raw['earlier'], 'v'));
+        $this->assertStringNotContainsString('Rahman', json_encode($raw));
+        $page = $this->get('/shared')->assertOk()->assertSee('cd ~/lab3 &amp;&amp; make', false)->assertSee('first link')->getContent();
+        $this->assertStringNotContainsString('Rahman', $page);
+
+        $this->post('/shared', ['text' => 'from a lab seat'])->assertStatus(405);
+        $this->postJson('/share', ['text' => 'from a lab seat'])->assertUnauthorized();
+        $this->assertSame('cd ~/lab3 && make', Setting::get('shared_clipboard'));
+    }
+
+    public function test_cleared_text_keeps_every_earlier_share(): void
+    {
+        $this->bootLab();
+        $this->actingAs($this->user('instructor'))->postJson('/share', ['text' => 'old'])->assertOk();
+        $this->postJson('/share', ['text' => ''])->assertOk();
+
+        $raw = $this->getJson('/shared/raw')->assertOk()->json();
+        $this->assertSame('', $raw['text']);
+        $this->assertSame(['old'], array_column($raw['earlier'], 'v'));
+        $this->get('/shared')->assertOk()->assertSee('Nothing shared yet');
     }
 
     public function test_assistant_is_forbidden(): void

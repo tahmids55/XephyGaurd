@@ -47,4 +47,9 @@ final class SystemdServiceManager implements ServiceManager
         Process::timeout(60)->run(['systemctl', 'reset-failed', ...$ids]);
         NativeTemplates::run(['systemctl', 'start', ...$ids]);
     }
+
+    public function restart(array $ids): void
+    {
+        NativeTemplates::run(['systemctl', 'restart', ...$ids]);
+    }
 }

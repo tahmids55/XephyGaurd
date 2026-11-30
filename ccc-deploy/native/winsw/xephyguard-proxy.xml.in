@@ -6,7 +6,7 @@
   <name>XephyGuard CCC: proxy</name>
   <description>mitmproxy regular on 0.0.0.0:8080 + policy generator</description>
   <executable>@@PYTHON@@</executable>
-  <arguments>-m xg_netpolicy.launcher --data-dir=@@DATA_DIR@@</arguments>
+  <arguments>-m xg_netpolicy.launcher "--data-dir=@@DATA_DIR@@"</arguments>
   <env name="XG_NETWORK_MODE" value="proxy_only"/>
   <!-- Secret: the bearer for /api/internal/net-events (the Windows proxy.env). ACL like the analysis XML. -->
   <env name="XG_INTERNAL_TOKEN" value="@@INTERNAL_TOKEN@@"/>

@@ -81,6 +81,23 @@ class HealthChecks
             });
         }
 
+        // Docker: `xephyguard-ccc doctor` checks the proxy container's bundle. Native: the same data folder (DECISIONS #33).
+        if (config('xephyguard.native')) {
+            $add('Proxy interception CA', 'Run the setup again (sudo xephyguard-server setup); it gives the proxy its own CA', 'error', function () {
+                $ca = CertificateAuthority::fromConfig();
+                $mitm = dirname($ca->dir()).'/mitmproxy/mitmproxy-ca-cert.pem';
+                if (! $ca->exists()) {
+                    return [true, 'No CA yet'];
+                }
+                if ($ca->isLabRootCert($mitm)) {
+                    return [false, 'The proxy holds the lab root CA key'];
+                }
+                $ok = $ca->interceptionCertPem() !== null && $ca->interceptionCertPem() === @file_get_contents($mitm);
+
+                return [$ok, $ok ? 'Proxy signs with its own interception CA, not the lab root' : "Missing or not published: $mitm"];
+            });
+        }
+
         $add('Detection signatures', 'Open Signatures and press "Publish", or run php artisan xephyguard:signatures:publish', 'error', function () {
             $sig = SignatureVersion::active();
 
