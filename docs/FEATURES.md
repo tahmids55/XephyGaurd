@@ -1365,7 +1365,7 @@ Defined in `server/routes/console.php`.
   addresses with their subnet, or typed; lab name), vc_redist, preflight (first install), then `firstrun.ps1` (5.3)
   with input only in environment variables; program dir `Program Files\XephyGuard Server`, data dir
   `ProgramData\XephyGuard Server`; uninstaller stops and deletes the 9 services, removes only staged folders, keeps
-  data. Not compiled (no makensis here), never run on Windows. `installers/windows-ccc/firstrun.ps1` (5.3, staged by
+  data. Compiles with NSIS 3.09 to `dist/XephyGuard-Server-Setup-<ver>.exe` (143 MB, unsigned); never run on Windows. `installers/windows-ccc/firstrun.ps1` (5.3, staged by
   build-exe.sh): absolute `extension_dir`, data folder created with only SYSTEM + Administrators (an empty folder
   someone else made is replaced, a full one refused, links refused), `xephyguard:install`, firewall rules for
   80/443/8443/8080 + UDP 47474 from the lab subnet only (warns if the firewall is off), lab CA trusted in this PC's
