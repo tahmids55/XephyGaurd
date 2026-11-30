@@ -30,7 +30,7 @@ ${StrLoc}
 
 
 Name "XephyGuard Server ${VERSION}"
-OutFile "XephyGuard-Server-Setup-${VERSION}.exe"
+OutFile "..\..\dist\XephyGuard-Server-Setup-${VERSION}.exe"   ; dist/ is gitignored
 InstallDir "$PROGRAMFILES64\XephyGuard Server"
 RequestExecutionLevel admin
 ShowInstDetails show
@@ -42,6 +42,7 @@ VIAddVersionKey "CompanyName" "Xerophyte Labs"
 VIAddVersionKey "FileDescription" "XephyGuard Server (CCC) Setup"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
+VIAddVersionKey "LegalCopyright" "Xerophyte Labs"
 
 Var DATADIR
 Var CCCIP
@@ -181,7 +182,7 @@ Function LabPage
   Pop $0
   ${NSD_CreateText} 0 64u 100% 12u "$LABNAME"
   Pop $Hwnd_NAME
-  ${NSD_LimitText} $Hwnd_NAME 64
+  ${NSD_Edit_SetTextLimit} $Hwnd_NAME 64
   nsDialogs::Show
 FunctionEnd
 
@@ -212,9 +213,11 @@ Function LabPageLeave
     MessageBox MB_ICONEXCLAMATION "Enter a lab name."
     Abort
   ${EndIf}
+  ; In a variable: the ' and ` in the list would end the string inside the StrLoc macro.
+  StrCpy $5 "!$\"#$$%&'*+,/:;<=>?@[\]^`{|}~$\t"
   ${For} $1 0 $0
     StrCpy $2 $LABNAME 1 $1
-    ${StrLoc} $3 "!$\"#$$%&'*+,/:;<=>?@[\]^`{|}~$\t" "$2" ">"
+    ${StrLoc} $3 "$5" "$2" ">"
     ${If} $2 != ""
     ${AndIf} $3 != ""
       MessageBox MB_ICONEXCLAMATION "Lab name: use letters, digits, spaces or . _ ( ) - only."

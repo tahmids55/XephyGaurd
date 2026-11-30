@@ -76,7 +76,8 @@ Gateway mode is not offered (code stays, untouched). The Docker `install.sh` pat
       staging (win_amd64 wheels, embeddable `._pth`). Approved 2026-11-30. Python is 3.13.17 (3.12 has no Windows
       builds after 3.12.10); staged 613 MB on Linux, never run on Windows.
 - [x] 5.2 NSIS script: pages (folder, lab IP from list, lab name), preflight, files, vc_redist, shortcuts, uninstaller.
-      Data dir `ProgramData\XephyGuard Server` (owner 2026-11-30). Not compiled (no makensis), never run on Windows.
+      Data dir `ProgramData\XephyGuard Server` (owner 2026-11-30). Compiles with NSIS 3.09 (2026-11-30, after 2 fixes:
+      `NSD_Edit_SetTextLimit`, lab-name character list in a variable); never run on Windows.
       Open: on Linux the agent's state dir and the CCC data dir are both /var/lib/xephyguard.
 - [x] 5.3a server + ccc-deploy/native: template paths may contain spaces where quoted (the NSIS defaults `Program Files\
       XephyGuard Server`, `ProgramData\XephyGuard Server` were refused; owner chose this fix 2026-11-30); tests.
@@ -91,7 +92,7 @@ Gateway mode is not offered (code stays, untouched). The Docker `install.sh` pat
       Done 2026-11-30: written, test.sh + bash -n pass; never run (no PowerShell here). Doctor is not run by it (as the
       Linux wrapper); 5.4 adds Status.
 - [x] 5.4 Start menu: Dashboard, Start / Stop / Status (doctor). `xephyguard-server.ps1 start|stop|status [-Pause]`
-      (asks for admin rights through UAC itself); test.sh + bash -n pass; not compiled, never run on Windows.
+      (asks for admin rights through UAC itself); test.sh + bash -n pass; compiles; never run on Windows.
 - [ ] 5.5 [ASK] Windows 10/11 test with WINDOWS_TEST_CHECKLIST.md; fixes as follow-up commits.
 
 ### Phase 6: backup, import, docs (Sonnet; Opus for 6.1-6.2)
