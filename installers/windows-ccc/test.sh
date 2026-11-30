@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Checks pins.env (https URL ending in the file name, SHA-256), that wheels-win.lock pins the Linux versions with
+# only mitmproxy's platform wheels swapped, covers the requirements, and (when build-exe.sh has filled the wheel
+# cache) that every dependency a wheel needs on win32 / CPython 3.13 is in the lock at an allowed version.
+set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+CACHE=${XG_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/xephyguard-exe}
+fail=0
+# shellcheck source=pins.env
+. "$HERE/pins.env"
+for n in PHP NGINX MYSQL PYTHON WINSW VCREDIST; do
+    file=${n}_FILE url=${n}_URL sha=${n}_SHA256
+    [[ ${!url} == https://*/"${!file}" ]] || { echo "FAIL: $n URL is not https or does not end in ${!file}"; fail=1; }
+    [[ ${!sha} =~ ^[0-9a-f]{64}$ ]] || { echo "FAIL: $n SHA-256 is not 64 hex digits"; fail=1; }
+done
+
+lock=$HERE/wheels-win.lock
+if grep -v '^#' "$lock" | grep -vqE '^[a-z0-9.-]+==[^ ]+ --hash=sha256:[0-9a-f]{64}$'; then
+    echo "FAIL: unpinned line in wheels-win.lock"; fail=1
+fi
+want=$( (grep -v '^#' "$HERE/../linux-ccc/wheels.lock" | cut -d' ' -f1 | grep -v '^mitmproxy-linux=='
+         grep -E '^mitmproxy-rs==' "$HERE/../linux-ccc/wheels.lock" | sed -E 's/^mitmproxy-rs==([^ ]+).*/mitmproxy-windows==\1/'
+         echo 'pydivert==3.1.3') | sort)
+[ "$want" = "$(grep -v '^#' "$lock" | cut -d' ' -f1 | sort)" ] ||
+    { echo "FAIL: wheels-win.lock names/versions differ from linux-ccc/wheels.lock beyond the platform wheels"; fail=1; }
+# pyarrow is left out on purpose (linux-ccc/wheels.lock header).
+for req in $(sed -E '/^[[:space:]]*(#|$)/d; s/[<>=!~ ;[].*//' "$HERE/../../analysis/requirements.txt" "$HERE/../../proxy/requirements.txt"); do
+    [ "$req" = pyarrow ] && continue
+    grep -qi "^$req==" "$lock" || { echo "FAIL: $req is not in wheels-win.lock"; fail=1; }
+done
+
+if compgen -G "$CACHE/wheels-win/*.whl" > /dev/null; then
+    python3 -I - "$CACHE/wheels-win" "$lock" <<'PY' || fail=1
+import glob, os, re, sys, zipfile
+from pip._vendor.packaging.requirements import Requirement
+from pip._vendor.packaging.utils import canonicalize_name
+env = {'sys_platform': 'win32', 'os_name': 'nt', 'platform_system': 'Windows', 'platform_machine': 'AMD64',
+       'python_version': '3.13', 'python_full_version': '3.13.17', 'implementation_name': 'cpython',
+       'platform_python_implementation': 'CPython', 'extra': ''}
+pinned = {canonicalize_name(l.split('==')[0]): l.split('==')[1].split()[0]
+          for l in open(sys.argv[2]) if l.strip() and not l.startswith('#')}
+bad = 0
+for w in glob.glob(os.path.join(sys.argv[1], '*.whl')):
+    z = zipfile.ZipFile(w)
+    meta = z.read(next(n for n in z.namelist() if n.endswith('.dist-info/METADATA'))).decode()
+    name = canonicalize_name(re.search(r'^Name: (.+)$', meta, re.M).group(1).strip())
+    if name not in pinned:
+        continue   # an older cached wheel
+    for line in meta.splitlines():
+        if not line.startswith('Requires-Dist:'):
+            continue
+        r = Requirement(line.split(':', 1)[1].strip())
+        if r.marker and not r.marker.evaluate(env):
+            continue
+        dep = canonicalize_name(r.name)
+        if pinned.get(dep) is None or pinned[dep] not in r.specifier:
+            print(f'FAIL: {name} needs {r} on win32, wheels-win.lock has {pinned.get(dep)}'); bad = 1
+sys.exit(bad)
+PY
+else
+    echo "skip: dependency closure (no wheels in $CACHE/wheels-win; run build-exe.sh once)"
+fi
+[ "$fail" = 0 ] && echo "windows-ccc tests passed"
+exit "$fail"

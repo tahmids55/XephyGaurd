@@ -80,6 +80,14 @@ For tests, point `--data-dir` at a temp dir with a pre-seeded `.env` (`DB_CONNEC
   -r analysis/requirements.txt -r proxy/requirements.txt`, then rewrite `wheels.lock` as one
   `name==version --hash=sha256:<sha256sum>` line per wheel in that folder. MySQL bumps: see `pins.env`.
 
+## Native CCC Windows bundle (installers/windows-ccc/)
+- `installers/windows-ccc/test.sh` (pins, lock vs the Linux lock, win32 dependency closure once wheels are cached), then
+  `installers/windows-ccc/build-exe.sh [version]` on Linux (git, composer, npm, curl, unzip, php8.3, python3 + pip; not
+  root) → `dist/xephyguard-server-<version>-win64/` (program folder for the NSIS script). Downloads cached in
+  `~/.cache/xephyguard-exe`. On a lock change: `pip download --no-deps --platform win_amd64 --python-version 3.13
+  --implementation cp --only-binary=:all:` the new pins (pip cannot resolve win32 markers from Linux), then run test.sh.
+  Version bumps: see the header of `pins.env`.
+
 ## Conventions
 * Nothing about detections is hard-coded in the agent: rules are data (`data/signatures`), compiled
   and signed by the CCC.
