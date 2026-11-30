@@ -19,7 +19,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
-/** The signed-in student's exam paper: show it, autosave one MCQ answer, submit. */
+/** The signed-in student's exam paper: show it, autosave one MCQ answer, choose a code language, submit. */
 class StudentExamController extends Controller
 {
     public function __construct(private readonly AttemptSubmitter $submitter) {}
@@ -82,6 +82,45 @@ class StudentExamController extends Controller
         return response()->json(['saved' => true, 'remaining_s' => $attempt->remainingSeconds()]);
     }
 
+    /**
+     * The student's language for one code question, from the exam's allowed list. The code is kept as it is:
+     * only the highlighting and the language Run uses change. Refused while locked (423), once over (409).
+     */
+    public function saveLanguage(Request $request)
+    {
+        $attempt = $this->attempt($request);
+        $data = $request->validate(['question_id' => 'required|integer', 'language' => 'required|string']);
+        $question = Question::query()->where('exam_id', $attempt->exam_id)->where('type', 'code')->find($data['question_id']);
+        if (! $question) {
+            throw ValidationException::withMessages(['question_id' => 'This question is not a code question of your exam.']);
+        }
+        if (! in_array($data['language'], $attempt->exam->languagesFor($question), true)) {
+            throw ValidationException::withMessages(['language' => 'This language is not allowed for this question.']);
+        }
+        if ($attempt->locked) {
+            return response()->json(['message' => 'Your exam is locked by the teacher.'], 423);
+        }
+        $saved = DB::transaction(function () use ($attempt, $question, $data) {
+            $locked = Attempt::query()->lockForUpdate()->findOrFail($attempt->id);
+            if (! $locked->acceptsAnswers()) {
+                return false;
+            }
+            Answer::query()->updateOrCreate(['attempt_id' => $locked->id, 'question_id' => $question->id],
+                ['language' => $data['language']]);
+
+            return true;
+        });
+        if (! $saved) {
+            if ($attempt->isOverdue()) {
+                $this->submitter->submit($attempt, 'deadline');
+            }
+
+            return response()->json(['message' => 'This exam is over.'], 409);
+        }
+
+        return response()->json(['language' => $data['language']]);
+    }
+
     public function submit(Request $request)
     {
         $attempt = $this->attempt($request);
@@ -95,22 +134,24 @@ class StudentExamController extends Controller
      * the next tick seq, so a reloaded page continues the same chain of hashes.
      *
      * @param  Collection<int, Question>  $questions
-     * @return array<int, array{doc: string, seq: int, language: ?string}>
+     * @return array<int, array{doc: string, seq: int, language: ?string, languages: list<string>}>
      */
     private function editors(Attempt $attempt, Collection $questions): array
     {
         if ($questions->isEmpty()) {
             return [];
         }
-        $codes = $attempt->answers()->whereIn('question_id', $questions->pluck('id'))->pluck('code', 'question_id');
+        $answers = $attempt->answers()->whereIn('question_id', $questions->pluck('id'))->get()->keyBy('question_id');
         $seqs = AttemptEvent::query()->where('attempt_id', $attempt->id)->groupBy('question_id')
             ->selectRaw('question_id, max(seq_to) as seq')->pluck('seq', 'question_id');
         $editors = [];
         foreach ($questions as $question) {
+            $answer = $answers[$question->id] ?? null;   // no answer row until the student saves something
             $editors[$question->id] = [
-                'doc' => $codes->get($question->id) ?? EditorReplay::normalize((string) $question->starter_code),
+                'doc' => $answer->code ?? EditorReplay::normalize((string) $question->starter_code),
                 'seq' => (int) $seqs->get($question->id, 0) + 1,
-                'language' => $question->language,
+                'language' => $attempt->exam->languageFor($question, $answer?->language),
+                'languages' => $attempt->exam->languagesFor($question),
             ];
         }
 

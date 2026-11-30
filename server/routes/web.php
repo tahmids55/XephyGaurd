@@ -45,6 +45,7 @@ Route::prefix('lms')->name('lms.')->group(function () {
     Route::middleware('lms.student')->group(function () {
         Route::get('/exam', [StudentExamController::class, 'show'])->name('exam');
         Route::post('/attempts/{attempt}/answers', [StudentExamController::class, 'saveAnswer'])->whereNumber('attempt')->name('answers.save');
+        Route::post('/attempts/{attempt}/language', [StudentExamController::class, 'saveLanguage'])->whereNumber('attempt')->name('language');
         Route::post('/attempts/{attempt}/submit', [StudentExamController::class, 'submit'])->whereNumber('attempt')->name('submit');
         // limits, rate (1 per 3 s) and the run queue are in the controller (P3)
         Route::post('/attempts/{attempt}/run', CodeRunController::class)->whereNumber('attempt')->name('run');

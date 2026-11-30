@@ -16,7 +16,7 @@ class Answer extends Model
 
     protected $table = 'lms_answers';
 
-    protected $fillable = ['attempt_id', 'question_id', 'option_id', 'code', 'final_code', 'auto_score'];
+    protected $fillable = ['attempt_id', 'question_id', 'option_id', 'language', 'code', 'final_code', 'auto_score'];
 
     protected $casts = ['auto_score' => 'float'];
 

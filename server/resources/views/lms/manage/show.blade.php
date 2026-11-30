@@ -1,19 +1,24 @@
 @extends('layouts.app', ['activePage' => 'exams'])
 @section('title', $exam->title)
 @section('content')
-<div class="doc" x-data><div class="optbar"><a class="btn btn-sm btn-quiet" href="{{ route('lms.exams.index') }}"><svg class="i i-sm" aria-hidden="true"><use href="#i-back"/></svg> Exams</a><span class="otitle">{{ $exam->title }}</span><span class="chip {{ ['draft' => 'plain', 'open' => 'ok', 'closed' => 'info'][$exam->status] ?? 'plain' }}">{{ ucfirst($exam->status) }}</span><span class="osub">{{ $entered }} {{ $entered === 1 ? 'student has' : 'students have' }} entered</span></div><div class="canvas ">
+@php
+  $names = ['c' => 'C', 'cpp' => 'C++', 'python' => 'Python', 'java' => 'Java'];
+@endphp
+{{-- One "Save all" (js/lms-builder.js) sends every changed panel: settings, questions, options, test cases and the
+     new questions below, then reloads. Delete buttons act at once. --}}
+<div class="doc" x-data data-builder data-type="{{ $exam->type }}"
+  data-question-url="{{ route('lms.questions.store', $exam) }}"><div class="optbar"><a class="btn btn-sm btn-quiet" href="{{ route('lms.exams.index') }}"><svg class="i i-sm" aria-hidden="true"><use href="#i-back"/></svg> Exams</a><span class="otitle">{{ $exam->title }}</span><span class="chip {{ ['draft' => 'plain', 'open' => 'ok', 'closed' => 'info'][$exam->status] ?? 'plain' }}">{{ ucfirst($exam->status) }}</span><span class="osub">{{ $entered }} {{ $entered === 1 ? 'student has' : 'students have' }} entered</span></div><div class="canvas ">
   @if ($errors->any())
   <div class="note warn" role="alert" style="margin:12px 20px"><span>{{ $errors->first() }}</span></div>
   @endif
   <section class="panel"><div class="panel-head"><h2 class="h2">Settings</h2>
     @if ($entered === 0)
-    <form method="post" action="{{ route('lms.exams.destroy', $exam) }}" @submit="if (! confirm('Delete this exam and its questions?')) $event.preventDefault()">@csrf @method('DELETE')<button class="btn btn-sm btn-danger">Delete exam</button></form>
+    <form method="post" action="{{ route('lms.exams.destroy', $exam) }}" data-immediate @submit="if (! confirm('Delete this exam and its questions?')) $event.preventDefault()">@csrf @method('DELETE')<button class="btn btn-sm btn-danger">Delete exam</button></form>
     @endif
   </div>
-    <form class="panel-body stack" method="post" action="{{ route('lms.exams.update', $exam) }}">
+    <form class="panel-body stack" method="post" action="{{ route('lms.exams.update', $exam) }}" data-save="settings" data-label="Settings">
       @csrf @method('PUT')
-      @include('lms.manage._settings', ['form' => 'exam', 'frozen' => $entered > 0])
-      <div><button class="btn btn-solid">Save settings</button></div>
+      @include('lms.manage._settings', ['form' => 'exam', 'frozen' => $entered > 0, 'typeLocked' => $questions->isNotEmpty()])
     </form>
   </section>
 
@@ -26,29 +31,66 @@
   @endforeach
 
   @if ($editable)
-  @php $mine = old('_form') === 'q-new'; $type = $mine ? old('type') : 'mcq'; @endphp
-  <section class="panel" x-data="{ type: '{{ $type === 'code' ? 'code' : 'mcq' }}' }"><div class="panel-head"><h2 class="h2">New question</h2></div>
-    <form class="panel-body stack" method="post" action="{{ route('lms.questions.store', $exam) }}">
-      @csrf
-      <input type="hidden" name="_form" value="q-new">
+  <section class="panel"><div class="panel-head"><h2 class="h2">New questions</h2><span class="muted small">Add as many as you need, then press Save all.</span></div>
+    <div class="panel-body stack" style="--gap:14px">
+      <div class="stack" style="--gap:14px" data-drafts data-start="{{ $questions->count() }}"></div>
+      <div><button type="button" class="btn" data-add-draft>+ Add question</button></div>
+    </div>
+  </section>
+
+  {{-- copied by js/lms-builder.js; the [data-code] / [data-mcq] parts follow the exam type --}}
+  <template id="q-draft">
+    <div class="stack" data-draft style="--gap:10px;border:1px dashed var(--border-2);border-radius:var(--r);padding:14px">
+      <div class="row" style="justify-content:space-between"><strong data-draft-title>New question</strong><button type="button" class="btn btn-sm btn-quiet" data-remove="[data-draft]">Remove</button></div>
       <div class="form-grid">
-        <label class="field"><span>Type</span><select class="select" name="type" x-model="type">
-          <option value="mcq" @selected($type !== 'code')>Multiple choice</option>
-          <option value="code" @selected($type === 'code')>Code</option>
-        </select></label>
-        <label class="field"><span>Marks</span><input class="input" type="number" name="points" min="0" max="999" step="0.01" value="{{ $mine ? old('points') : 1 }}" required></label>
-        <label class="field" x-show="type === 'code'" x-cloak><span>Language</span><select class="select" name="language" :disabled="type !== 'code'">
+        <label class="field"><span>Marks</span><input class="input" type="number" data-f="points" min="0" max="999" step="0.01" value="1"></label>
+        <label class="field" data-code><span>{{ $exam->language_choice ? 'Language of the starter code' : 'Language' }}</span><select class="select" data-f="language">
           @foreach (\App\Lms\Models\Question::LANGUAGES as $language)
-          <option value="{{ $language }}" @selected($mine && old('language') === $language)>{{ $language }}</option>
+          <option value="{{ $language }}">{{ $names[$language] }}</option>
           @endforeach
         </select></label>
       </div>
-      <label class="field"><span>Question text</span><textarea class="textarea" name="body" maxlength="10000" required>{{ $mine ? old('body') : '' }}</textarea></label>
-      <label class="field" x-show="type === 'code'" x-cloak><span>Starter code (optional)</span><textarea class="textarea mono" name="starter_code" rows="6" maxlength="16000" spellcheck="false" :disabled="type !== 'code'">
-{{ $mine ? old('starter_code') : '' }}</textarea></label>
-      <div><button class="btn btn-solid">Add question</button> <span class="muted small">Options and test cases are added after the question.</span></div>
-    </form>
-  </section>
+      <label class="field"><span>Question text</span><textarea class="textarea" data-f="body" maxlength="10000"></textarea></label>
+      <label class="field" data-code><span>Starter code (optional)</span><textarea class="textarea mono" data-f="starter_code" rows="5" maxlength="16000" spellcheck="false"></textarea></label>
+      <div class="stack" style="--gap:8px" data-code>
+        <div class="label">Test cases (run when the exam is graded)</div>
+        <div class="stack" style="--gap:8px" data-cases></div>
+        <div><button type="button" class="btn btn-sm" data-add-case>+ Add test case</button></div>
+      </div>
+      <div class="stack" style="--gap:8px" data-mcq>
+        <div class="label">Options (mark the one correct answer)</div>
+        <div class="stack" style="--gap:6px" data-options></div>
+        <div><button type="button" class="btn btn-sm" data-add-option>+ Add option</button></div>
+      </div>
+    </div>
+  </template>
+  <template id="q-draft-case">
+    <div class="stack" data-case style="--gap:8px;border:1px solid var(--border);border-radius:var(--r);padding:12px">
+      <div class="form-grid">
+        <label class="field"><span>Input (stdin)</span><textarea class="textarea mono" data-f="stdin" maxlength="16000" spellcheck="false"></textarea></label>
+        <label class="field"><span>Expected output (stdout)</span><textarea class="textarea mono" data-f="expected_stdout" maxlength="65535" spellcheck="false"></textarea></label>
+      </div>
+      <div class="row">
+        <label class="check"><span>Marks</span> <input class="input input-sm" style="width:90px" type="number" data-f="points" min="0" max="999" step="0.01" value="1"></label>
+        <label class="check"><input type="checkbox" data-f="hidden" checked> Hidden from students</label>
+        <button type="button" class="btn btn-sm btn-quiet" data-remove="[data-case]">Remove test case</button>
+      </div>
+    </div>
+  </template>
+  <template id="q-draft-option">
+    <div class="row" data-option style="flex-wrap:nowrap">
+      <input class="input" style="flex:1" data-f="body" maxlength="2000" placeholder="Option text" aria-label="Option text">
+      <label class="check nw"><input type="radio" data-f="is_correct"> Correct</label>
+      <button type="button" class="btn btn-sm btn-quiet" data-remove="[data-option]">Remove</button>
+    </div>
+  </template>
   @endif
+
+  <div class="savebar" style="margin-top:12px;flex-wrap:wrap">
+    <span class="small muted" data-save-note role="status" aria-live="polite">No unsaved changes.</span>
+    <span style="flex:1"></span>
+    <button type="button" class="btn btn-solid" data-save-all>Save all</button>
+  </div>
 </div></div>
+<script defer src="js/lms-builder.js?v={{ filemtime(public_path('js/lms-builder.js')) }}"></script>
 @endsection

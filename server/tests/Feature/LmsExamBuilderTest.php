@@ -33,7 +33,7 @@ class LmsExamBuilderTest extends TestCase
     /** @return array<string, mixed> */
     private function settings(array $overrides = []): array
     {
-        return $overrides + ['title' => 'Quiz 1', 'duration_min' => 30, 'paste_policy' => 'block_log', 'negative_mark' => '0.25',
+        return $overrides + ['title' => 'Quiz 1', 'type' => 'mcq', 'duration_min' => 30, 'paste_policy' => 'block_log', 'negative_mark' => '0.25',
             'shuffle' => '1', 'status' => 'draft'];
     }
 
@@ -55,10 +55,14 @@ class LmsExamBuilderTest extends TestCase
         $this->put("/lms/options/{$three->id}", ['body' => 'three'])->assertSessionHasNoErrors();
         $this->assertSame('three', $three->refresh()->body);
 
-        $this->post("/lms/exams/{$exam->id}/questions", ['type' => 'code', 'body' => 'Add two numbers', 'points' => '5',
+        // code questions live in a code playground exam
+        $this->post('/lms/exams', $this->settings(['title' => 'Lab 1', 'type' => 'code', 'pin' => '482913']))->assertSessionHasNoErrors();
+        $lab = Exam::query()->where('title', 'Lab 1')->sole();
+        $this->assertTrue($lab->isCode());
+        $this->post("/lms/exams/{$lab->id}/questions", ['type' => 'mcq', 'body' => 'Add two numbers', 'points' => '5',
             'language' => 'python', 'starter_code' => "    indented()\r\n"])->assertSessionHasNoErrors();
-        $code = Question::query()->where('type', 'code')->sole();
-        $this->assertSame(["    indented()\n", 2], [$code->starter_code, $code->position]);
+        $code = Question::query()->where('type', 'code')->sole();   // the exam's type wins over a posted one
+        $this->assertSame(["    indented()\n", 1], [$code->starter_code, $code->position]);
         $this->post("/lms/questions/{$code->id}/test-cases", ['stdin' => "1 2\r\n", 'expected_stdout' => "3\r\n", 'points' => '5', 'hidden' => '1'])
             ->assertSessionHasNoErrors();
         $case = CodeTestCase::query()->sole();
@@ -70,7 +74,8 @@ class LmsExamBuilderTest extends TestCase
         $this->assertSame(['What is 2 + 2?', 3.0, 1], [$mcq->refresh()->body, $mcq->points, $mcq->position]);
 
         $this->get('/lms/exams')->assertOk()->assertSee('Quiz 1');
-        $this->get("/lms/exams/{$exam->id}")->assertOk()->assertSee('What is 2 + 2?')->assertSee('Add two numbers')->assertSee('Add option');
+        $this->get("/lms/exams/{$exam->id}")->assertOk()->assertSee('What is 2 + 2?')->assertDontSee('Add two numbers')->assertSee('Add option');
+        $this->get("/lms/exams/{$lab->id}")->assertOk()->assertSee('Add two numbers')->assertSee('Add test case');
 
         $this->put("/lms/exams/{$exam->id}", $this->settings(['status' => 'open']))->assertSessionHasNoErrors();
         $this->assertTrue($exam->refresh()->isOpen());
@@ -89,7 +94,7 @@ class LmsExamBuilderTest extends TestCase
         $this->delete("/lms/questions/{$code->id}")->assertSessionHasNoErrors();
         $this->assertSame([1, 1, 0], [Question::count(), Option::count(), CodeTestCase::count()]);
         $this->delete("/lms/exams/{$exam->id}")->assertRedirect('/lms/exams');
-        $this->assertSame([0, 0, 0], [Exam::count(), Question::count(), Option::count()]);
+        $this->assertSame([1, 0, 0], [Exam::count(), Question::count(), Option::count()]);
     }
 
     public function test_an_incomplete_exam_cannot_be_opened(): void

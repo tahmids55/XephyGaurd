@@ -33,7 +33,7 @@ class LmsEditorEventsTest extends TestCase
         $this->freezeSecond();
         User::create(['name' => 'Owner', 'email' => 'owner@lab.test', 'password' => 'correct-horse-battery', 'role' => 'admin']);
         Student::create(['student_number' => '2007001', 'name' => 'Test Student', 'login' => 's2007001']);
-        $this->exam = Exam::factory()->open()->pin('482913')->create(['duration_min' => 30]);
+        $this->exam = Exam::factory()->code()->open()->pin('482913')->create(['duration_min' => 30]);
         $this->question = Question::factory()->code('python')->create(['exam_id' => $this->exam->id,
             'starter_code' => "def main():\r\n    pass\r\n"]);
     }

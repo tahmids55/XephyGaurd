@@ -6,6 +6,7 @@ namespace App\Lms\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Lms\Http\Middleware\EnsureStudentAttempt;
+use App\Lms\Models\Answer;
 use App\Lms\Models\Attempt;
 use App\Lms\Models\Question;
 use App\Lms\Models\Run;
@@ -52,7 +53,10 @@ class CodeRunController extends Controller
         if (! $question) {
             throw ValidationException::withMessages(['question_id' => 'This question is not a code question of your exam.']);
         }
-        if (! in_array($question->language, Question::LANGUAGES, true)) {
+        // the student's chosen language while the exam allows it, else the question's own
+        $chosen = Answer::query()->where('attempt_id', $attempt->id)->where('question_id', $question->id)->value('language');
+        $language = $attempt->exam->languageFor($question, $chosen);
+        if ($language === null) {
             throw ValidationException::withMessages(['question_id' => 'This question has no language to run.']);
         }
 
@@ -85,20 +89,21 @@ class CodeRunController extends Controller
                 ->header('Retry-After', '5');
         }
         try {
-            $result = $this->piston->execute($question->language, $code, $stdin);
+            $result = $this->piston->execute($language, $code, $stdin);
         } catch (PistonFailed $e) {
             Log::warning('lms.run failed: '.$e->getMessage(), ['attempt_id' => $attempt->id, 'question_id' => $question->id]);
-            $run = $this->store($attempt, $question, $code, $stdin,
+            $run = $this->store($attempt, $question, $language, $code, $stdin,
                 new RunResult('', 'The code runner failed; the code did not run.', null, null, 'runner_error'));
 
             return response()->json(['message' => 'The code runner is not available. Try again.', 'run_id' => $run->id], 503);
         } finally {
             $slot->release();
         }
-        $run = $this->store($attempt, $question, $code, $stdin, $result);
+        $run = $this->store($attempt, $question, $language, $code, $stdin, $result);
 
         return response()->json([
             'run_id' => $run->id,
+            'language' => $language,
             'status' => $result->status,
             'stdout' => $result->stdout,
             'stderr' => $result->stderr,
@@ -109,12 +114,12 @@ class CodeRunController extends Controller
         ]);
     }
 
-    private function store(Attempt $attempt, Question $question, string $code, string $stdin, RunResult $result): Run
+    private function store(Attempt $attempt, Question $question, string $language, string $code, string $stdin, RunResult $result): Run
     {
         return Run::query()->create([
             'attempt_id' => $attempt->id,
             'question_id' => $question->id,
-            'language' => $question->language,
+            'language' => $language,
             'code_hash' => hash('sha256', $code),
             'stdin' => $stdin,
             'stdout' => $result->stdout,

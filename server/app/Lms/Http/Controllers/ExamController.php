@@ -6,6 +6,7 @@ namespace App\Lms\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Lms\Models\Exam;
+use App\Lms\Models\Question;
 use App\Models\LabSession;
 use App\Models\Setting;
 use App\Services\Audit;
@@ -32,8 +33,12 @@ class ExamController extends Controller
 
     public function store(Request $request)
     {
-        $data = $request->validate($this->rules() + ['pin' => 'required|string|min:4|max:64']);
-        $exam = new Exam($this->attributes($data) + ['shuffle' => $request->boolean('shuffle'), 'status' => 'draft']);
+        $data = $request->validate($this->rules() + [
+            'type' => ['required', Rule::in(Exam::TYPES)],
+            'pin' => 'required|string|min:4|max:64',
+        ], ['type.required' => 'Choose the exam type: code playground or multiple choice.']);
+        $exam = new Exam($this->attributes($data) + ['type' => $data['type'], 'shuffle' => $request->boolean('shuffle'),
+            'status' => 'draft']);
         $exam->setPin($data['pin'])->save();
         Audit::log('lms.exam.create', $exam, ['title' => $exam->title]);
 
@@ -56,16 +61,27 @@ class ExamController extends Controller
     public function update(Request $request, Exam $exam)
     {
         $data = $request->validate($this->rules() + [
+            'type' => ['sometimes', 'required', Rule::in(Exam::TYPES)],
             'status' => ['required', Rule::in(Exam::STATUSES)],
             'pin' => 'nullable|string|min:4|max:64',
         ]);
         $exam->fill($this->attributes($data));
+        if (isset($data['type']) && $data['type'] !== $exam->type) {
+            if ($exam->questions()->exists()) {
+                throw ValidationException::withMessages(['type' => 'Delete the questions first: an exam with questions keeps its type.']);
+            }
+            $exam->type = $data['type'];
+        }
         if ($request->has('shuffle')) {
             $exam->shuffle = $request->boolean('shuffle');
         }
         // Changing either would reorder a paper in progress or grade students of one exam differently.
         if ($exam->isDirty(['shuffle', 'negative_mark']) && $exam->attempts()->exists()) {
             throw ValidationException::withMessages(['negative_mark' => 'Students have already entered this exam: shuffle and negative marking are frozen.']);
+        }
+        // A student's chosen language must stay allowed until the exam ends.
+        if ($exam->isDirty(['language_choice', 'languages']) && $exam->attempts()->exists()) {
+            throw ValidationException::withMessages(['languages' => 'Students have already entered this exam: the language choice is frozen.']);
         }
         if ($data['status'] === 'open' && ! $exam->isOpen() && ($problems = $exam->problems()) !== []) {
             throw ValidationException::withMessages(['status' => 'The exam cannot be opened. '.implode(' ', $problems)]);
@@ -103,6 +119,9 @@ class ExamController extends Controller
             'duration_min' => 'required|integer|min:1|max:720',
             'paste_policy' => ['required', Rule::in(Exam::PASTE_POLICIES)],
             'shuffle' => 'sometimes|boolean',
+            'language_choice' => 'sometimes|boolean',
+            'languages' => 'nullable|array',
+            'languages.*' => ['string', Rule::in(Question::LANGUAGES)],
             'negative_mark' => 'sometimes|required|numeric|decimal:0,2|min:0|max:999',
         ];
     }
@@ -123,6 +142,13 @@ class ExamController extends Controller
             'duration_min' => (int) $data['duration_min'],
             'paste_policy' => $data['paste_policy'],
         ];
+        if (array_key_exists('language_choice', $data)) {
+            $attributes['language_choice'] = (bool) $data['language_choice'];
+            // kept in Question::LANGUAGES order (null when students do not choose), so an unchanged form never
+            // looks like a change
+            $attributes['languages'] = $attributes['language_choice']
+                ? array_values(array_intersect(Question::LANGUAGES, (array) ($data['languages'] ?? []))) : null;
+        }
         if (isset($data['negative_mark'])) {
             $attributes['negative_mark'] = (float) $data['negative_mark'];
         }
