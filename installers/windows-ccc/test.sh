@@ -89,5 +89,10 @@ for a in $(grep -oE '^  !insertmacro ControlShortcut "[^"]+" "[a-z]+"' "$HERE/xe
     grep -qE "ValidateSet\(([^)]*)'$a'" "$HERE/xephyguard-server.ps1" || { echo "FAIL: shortcut action $a is not in xephyguard-server.ps1"; fail=1; }
 done
 [ "$(grep -c '^  !insertmacro ControlShortcut' "$HERE/xephyguard-server.nsi")" = 3 ] || { echo "FAIL: expected 3 control shortcuts"; fail=1; }
+# The Go pin for the screen gateway matches go.mod and the Docker builder image.
+gomod=$(sed -n 's/^go //p' "$HERE/../../xephyguard-screen/gateway/go.mod")
+docker_go=$(sed -n 's/^FROM golang:\([0-9.]*\)-.*/\1/p' "$HERE/../../ccc-deploy/docker/screen-gateway.Dockerfile")
+[ "$GO_VERSION" = "$gomod" ] && [ "$GO_VERSION" = "$docker_go" ] ||
+    { echo "FAIL: GO_VERSION=$GO_VERSION, go.mod $gomod, Dockerfile $docker_go"; fail=1; }
 [ "$fail" = 0 ] && echo "windows-ccc tests passed"
 exit "$fail"

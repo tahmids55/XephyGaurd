@@ -82,7 +82,8 @@ For tests, point `--data-dir` at a temp dir with a pre-seeded `.env` (`DB_CONNEC
 
 ## Native CCC Windows bundle (installers/windows-ccc/)
 - `installers/windows-ccc/test.sh` (pins, lock vs the Linux lock, win32 dependency closure once wheels are cached), then
-  `installers/windows-ccc/build-exe.sh [version]` on Linux (git, composer, npm, curl, unzip, php8.3, python3 + pip; not
+  `installers/windows-ccc/build-exe.sh [version]` on Linux (git, composer, npm, curl, unzip, php8.3, python3 + pip, go >= 1.21
+  for `GOTOOLCHAIN=go$GO_VERSION` from pins.env, which downloads the pinned toolchain once; not
   root) → `dist/xephyguard-server-<version>-win64/` (program folder for the NSIS script). Downloads cached in
   `~/.cache/xephyguard-exe`. On a lock change: `pip download --no-deps --platform win_amd64 --python-version 3.13
   --implementation cp --only-binary=:all:` the new pins (pip cannot resolve win32 markers from Linux), then run test.sh.

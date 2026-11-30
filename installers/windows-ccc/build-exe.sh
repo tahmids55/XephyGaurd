@@ -10,7 +10,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
 CACHE=${XG_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/xephyguard-exe}
 [[ $VERSION =~ ^[0-9][0-9A-Za-z.+~]*$ ]] || { echo "bad version: $VERSION" >&2; exit 2; }
-for t in git composer npm curl sha256sum unzip php8.3 python3; do
+for t in git composer npm curl sha256sum unzip php8.3 python3 go; do
     command -v "$t" >/dev/null || { echo "missing build tool: $t" >&2; exit 1; }
 done
 # shellcheck source=pins.env
@@ -83,6 +83,13 @@ PIP=(python3 -I -m pip --disable-pip-version-check)
     -r "$HERE/wheels-win.lock"
 rm -rf "${SITE:?}/bin" "${SITE:?}/Scripts"   # console scripts; services use "python -m"
 
+echo "== screen gateway (Go $GO_VERSION, tracked sources only; DECISIONS #37)"
+mkdir -p "$WORK/gw" "$P/screen"
+git -C "$REPO" ls-files -z -- xephyguard-screen/gateway | tar -C "$REPO" --null --no-recursion -T - -cf - | tar -C "$WORK/gw" -xf -
+GOTOOLCHAIN=go$GO_VERSION GOFLAGS=-mod=readonly CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
+    go -C "$WORK/gw/xephyguard-screen/gateway" build -trimpath -ldflags="-s -w" -o "$P/screen/xephyguard-screen-gateway.exe" .
+chmod 0755 "$P/screen/xephyguard-screen-gateway.exe"
+
 echo "== firstrun.ps1 (run by the NSIS script after the files are copied)"
 install -m 0644 "$HERE/firstrun.ps1" "$P/firstrun.ps1"
 install -m 0644 "$HERE/xephyguard-server.ps1" "$P/xephyguard-server.ps1"   # Start menu: start / stop / status
@@ -96,7 +103,7 @@ install -m 0755 "$CACHE/$VCREDIST_FILE" "$P/redist/vc_redist.x64.exe"
 for f in php/php.exe php/php-cgi.exe php/ext/php_pdo_mysql.dll nginx/nginx.exe nginx/conf/mime.types \
         mysql/bin/mysqld.exe mysql/share/english/errmsg.sys python/python.exe "python/${pth%._pth}.zip" \
         "$SITE/mitmproxy_windows" "$SITE/sklearn" server/vendor/autoload.php server/public/build/manifest.json \
-        winsw/WinSW-x64.exe redist/vc_redist.x64.exe services/discovery.py firstrun.ps1 xephyguard-server.ps1; do
+        winsw/WinSW-x64.exe redist/vc_redist.x64.exe services/discovery.py firstrun.ps1 xephyguard-server.ps1 screen/xephyguard-screen-gateway.exe; do
     [ -e "$f" ] || [ -e "$P/$f" ] || { echo "staging incomplete, missing: $f" >&2; exit 1; }
 done
 chmod -R go-w "$P"
