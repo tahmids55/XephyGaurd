@@ -193,7 +193,10 @@ Section "Agent" SecAgent
   ${If} ${FileExists} "$EXEDIR\ca.crt"
     CopyFiles /SILENT "$EXEDIR\ca.crt" "$COMMONPROGRAMDATA\XephyGuard\ca.crt"
   ${EndIf}
-  nsExec::ExecToLog 'icacls "$COMMONPROGRAMDATA\XephyGuard" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX"'
+  ; SYSTEM + Administrators only: queue.db and the logs hold the PC's events. The helper (runs as the student)
+  ; never reads this folder; it gets its settings over IPC (I-AGENT-2).
+  nsExec::ExecToLog 'icacls "$COMMONPROGRAMDATA\XephyGuard" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"'
+  nsExec::ExecToLog 'icacls "$COMMONPROGRAMDATA\XephyGuard" /remove:g "*S-1-5-32-545" /T /C /Q'
   nsExec::ExecToLog 'icacls "$INSTDIR" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX"'
 
   ; tamper manifest (expected hashes of our binaries)
@@ -211,10 +214,19 @@ Section "Agent" SecAgent
     nsExec::ExecToLog 'certutil -addstore -f TrustedPublisher "$INSTDIR\XerophyteLabs-CodeSigning.cer"'
   ${EndIf}
 
-  ; service: LocalSystem, automatic, restart on failure (5 s, 5 s, 30 s), reset after 1 day
-  nsExec::ExecToLog 'sc.exe delete XephyGuardAgent'
-  Sleep 500
+  ; service: LocalSystem, automatic, restart on failure (at once, at once, then after 5 s), reset after 60 s.
+  ; An upgrade reconfigures the existing service: delete + create fails (1072, "marked for deletion") while
+  ; anything holds a handle to it (services.msc, Task Manager), which would leave the PC with no service.
   nsExec::ExecToLog 'sc.exe create XephyGuardAgent binPath= "\"$INSTDIR\xephyguard-agent.exe\" run" start= auto obj= LocalSystem DisplayName= "XephyGuard Agent"'
+  Pop $0
+  ${If} $0 != 0
+    nsExec::ExecToLog 'sc.exe config XephyGuardAgent binPath= "\"$INSTDIR\xephyguard-agent.exe\" run" start= auto obj= LocalSystem DisplayName= "XephyGuard Agent"'
+    Pop $0
+    ${If} $0 != 0
+      DetailPrint "ERROR: could not create or configure the XephyGuardAgent service (sc.exe exit $0)."
+      SetErrorLevel 3
+    ${EndIf}
+  ${EndIf}
   nsExec::ExecToLog 'sc.exe description XephyGuardAgent "Lab AI-use monitoring (see the XephyGuard notice)."'
   nsExec::ExecToLog 'sc.exe failure XephyGuardAgent reset= 60 actions= restart/0/restart/0/restart/5000'
   nsExec::ExecToLog 'sc.exe failureflag XephyGuardAgent 1'
@@ -250,7 +262,7 @@ Section "Agent" SecAgent
 
   ; login banner
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Policies\System" "legalnoticecaption" "This computer is monitored by XephyGuard"
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Policies\System" "legalnoticetext" "During lab sessions AI-tool use is recorded and, in tests, blocked. Keystrokes, clipboard text and screen content are never recorded."
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Policies\System" "legalnoticetext" "During lab sessions AI-tool use is recorded and, in tests, blocked. Programs, websites and typing/paste statistics are recorded, never what you type or your clipboard text. Lab staff can view this screen live and may save a screenshot as evidence; every view is logged."
 
   ; write deploy-time CCC parameters into agent.toml before enrollment
   FileOpen $2 "$COMMONPROGRAMDATA\XephyGuard\agent.toml" w
@@ -275,8 +287,34 @@ Section "Agent" SecAgent
     ${If} $CAFP != ""
       StrCpy $1 "$1 --ca-fingerprint $\"$CAFP$\""
     ${EndIf}
-    DetailPrint "Enrolling with CCC Server ($CCC)..."
-    nsExec::ExecToLog '"$INSTDIR\xephyguard-agent.exe" enroll --key "$KEY" $1 --no-wait'
+    ; The service does not enroll by itself, so a failed enrollment here leaves the PC unenrolled. GPO startup
+    ; scripts often run before the network is up: retry the network failures (3 no CCC answered, 4 CA download,
+    ; 7 request failed), stop on the rest (5 fingerprint mismatch, 2/6/8 local errors).
+    StrCpy $3 0
+    ${Do}
+      IntOp $3 $3 + 1
+      DetailPrint "Enrolling with CCC Server ($CCC), attempt $3 of 6..."
+      nsExec::ExecToLog '"$INSTDIR\xephyguard-agent.exe" enroll --key "$KEY" $1 --no-wait'
+      Pop $0
+      ${If} $0 == 0
+        ${Break}
+      ${EndIf}
+      ${If} $0 != 3
+      ${AndIf} $0 != 4
+      ${AndIf} $0 != 7
+        ${Break}
+      ${EndIf}
+      ${If} $3 >= 6
+        ${Break}
+      ${EndIf}
+      Sleep 10000
+    ${Loop}
+    ${If} $0 != 0
+      DetailPrint "ERROR: enrollment failed (exit $0). Re-run the installer, or as administrator:"
+      DetailPrint '  "$INSTDIR\xephyguard-agent.exe" enroll --key <key> --ccc <address> --ca-fingerprint <sha256>'
+      MessageBox MB_ICONEXCLAMATION "Enrollment with the CCC failed (exit code $0). See the details list.$\r$\nThe agent is installed but this PC is not enrolled." /SD IDOK
+      SetErrorLevel 2
+    ${EndIf}
   ${EndIf}
   nsExec::ExecToLog 'sc.exe start XephyGuardAgent'
 
@@ -300,8 +338,31 @@ Section "Uninstall"
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="XephyGuard Lock"'
   ; The proxy's interception CA the agent added to Root (agent Step 41), found by the copy it kept.
   nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -Command "$$f = Join-Path $$env:ProgramData 'XephyGuard\interception-ca.crt'; if (Test-Path $$f) { $$t = (New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 $$f).Thumbprint; Remove-Item -Path ('Cert:\LocalMachine\Root\' + $$t) -ErrorAction SilentlyContinue; Remove-Item $$f -ErrorAction SilentlyContinue }"`
+  ; A PC without the agent must not keep trusting the lab CA or our code-signing certificate (Linux purge does the
+  ; same). Each is removed by the thumbprint of the copy we installed, so other Root entries are untouched.
+  nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -Command "foreach ($$p in @((Join-Path $$env:ProgramData 'XephyGuard\ca.crt'), '$INSTDIR\XerophyteLabs-CodeSigning.cer')) { if (Test-Path $$p) { $$t = (New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 $$p).Thumbprint; foreach ($$s in 'Root', 'TrustedPublisher') { Remove-Item -Path ('Cert:\LocalMachine\' + $$s + '\' + $$t) -ErrorAction SilentlyContinue } } }"`
   Delete /REBOOTOK "$INSTDIR\*.*"
   RMDir /REBOOTOK "$INSTDIR"
+  ; Browser and Copilot policies written at install (values only: a GPO may manage other values in these keys).
+  DeleteRegValue HKLM "Software\Policies\Microsoft\Edge" "HubsSidebarEnabled"
+  DeleteRegValue HKLM "Software\Policies\Microsoft\Edge" "CopilotPageContext"
+  DeleteRegValue HKLM "Software\Policies\Microsoft\Edge" "CopilotCDPPageContext"
+  DeleteRegValue HKLM "Software\Policies\Microsoft\Edge" "EdgeEntraCopilotPageContext"
+  DeleteRegValue HKLM "Software\Policies\Microsoft\Edge" "ComposeInlineEnabled"
+  DeleteRegValue HKLM "Software\Policies\Microsoft\Edge" "Microsoft365CopilotChatIconEnabled"
+  DeleteRegValue HKLM "Software\Policies\Microsoft\Edge" "QuicAllowed"
+  DeleteRegValue HKLM "Software\Policies\Microsoft\Edge" "DnsOverHttpsMode"
+  DeleteRegValue HKLM "Software\Policies\Google\Chrome" "GenAiDefaultSettings"
+  DeleteRegValue HKLM "Software\Policies\Google\Chrome" "GeminiSettings"
+  DeleteRegValue HKLM "Software\Policies\Google\Chrome" "HelpMeWriteSettings"
+  DeleteRegValue HKLM "Software\Policies\Google\Chrome" "DevToolsGenAiSettings"
+  DeleteRegValue HKLM "Software\Policies\Google\Chrome" "GenAILocalFoundationalModelSettings"
+  DeleteRegValue HKLM "Software\Policies\Google\Chrome" "QuicAllowed"
+  DeleteRegValue HKLM "Software\Policies\Google\Chrome" "DnsOverHttpsMode"
+  DeleteRegValue HKLM "Software\Policies\Mozilla\Firefox\DNSOverHTTPS" "Enabled"
+  DeleteRegValue HKLM "Software\Policies\Mozilla\Firefox\DNSOverHTTPS" "Locked"
+  DeleteRegValue HKLM "Software\Policies\Mozilla\Firefox\Certificates" "ImportEnterpriseRoots"
+  DeleteRegValue HKLM "Software\Policies\Microsoft\Windows\WindowsCopilot" "TurnOffWindowsCopilot"
   DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\XephyGuard"
   DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Policies\System" "legalnoticecaption"
   DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Policies\System" "legalnoticetext"
