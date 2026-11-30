@@ -2,9 +2,10 @@
 
 `xephyguard:install` (step `services`) renders these files from `<program-dir>/ccc-deploy/native/`
 (`server/app/Services/Setup/NativeTemplates.php`). It replaces every `@@NAME@@` and refuses values with
-`; { } " ' $ #`, spaces or newlines. Paths use forward slashes on Windows too, so the Windows program dir has no
-spaces (e.g. `C:/XephyGuard`, not `Program Files`). In `winsw/` files it also refuses `& < > %` (XML, WinSW expands
-`%VAR%`); there only `@@LAB_NAME@@` may contain spaces.
+`; { } " ' $ # \` or newlines; in `winsw/` files also `& < > %` (XML, WinSW expands `%VAR%`). Paths use forward
+slashes on Windows too. A value may contain a space (`C:/Program Files/XephyGuard Server`) only inside `"..."` on
+its line, in a `#` comment, or in XML text other than `<arguments>` / `<stoparguments>`; so every path in nginx,
+my.cnf and WinSW command lines is quoted. systemd units and php-fpm.conf (Linux, fixed folders) quote nothing.
 
 | Template | Rendered to |
 |---|---|

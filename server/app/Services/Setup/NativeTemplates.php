@@ -30,18 +30,41 @@ final class NativeTemplates
         ];
     }
 
-    /** Replaces every @@NAME@@; refuses unknown names, empty values and characters that could break out of the file syntax. */
+    /**
+     * Replaces every @@NAME@@; refuses unknown names, empty values and characters that could break out of the file
+     * syntax. A space (e.g. C:/Program Files/...) only where the template keeps the value in one token (spaceOk).
+     */
     public static function render(string $text, array $values, bool $xml = false): string
     {
-        return preg_replace_callback('/@@([A-Z_]+)@@/', function (array $m) use ($values, $xml) {
-            $v = $values[$m[1]] ?? throw new InvalidArgumentException("Template placeholder @@{$m[1]}@@ has no value");
-            $bad = '/[;{}"\'$#\\\\\x00-\x1f\x7f]|@@'.($xml && $m[1] === 'LAB_NAME' ? '' : '| ').($xml ? '|[&<>%]' : '').'/';
+        return preg_replace_callback('/@@([A-Z_]+)@@/', function (array $m) use ($text, $values, $xml) {
+            $name = $m[1][0];
+            $v = $values[$name] ?? throw new InvalidArgumentException("Template placeholder @@{$name}@@ has no value");
+            $bad = '/[;{}"\'$#\\\\\x00-\x1f\x7f]|@@'.($xml ? '|[&<>%]' : '').'/';
             if ($v === '' || preg_match($bad, $v)) {
-                throw new InvalidArgumentException("Unsafe or empty value for @@{$m[1]}@@ (no ; { } \" ' \$ # \\ or spaces)");
+                throw new InvalidArgumentException("Unsafe or empty value for @@{$name}@@ (no ; { } \" ' \$ # \\)");
+            }
+            if (str_contains($v, ' ') && ! self::spaceOk($text, $m[0][1], $xml)) {
+                throw new InvalidArgumentException("@@{$name}@@ has a space, but the template does not quote it there");
             }
 
             return $v;
-        }, $text);
+        }, $text, flags: PREG_OFFSET_CAPTURE);
+    }
+
+    /**
+     * Values hold no quote, # or newline, so they cannot leave a "..." string or a # comment. Inside "..." on the
+     * placeholder's line, after a # (nginx / my.cnf comment), or in XML text that is no WinSW command line
+     * (<arguments>, <stoparguments>: split at spaces) a space stays part of the value.
+     */
+    private static function spaceOk(string $text, int $at, bool $xml): bool
+    {
+        $start = strrpos(substr($text, 0, $at), "\n");
+        $before = substr($text, $start === false ? 0 : $start + 1, $at - ($start === false ? 0 : $start + 1));
+        if (substr_count($before, '"') % 2 === 1) {
+            return true;
+        }
+
+        return $xml ? ! preg_match('/arguments>[^<]*$/', $before) : str_contains($before, '#');
     }
 
     /** Writes the configs into the data folder, then the service files through $m. */

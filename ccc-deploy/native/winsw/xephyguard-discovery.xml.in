@@ -6,7 +6,7 @@
   <name>XephyGuard CCC: discovery</name>
   <description>Agent auto-discovery on UDP 47474</description>
   <executable>@@PYTHON@@</executable>
-  <arguments>@@PROGRAM_DIR@@/services/discovery.py</arguments>
+  <arguments>"@@PROGRAM_DIR@@/services/discovery.py"</arguments>
   <!-- Non-secret values only (Linux reads them from .env). -->
   <env name="XG_CA_DIR" value="@@DATA_DIR@@/ca"/>
   <env name="XG_CCC_IP" value="@@CCC_IP@@"/>

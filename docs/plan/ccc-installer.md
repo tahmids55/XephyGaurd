@@ -78,6 +78,9 @@ Gateway mode is not offered (code stays, untouched). The Docker `install.sh` pat
 - [x] 5.2 NSIS script: pages (folder, lab IP from list, lab name), preflight, files, vc_redist, shortcuts, uninstaller.
       Data dir `ProgramData\XephyGuard Server` (owner 2026-11-30). Not compiled (no makensis), never run on Windows.
       Open: on Linux the agent's state dir and the CCC data dir are both /var/lib/xephyguard.
+- [x] 5.3a server + ccc-deploy/native: template paths may contain spaces where quoted (the NSIS defaults `Program Files\
+      XephyGuard Server`, `ProgramData\XephyGuard Server` were refused; owner chose this fix 2026-11-30); tests.
+      `nginx -t` run on Linux with a spaced data dir; Windows nginx / MySQL / WinSW quoting not run.
 - [ ] 5.3 `firstrun.ps1`: `extension_dir` in `php\php.ini` (absolute), ProgramData ACLs, MySQL init, artisan install, WinSW register, firewall, trust lab CA on
       this PC only (THREAT_MODEL entry). Input from env XG_SETUP_PROGRAM_DIR/DATA_DIR/CCC_IP/LAB_SUBNET/LAB_NAME
       (xephyguard-server.nsi); add firstrun.ps1 to build-exe.sh; take ownership of a data dir a user pre-created.
