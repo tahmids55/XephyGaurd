@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\ValidationException;
 
 class Exam extends Model
 {
@@ -75,5 +76,51 @@ class Exam extends Model
     public function hasStarted(): bool
     {
         return $this->starts_at === null || ! $this->starts_at->isFuture();
+    }
+
+    /**
+     * Questions, options and test cases may change only in a draft nobody has entered: students then never
+     * see an exam change under them, and their saved answers and shuffled order stay valid.
+     */
+    public function isEditable(): bool
+    {
+        return $this->status === 'draft' && ! $this->attempts()->exists();
+    }
+
+    public function ensureEditable(): void
+    {
+        if (! $this->isEditable()) {
+            throw ValidationException::withMessages(['exam' => $this->attempts()->exists()
+                ? 'Students have already entered this exam, so its questions are frozen.'
+                : 'Set the exam back to draft to change its questions.']);
+        }
+    }
+
+    /**
+     * What stops the exam from being opened.
+     *
+     * @return list<string>
+     */
+    public function problems(): array
+    {
+        $questions = $this->questions()->with('options')->get();
+        if ($questions->isEmpty()) {
+            return ['The exam has no questions.'];
+        }
+        $problems = [];
+        foreach ($questions->values() as $i => $question) {
+            if ($question->type !== 'mcq') {
+                continue;
+            }
+            $number = $i + 1;
+            if ($question->options->count() < 2) {
+                $problems[] = "Question $number needs at least two options.";
+            }
+            if ($question->options->where('is_correct', true)->count() !== 1) {
+                $problems[] = "Question $number needs exactly one correct option.";
+            }
+        }
+
+        return $problems;
     }
 }

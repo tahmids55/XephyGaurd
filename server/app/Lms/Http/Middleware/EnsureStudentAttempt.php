@@ -31,6 +31,9 @@ class EnsureStudentAttempt
 
             return $attempt ? $redirect->withErrors(['exam_id' => 'This exam is not open.']) : $redirect;
         }
+        // A URL that names an attempt must name this one (a stale tab of an earlier sign-in is refused).
+        $named = $request->route('attempt');
+        abort_if($named !== null && (string) $named !== (string) $attempt->id, 403, 'This is not your attempt.');
         $request->attributes->set(self::ATTRIBUTE, $attempt);
 
         return $next($request);

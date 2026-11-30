@@ -15,8 +15,12 @@ use App\Http\Controllers\Web\RosterController;
 use App\Http\Controllers\Web\SessionController;
 use App\Http\Controllers\Web\SetupController;
 use App\Http\Controllers\Web\SignatureController;
+use App\Lms\Http\Controllers\ExamController;
+use App\Lms\Http\Controllers\OptionController;
+use App\Lms\Http\Controllers\QuestionController;
 use App\Lms\Http\Controllers\StudentAuthController;
 use App\Lms\Http\Controllers\StudentExamController;
+use App\Lms\Http\Controllers\TestCaseController;
 use Illuminate\Support\Facades\Route;
 
 // ---- public (no login): student notice, CA certificate, agent installers -------------------
@@ -36,7 +40,11 @@ Route::prefix('lms')->name('lms.')->group(function () {
     Route::get('/login', [StudentAuthController::class, 'show'])->name('login');
     Route::post('/login', [StudentAuthController::class, 'login']);   // failures are throttled in the controller
     Route::post('/logout', [StudentAuthController::class, 'logout'])->name('logout');
-    Route::get('/exam', [StudentExamController::class, 'show'])->name('exam')->middleware('lms.student');
+    Route::middleware('lms.student')->group(function () {
+        Route::get('/exam', [StudentExamController::class, 'show'])->name('exam');
+        Route::post('/attempts/{attempt}/answers', [StudentExamController::class, 'saveAnswer'])->whereNumber('attempt')->name('answers.save');
+        Route::post('/attempts/{attempt}/submit', [StudentExamController::class, 'submit'])->whereNumber('attempt')->name('submit');
+    });
 });
 
 Route::group([], function () {
@@ -83,6 +91,24 @@ Route::group([], function () {
             Route::post('/enroll/tokens/{token}/revoke', [EnrollmentController::class, 'revokeToken'])->name('enroll.token_revoke');
             Route::post('/pcs/{pc}/rename', [EnrollmentController::class, 'rename'])->name('pcs.rename');
             Route::post('/lab/layout', [DashboardController::class, 'saveLayout'])->name('lab.layout');
+
+            // LMS exam builder: teacher = assistant and up (docs/plan/LMS_PLAN.md)
+            Route::prefix('lms')->name('lms.')->group(function () {
+                Route::get('/exams', [ExamController::class, 'index'])->name('exams.index');
+                Route::post('/exams', [ExamController::class, 'store'])->name('exams.store');
+                Route::get('/exams/{exam}', [ExamController::class, 'show'])->name('exams.show');
+                Route::put('/exams/{exam}', [ExamController::class, 'update'])->name('exams.update');
+                Route::delete('/exams/{exam}', [ExamController::class, 'destroy'])->name('exams.destroy');
+                Route::post('/exams/{exam}/questions', [QuestionController::class, 'store'])->name('questions.store');
+                Route::put('/questions/{question}', [QuestionController::class, 'update'])->name('questions.update');
+                Route::delete('/questions/{question}', [QuestionController::class, 'destroy'])->name('questions.destroy');
+                Route::post('/questions/{question}/options', [OptionController::class, 'store'])->name('options.store');
+                Route::put('/options/{option}', [OptionController::class, 'update'])->name('options.update');
+                Route::delete('/options/{option}', [OptionController::class, 'destroy'])->name('options.destroy');
+                Route::post('/questions/{question}/test-cases', [TestCaseController::class, 'store'])->name('cases.store');
+                Route::put('/test-cases/{testCase}', [TestCaseController::class, 'update'])->name('cases.update');
+                Route::delete('/test-cases/{testCase}', [TestCaseController::class, 'destroy'])->name('cases.destroy');
+            });
         });
 
         // instructor: sessions, overrides, timetable, reports, roster
