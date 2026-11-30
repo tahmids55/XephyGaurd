@@ -25,7 +25,8 @@ class AgentDiagnosticsTest extends TestCase
     {
         $this->bootLab();
         $this->actingAs($this->user('instructor'))->get('/debug')->assertForbidden();
-        $this->actingAs($this->user('admin'))->get('/debug')->assertOk()->assertSee('Server chain')->assertSee('Command log');
+        $this->actingAs($this->user('admin'))->get('/debug')->assertOk()->assertSee('Server chain')->assertSee('Command log')
+            ->assertSee('Classic look')->assertSee('Modern look');
     }
 
     public function test_verdict_names_the_broken_hop(): void

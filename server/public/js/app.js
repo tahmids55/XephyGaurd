@@ -634,6 +634,16 @@ document.addEventListener('alpine:init', () => {
   });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (Alpine.store('theme').mode === 'system') apply('system'); });
 
+  /* ---------- Look: classic (default) or modern; css/xg.css scopes the classic skin to html[data-skin=classic] ---------- */
+  Alpine.store('skin', {
+    mode: document.documentElement.dataset.skin === 'modern' ? 'modern' : 'classic',
+    set(m) {
+      this.mode = m === 'modern' ? 'modern' : 'classic';
+      try { localStorage.setItem('xg-skin', this.mode); } catch (e) {}
+      document.documentElement.dataset.skin = this.mode;
+    }
+  });
+
   /* ---------- Sidebar (rail) expand / collapse ---------- */
   Alpine.store('rail', {
     wide: document.documentElement.dataset.rail === 'wide',
