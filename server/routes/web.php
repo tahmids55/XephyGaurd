@@ -15,6 +15,7 @@ use App\Http\Controllers\Web\RosterController;
 use App\Http\Controllers\Web\SessionController;
 use App\Http\Controllers\Web\SetupController;
 use App\Http\Controllers\Web\SignatureController;
+use App\Lms\Http\Controllers\CodeRunController;
 use App\Lms\Http\Controllers\ExamController;
 use App\Lms\Http\Controllers\OptionController;
 use App\Lms\Http\Controllers\QuestionController;
@@ -44,6 +45,8 @@ Route::prefix('lms')->name('lms.')->group(function () {
         Route::get('/exam', [StudentExamController::class, 'show'])->name('exam');
         Route::post('/attempts/{attempt}/answers', [StudentExamController::class, 'saveAnswer'])->whereNumber('attempt')->name('answers.save');
         Route::post('/attempts/{attempt}/submit', [StudentExamController::class, 'submit'])->whereNumber('attempt')->name('submit');
+        // limits, rate (1 per 3 s) and the run queue are in the controller (P3)
+        Route::post('/attempts/{attempt}/run', CodeRunController::class)->whereNumber('attempt')->name('run');
     });
 });
 
