@@ -15,6 +15,8 @@ use App\Http\Controllers\Web\RosterController;
 use App\Http\Controllers\Web\SessionController;
 use App\Http\Controllers\Web\SetupController;
 use App\Http\Controllers\Web\SignatureController;
+use App\Lms\Http\Controllers\StudentAuthController;
+use App\Lms\Http\Controllers\StudentExamController;
 use Illuminate\Support\Facades\Route;
 
 // ---- public (no login): student notice, CA certificate, agent installers -------------------
@@ -28,6 +30,14 @@ Route::get('/proxy.pac', [PublicController::class, 'proxyPac'])->name('proxy.pac
 Route::get('/downloads', [PublicController::class, 'downloadsIndex'])->name('downloads.index');
 Route::get('/downloads.html', [PublicController::class, 'downloadsIndex'])->name('downloads.html');
 Route::get('/downloads/{file}', [PublicController::class, 'download'])->name('downloads');
+
+// ---- LMS exams: students sign in on the `student` guard (docs/plan/LMS_PLAN.md) ------------
+Route::prefix('lms')->name('lms.')->group(function () {
+    Route::get('/login', [StudentAuthController::class, 'show'])->name('login');
+    Route::post('/login', [StudentAuthController::class, 'login']);   // failures are throttled in the controller
+    Route::post('/logout', [StudentAuthController::class, 'logout'])->name('logout');
+    Route::get('/exam', [StudentExamController::class, 'show'])->name('exam')->middleware('lms.student');
+});
 
 Route::group([], function () {
     Route::get('/setup', [SetupController::class, 'show'])->name('setup.show');
