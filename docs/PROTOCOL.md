@@ -131,7 +131,7 @@ and a listed field with the wrong type, is dropped before storage; strings are c
 | `gpu_sample` | `util_pct, mem_used_mb, mem_total_mb, gpu` [128] (only spikes) |
 | `tamper` | `kind` [32] ∈ binary_hash_mismatch, binary_changed, helper_binary_missing, config_changed, ca_removed, ca_changed, clock_change, helper_missing, helper_terminated, signature_invalid, isolation_rule_removed, network_lock_removed; optional `detail` [256], `path` [512], `expected, actual` [128], `pinned, delta_ms, at, bundle_version` |
 | `helper_status` | `connected, pid, session, display, caps` (map), `helper_version` |
-| `command_result` | `command_id, status` [16], `detail` (map ≤ 32 entries) |
+| `command_result` | `command_id, status` [16], `detail` (`helpers, isolated, requested, pong, reason` [128], `processes[]` ≤ 64 × `pid, exe` [256], `killed`) |
 | `capabilities` | reserved (not sent by the current agent): `caps` (map) |
 
 ### Actions (policy per mode)

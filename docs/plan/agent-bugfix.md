@@ -54,7 +54,7 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
   alert-only (`severity: medium`): `proc.jan` and `proc.editor.void` lowered to `medium`, `lms`/`comet`/`poe` split
   into `medium` rules `proc.lmstudio_cli`/`proc.desktop.comet`/`proc.desktop.poe`, `amp`/`crush`/`goose` kept in
   `medium` `proc.cli.misc`.)*
-- [ ] 8. **BUG-21** `server/app/Services/Ingest/EventSchema.php`: allow `command_result.detail.processes` as a capped
+- [x] 8. **BUG-21** `server/app/Services/Ingest/EventSchema.php`: allow `command_result.detail.processes` as a capped
   list of `{pid, exe, killed}` objects instead of letting `map2:32` drop integer-indexed items. Add feature/unit test.
 - [ ] 9. **BUG-22 (agent)** `agent/core/src/uplink.cpp`: on `collected`/`superseded` log an error once and back off
   (60 s); on `rejected` stop polling. Add unit test if reachable.

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Models\Agent;
+use App\Models\Command;
 use App\Models\Event;
 use App\Services\Ingest\EventSchema;
 use App\Services\SessionManager;
@@ -76,6 +77,64 @@ class IngestSchemaTest extends TestCase
         $this->assertArrayNotHasKey('leak', $pc->usage);
         $this->assertSame(0.5, $pc->usage['cpu_pct']);
         $this->assertSame(['fps' => 3], $pc->usage['screen']);
+    }
+
+    public function test_command_result_preserves_kill_processes_and_caps_list(): void
+    {
+        $lab = $this->bootLab();
+        [$pc, $token, $cert] = $this->enrolledPc();
+        app(SessionManager::class)->start($lab, $this->profile('Test: AI blocked'), 'CS101');
+        $cmd = Command::create(['pc_id' => $pc->id, 'type' => 'kill', 'args' => ['exe' => 'ollama']]);
+
+        $this->withHeaders($this->agentHeaders($token, $cert))->postJson('/api/agent/v1/events', [
+            'v' => 1, 'pc_id' => (string) $pc->id,
+            'heartbeat' => ['mode' => 'test', 'user' => 'alice', 'local_time_ms' => now()->getTimestampMs()],
+            'events' => [[
+                'seq' => 1, 'ts' => now()->getTimestampMs(), 'type' => 'command_result',
+                'data' => [
+                    'command_id' => (string) $cmd->id, 'status' => 'ok',
+                    'detail' => [
+                        'processes' => [
+                            ['pid' => 123, 'exe' => 'ollama', 'killed' => true, 'cmdline' => 'secret'],
+                            ['pid' => 456, 'exe' => str_repeat('a', 300), 'killed' => false],
+                            'junk',
+                        ],
+                        'unknown_key' => 'dropped',
+                    ],
+                ],
+            ]],
+        ])->assertOk();
+
+        $expected = [
+            'processes' => [
+                ['pid' => 123, 'exe' => 'ollama', 'killed' => true],
+                ['pid' => 456, 'exe' => str_repeat('a', 256), 'killed' => false],
+            ],
+        ];
+        $this->assertSame($expected, $this->data('command_result')['detail']);
+        $cmd->refresh();
+        $this->assertSame('ok', $cmd->status);
+        $this->assertSame($expected, $cmd->result);
+
+        // Cap processes list at 64 items and drop non-list processes maps while preserving other detail keys.
+        $many = array_map(fn (int $i) => ['pid' => $i, 'exe' => 'worker', 'killed' => true], range(1, 80));
+        $cleaned = EventSchema::clean('command_result', [
+            'command_id' => '9', 'status' => 'ok',
+            'detail' => ['processes' => $many, 'helpers' => 1, 'isolated' => false, 'requested' => true, 'pong' => 42, 'reason' => 'busy'],
+        ]);
+        $this->assertCount(64, $cleaned['detail']['processes']);
+        $this->assertSame(64, $cleaned['detail']['processes'][63]['pid']);
+        $this->assertSame(1, $cleaned['detail']['helpers']);
+        $this->assertFalse($cleaned['detail']['isolated']);
+        $this->assertTrue($cleaned['detail']['requested']);
+        $this->assertSame(42, $cleaned['detail']['pong']);
+        $this->assertSame('busy', $cleaned['detail']['reason']);
+
+        $badMap = EventSchema::clean('command_result', [
+            'command_id' => '9', 'status' => 'ok',
+            'detail' => ['processes' => ['a' => ['pid' => 1, 'exe' => 'ollama', 'killed' => true]]],
+        ]);
+        $this->assertSame([], $badMap['detail']);
     }
 
     public function test_every_known_type_has_a_schema(): void
