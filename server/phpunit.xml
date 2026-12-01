@@ -34,6 +34,16 @@
         <env name="SCREEN_GATEWAY_SECRET" value="phpunit-ephemeral-gateway-secret-32b"/>
         <!-- port 9 (discard): revoke calls in tests never reach a locally running gateway; tests that check them use Http::fake -->
         <env name="SCREEN_GATEWAY_INTERNAL_URL" value="http://127.0.0.1:9"/>
+        <!-- The config defaults (as in CI, which has no .env), so a local install's .env cannot leak in: a native dev
+             .env made tests fail and made them overwrite the running proxy's state.json. Paths are relative to server/. -->
+        <env name="XG_NETWORK_MODE" value="gateway"/>
+        <env name="XG_NATIVE" value="false"/>
+        <env name="XG_CCC_IP" value="127.0.0.1"/>
+        <env name="XG_LAB_SUBNET" value="192.168.10.0/24"/>
+        <env name="XG_INTERNAL_URL" value="http://app"/>
+        <env name="XG_CA_DIR" value="storage/app/private/ca"/>
+        <env name="XG_NET_STATE" value="storage/app/net/state.json"/>
+        <env name="XG_PROXY_STATS" value="storage/logs/proxy/proxy-stats.json"/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
