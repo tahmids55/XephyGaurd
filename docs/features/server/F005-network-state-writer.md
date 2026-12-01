@@ -5,9 +5,9 @@
 - **Source:** [docs/FEATURES.md](../../FEATURES.md) (status legend, roles, `S/` = `server/app/`, `A/` = `agent/`)
 
 - **What:** regenerates the JSON state the DNS, nftables and proxy containers read (groups, PC
-  IPs, blocklists, inspect hosts, proxy mode).
+  IPs, blocklists, inspect hosts, proxy mode; allowlist fields while an allowlist PC exists, F135).
 - **Trigger:** `php artisan xephyguard:net:write`; automatically after saving settings, profiles,
-  blocklists, retiring a PC, setup.
+  blocklists, allowlist templates, retiring a PC, setup.
 - **Code:** `S/Console/Commands/NetWrite.php`, `S/Services/NetworkPolicyWriter.php` (`build`, `write`).
 - **In/out/side effects:** writes `XG_NET_STATE` (default `storage/app/net/state.json`) atomically
   (unique temp file + rename), mode 0640 (lab IPs and policy; no secret since S-60: `events_token` is no longer written, the proxy reads env `XG_INTERNAL_TOKEN`, `state_json_holds_no_events_token`); the sidecars read it as root.

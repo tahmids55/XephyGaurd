@@ -5,7 +5,7 @@ templates**, a student PC reaches **only** the CCC and the domains in those temp
 A template is a named set of allowed domains (e.g. "Python documentation"). Instructor request 2026-12-01.
 
 Status: **planned**, DECISIONS #40 **approved by the owner 2026-12-01** (with the open-decision answers and the
-contract below). Steps 1-3 (tables, seed templates, seed import, admin pages, profile picker) are done; nothing enforces an allowlist yet. Today XephyGuard has only the blocklist path:
+contract below). Steps 1-4 (tables, seed templates, seed import, admin pages, profile picker, state-document fields) are done; nothing enforces an allowlist yet. Today XephyGuard has only the blocklist path:
 `data/blocklists/*.txt` → `blocklist_entries` → `NetworkPolicyWriter` (state document) → `proxy/xg_netpolicy`
 (Unbound, nftables, mitmproxy).
 
@@ -85,9 +85,27 @@ Three new fields in the state document `NetworkPolicyWriter` writes. All existin
   (`DELETE /allowlists/{slug}`, admin, audit `allowlist.template_delete` with the domains): refused for built-in templates
   (owner 2026-12-01: the seed import would bring them back) and while a profile picks the template (names the profiles);
   the template page shows "Used by". Tests: `ProfileAllowlistTest`. Not looked at in a browser.
-- [ ] 4 server: `NetworkPolicyWriter` writes `groups.allowlist`, `allowlists`, `allowlist_clients`,
+- [x] 4 server: `NetworkPolicyWriter` writes `groups.allowlist`, `allowlists`, `allowlist_clients`,
   `group_categories.allowlist` per the contract; a profile whose templates were deleted gives `[]` (fail closed);
   net state is rewritten when a template changes; tests. CROSS: proxy reads it from Step 5.
+  Done 2026-12-01. `NetworkPolicyWriter::allowlists()`: a PC is an allowlist PC when it is in a running session and its
+  effective profile (session profile or per-PC override) has mode test / practice and picks at least one template;
+  checked before `exempt` (an override profile with templates but no block categories restricts, it does not exempt).
+  Key `p<profile id>`; list = union of the enabled entries of the picked templates, re-normalized with
+  `AllowlistService::normalize` (a stored entry it refuses is skipped with a log warning), sorted, de-duplicated; a
+  missing template or one with no enabled entry adds nothing, so such a profile gets `[]`. `group_categories.allowlist`
+  = union of those profiles' `block_categories` (decision 2); `always_block` (`doh`) is not repeated there, the proxy
+  adds it to every group already (`State.blocked_domains_for_group`). Precedence as `State._disjoint`: an IP already
+  exempt or isolated is left out, an allowlist IP is removed from test / block_ai, an IP shared by two PC rows keeps
+  the key of the lower PC id. Allowlist PCs that block a category count for `google.force_udm14` as test / block_ai
+  PCs do (so moving a class onto an allowlist does not switch udm14 off). **The four new keys are written only while
+  an allowlist PC exists** (absent, not empty, otherwise): a lab without one gets the Step-3 document unchanged
+  (test pins the key list and compares the JSON), and missing already means "no allowlist" in the contract. One
+  extra query for all templates (query-count test now includes allowlist PCs, still ≤ 7). `AllowlistController`
+  rewrites the state after every change (create, rename, add, import, toggle, remove, template delete); profile save
+  already did. Tests: `AllowlistNetStateTest`, `NetworkPolicyWriterTest`. **Gap until Step 5:** today's proxy
+  ignores `groups.allowlist` (not in `GROUP_PRECEDENCE`), so an allowlist PC gets no network blocking at all, not even
+  its AI categories; Steps 5-8 should land before any deployment with an allowlist profile in use.
 - [ ] 5 proxy: `xg_netpolicy.state` parses and validates the new fields (missing = today, fail closed, precedence);
   tests with server-shaped documents.
 - [ ] 6 proxy: Unbound view per allowlist key: answer only allowed names (and CCC names), refuse the rest; blocklist

@@ -195,7 +195,7 @@ Route::group([], function () {
             Route::post('/signatures/publish', [SignatureController::class, 'publish'])->name('signatures.publish');
             Route::post('/signatures/{version}/activate', [SignatureController::class, 'activate'])->name('signatures.activate');
 
-            // allowlist templates (F135, docs/plan/allowlist.md Steps 2-3); not enforced yet
+            // allowlist templates (F135, docs/plan/allowlist.md Steps 2-4); in the state document, not enforced by the proxy yet
             Route::get('/allowlists', [AllowlistController::class, 'index'])->name('allowlists.index');
             Route::post('/allowlists', [AllowlistController::class, 'store'])->name('allowlists.store');
             Route::get('/allowlists/{template:slug}', [AllowlistController::class, 'show'])->name('allowlists.show');

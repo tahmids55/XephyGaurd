@@ -10,17 +10,24 @@ use App\Models\AllowlistTemplate;
 use App\Models\Profile;
 use App\Services\AllowlistService;
 use App\Services\Audit;
+use App\Services\NetworkPolicyWriter;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
 /**
- * Allowlist template editor (docs/plan/allowlist.md Steps 2-3, F135). Admin only, every change audited in the same
- * transaction. Templates are not enforced yet, so nothing here rewrites the network state (Step 4).
+ * Allowlist template editor (docs/plan/allowlist.md Steps 2-4, F135). Admin only, every change audited in the same
+ * transaction. Every change rewrites the network state after its commit (Step 4): a profile that picks the template
+ * then gets the new domain set; for a template no running session uses, the document stays as it was.
  */
 class AllowlistController extends Controller
 {
+    private static function writeNetState(): void
+    {
+        app(NetworkPolicyWriter::class)->write();
+    }
+
     public function index()
     {
         return view('allowlists.index', [
@@ -42,6 +49,7 @@ class AllowlistController extends Controller
 
             return $tpl;
         });
+        self::writeNetState();
 
         return redirect()->route('allowlists.show', $tpl)->with('status', 'Template created. Add the domains it allows.');
     }
@@ -75,6 +83,7 @@ class AllowlistController extends Controller
                 'domains' => $template->entries()->orderBy('value')->pluck('value')->all()]);
             $template->delete();                                 // entries go with it (cascade)
         });
+        self::writeNetState();
 
         return redirect()->route('allowlists.index')->with('status', "Template \"{$template->name}\" deleted.");
     }
@@ -95,6 +104,7 @@ class AllowlistController extends Controller
             Audit::log('allowlist.update', $template, ['slug' => $template->slug, 'before' => $before,
                 'after' => $template->only(['name', 'description'])]);
         });
+        self::writeNetState();
 
         return back()->with('status', 'Template saved.');
     }
@@ -117,6 +127,7 @@ class AllowlistController extends Controller
         if (! $entry->wasRecentlyCreated) {
             return back()->withErrors(['value' => "$entry->value is already in this template."])->withInput();
         }
+        self::writeNetState();
 
         return back()->with('status', "$entry->value allowed (and its subdomains).");
     }
@@ -135,6 +146,7 @@ class AllowlistController extends Controller
 
             return $res;
         });
+        self::writeNetState();
 
         return back()->with('status', "{$res['added']} added, {$res['already']} already listed, {$res['refused_count']} refused.")
             ->with('refused', $res['refused']);
@@ -146,6 +158,7 @@ class AllowlistController extends Controller
             $svc->setEnabled($entry, ! $entry->enabled);
             Audit::log('allowlist.toggle', $entry, ['slug' => $entry->template->slug, 'value' => $entry->value, 'enabled' => $entry->enabled]);
         });
+        self::writeNetState();
 
         return $request->expectsJson() ? response()->json(['ok' => true, 'enabled' => $entry->enabled]) : back();
     }
@@ -156,6 +169,7 @@ class AllowlistController extends Controller
             Audit::log('allowlist.delete', $entry, ['slug' => $entry->template->slug, 'value' => $entry->value]);
             $svc->removeEntry($entry);
         });
+        self::writeNetState();
 
         return $request->expectsJson() ? response()->json(['ok' => true]) : back()->with('status', "$entry->value removed.");
     }

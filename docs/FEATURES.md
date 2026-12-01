@@ -119,9 +119,9 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 
 ### F5. Network state writer
 - **What:** regenerates the JSON state the DNS, nftables and proxy containers read (groups, PC
-  IPs, blocklists, inspect hosts, proxy mode).
+  IPs, blocklists, inspect hosts, proxy mode; allowlist fields while an allowlist PC exists, F135).
 - **Trigger:** `php artisan xephyguard:net:write`; automatically after saving settings, profiles,
-  blocklists, retiring a PC, setup.
+  blocklists, allowlist templates, retiring a PC, setup.
 - **Code:** `S/Console/Commands/NetWrite.php`, `S/Services/NetworkPolicyWriter.php` (`build`, `write`).
 - **In/out/side effects:** writes `XG_NET_STATE` (default `storage/app/net/state.json`).
   `inspect_hosts` and `google.hide_selectors` come from `data/network/proxy.yaml` unless an admin saved a
@@ -387,7 +387,7 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 ### F29. Profiles
 - **What:** list of profiles; admin creates, edits and deletes them (mode, collectors, intervals,
   actions, title capture, proxy options, notice text). Test and Practice profiles can pick allowlist templates
-  (`network.allowlist.templates`, F135; not enforced yet, not sent to agents).
+  (`network.allowlist.templates`, F135; written to the network state document, not enforced yet, not sent to agents).
 - **Trigger:** `GET /profiles` (+ `.html`, instructor and up); `POST /profiles/{profile?}`,
   `DELETE /profiles/{profile}` (admin).
 - **Code:** `S/Http/Controllers/Web/ProfileController.php`, `S/Models/Profile.php`, `PolicyService`.
@@ -763,16 +763,26 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
   no allowlist). Unknown slugs and ticks on an Always-on profile are refused. `DELETE /allowlists/{slug}` (admin,
   audit `allowlist.template_delete` with the domains) deletes a staff-made template; refused for built-in templates
   and while a profile picks it (the refusal names the profiles; the template page shows "Used by").
+- **State document (Step 4):** `NetworkPolicyWriter` puts every PC of a running Test / Practice session whose
+  effective profile (also a per-PC override) picks a template into `groups.allowlist` (never also in test, block_ai or
+  exempt; isolated and exempt PCs stay there), with `allowlists {"p<profile id>": [domains]}` (union of the enabled
+  entries, normalized, sorted, de-duplicated), `allowlist_clients {"p<profile id>": [ips]}` and
+  `group_categories.allowlist` (the block categories of those profiles; `always_block` applies to every group). A
+  profile whose templates are gone or have no enabled entry gets `[]` (CCC only). The new keys are written only while
+  an allowlist PC exists. Every template change (create, rename, add, import, toggle, remove, template delete) and
+  every profile save rewrites the state.
 - **Code:** `S/Services/AllowlistService.php` (normalize: IPs and paths refused with a reason; seed import; staff
   create / rename / add / import / toggle / remove), `S/Http/Controllers/Web/AllowlistController.php`,
   `resources/views/allowlists/`, `S/Models/AllowlistTemplate.php`,
   `S/Models/AllowlistEntry.php`, migration `2026_12_01_000400_create_allowlist_tables.php`; imported by
   `Bootstrap::run`. Profile pick: `ProfileController::saveProfile`, `Profile::allowlistTemplates()`,
-  `resources/views/profiles/index.blade.php`.
-- **Status:** planned. Steps 1-3 of 10 done: tables, seed templates, seed import (`AllowlistTest`), the admin
-  pages (`AllowlistUiTest`) and the profile picker with template delete (`ProfileAllowlistTest`); pages rendered in
-  tests, not looked at in a browser. **Nothing enforces an allowlist yet**: the profile field is stored but neither
-  sent to agents nor written to the state document, no proxy support; template edits do not rewrite the network state.
+  `resources/views/profiles/index.blade.php`. State document: `NetworkPolicyWriter::allowlists()`.
+- **Status:** planned. Steps 1-4 of 10 done: tables, seed templates, seed import (`AllowlistTest`), the admin
+  pages (`AllowlistUiTest`), the profile picker with template delete (`ProfileAllowlistTest`) and the state-document
+  fields (`AllowlistNetStateTest`); pages rendered in tests, not looked at in a browser. **Nothing enforces an
+  allowlist yet**: the profile field is not sent to agents, and the proxy ignores the new fields until Step 5, so
+  until Steps 5-8 an allowlist PC is in no group the proxy knows and gets **no network blocking at all** (also not its
+  AI categories); do not deploy a CCC with an allowlist profile in use before then.
 - **Test:** 1. `php artisan test --filter=Allowlist`. 2. As admin open Plan → Allowlists, open "Python documentation",
   add `peps.python.org`, then try `10.0.0.1`: refused with the reason; the audit log shows `allowlist.add`.
   3. Profiles → "Test: AI blocked": tick "Python documentation", save; the audit log's `profile.save` row lists

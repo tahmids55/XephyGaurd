@@ -13,7 +13,8 @@ use Symfony\Component\Yaml\Yaml;
 
 /**
  * Allowlist templates (docs/plan/allowlist.md, DECISIONS #40): named sets of allowed domains, seeded from
- * data/allowlists/*.yaml. Only stores them; nothing enforces them yet (later plan steps).
+ * data/allowlists/*.yaml. Only stores them; NetworkPolicyWriter puts the picked ones into the state document (Step 4),
+ * the proxy does not enforce them yet (Steps 5-8).
  */
 class AllowlistService
 {
