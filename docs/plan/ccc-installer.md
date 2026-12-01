@@ -131,8 +131,12 @@ New Go dependency `golang.org/x/sys` (approved with #41). Linux keeps Piston.
       service lists (`firstrun.ps1`, `xephyguard-server.nsi`, working-tree `xephyguard-control.ps1`) to 11 services
       and uninstaller `RMDir /r "$INSTDIR\runner"`. `bash -n`, PowerShell parse check, and `windows-ccc/test.sh` pass
       in WSL; installer `.exe` not rebuilt on this PC (no `makensis`/`php8.3`/`unzip`/`go` in WSL).
-- [ ] R.4 server: config for the native runner (URL, language versions) and an `xephyguard:doctor` check (runner
+- [x] R.4 server: config for the native runner (URL, language versions) and an `xephyguard:doctor` check (runner
       answers, C / C++ / Python / Java present); tests.
+      Done 2026-12-02: env-configurable `piston_versions` (`XG_PISTON_VERSION_{C,CPP,PYTHON,JAVA}`, defaulting to `*`
+      when `XG_NATIVE=true` and `native.env` setting `XG_PISTON_URL` + `*`), `PistonClient::runtimes()`, and
+      `HealthChecks` `Code runner` row for Docker and native Windows (skipped on native Linux `.deb`); `pint --test`
+      and 487/489 server tests pass (2 skipped, 0 failed).
 - [ ] R.5 server: CRLF normalization in grading (`OutputMatch` already maps CRLF to LF in output; cover every
       compared value with `\r\n` runner output); tests.
 - [ ] R.6 [ASK] Windows: runner under its virtual service account (profiles, slot ACLs, limits) and a Windows 10

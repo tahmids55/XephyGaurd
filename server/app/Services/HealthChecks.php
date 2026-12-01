@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Lms\Services\PistonClient;
 use App\Models\Pc;
 use App\Models\Setting;
 use App\Models\SignatureVersion;
@@ -26,6 +27,8 @@ class HealthChecks
 
     /** @var Collection<int, Pc>|null */
     private ?Collection $pcs = null;
+
+    public function __construct(private ?string $osFamily = null) {}
 
     /**
      * Every check runs on its own: one that throws is reported as an error row and the rest still run.
@@ -181,6 +184,36 @@ class HealthChecks
             return [$ok, $ok ? 'Behavioral scoring service answers' : 'Behavioral scoring service does not answer'];
         });
 
+        // Docker runs Piston; native Windows runs xephyguard-runner (DECISIONS #41). Native Linux .deb has no runner.
+        $os = $this->osFamily ?? PHP_OS_FAMILY;
+        if (! config('xephyguard.native') || $os === 'Windows') {
+            $runnerFix = config('xephyguard.native')
+                ? 'Check the xephyguard-runner service and its log in the data folder'
+                : 'docker compose logs piston; install languages with sudo bash ccc-deploy/bin/xg-piston-packages.sh';
+            $add('Code runner', $runnerFix, 'warning', function () {
+                $runtimes = app(PistonClient::class)->runtimes();
+                if ($runtimes === null) {
+                    return [false, 'Code runner at '.config('xephyguard.piston_url').' does not answer'];
+                }
+                $have = $missing = [];
+                foreach (PistonClient::REQUIRED_LANGUAGES as $key => [$lang, $label]) {
+                    $versions = $runtimes[$lang] ?? [];
+                    $want = (string) (config("xephyguard.piston_versions.{$key}") ?: '*');
+                    $matched = $want === '*' ? ($versions[0] ?? null) : (in_array($want, $versions, true) ? $want : null);
+                    if ($matched === null) {
+                        $missing[] = $want === '*' ? $label : "$label ($want)";
+                    } else {
+                        $have[] = $matched !== '' ? "$label ($matched)" : $label;
+                    }
+                }
+                if ($missing !== []) {
+                    return [false, 'Missing languages: '.implode(', ', $missing).' (has: '.($have ? implode(', ', $have) : 'none').')'];
+                }
+
+                return [true, implode(', ', $have)];
+            });
+        }
+
         $add('Background jobs', $this->hint('queue', 'docker compose logs worker'), 'warning', function () {
             $backlog = DB::table('jobs')->count();
 
@@ -298,7 +331,7 @@ class HealthChecks
             return $docker;
         }
 
-        return PHP_OS_FAMILY === 'Windows' ? "Check the xephyguard-$service service and its log in the data folder"
+        return ($this->osFamily ?? PHP_OS_FAMILY) === 'Windows' ? "Check the xephyguard-$service service and its log in the data folder"
             : "Check the service: sudo journalctl -u xephyguard-$service -n 50";
     }
 

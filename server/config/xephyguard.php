@@ -35,12 +35,18 @@ return [
     'analysis_url' => env('XG_ANALYSIS_URL', 'http://analysis:8090'),
     'analysis_token' => env('XG_ANALYSIS_TOKEN'),            // CCC -> analysis /score only; must differ from internal_token
 
-    // LMS code runner: Piston on the CCC (ccc-deploy `piston` service), loopback only, never reachable from lab PCs.
+    // LMS code runner: Piston (Docker) or xephyguard-runner (native Windows, DECISIONS #41), loopback only.
     'piston_url' => env('XG_PISTON_URL', 'http://127.0.0.1:2000'),
     'piston_slots' => 8,                                     // runs at once; more wait for a free slot
     'piston_wait_s' => (int) env('XG_PISTON_WAIT', 20),      // longest wait for a slot before "runner busy"
-    // Piston package versions, installed by ccc-deploy/bin/xg-piston-packages.sh (keep both in step).
-    'piston_versions' => ['c' => '10.2.0', 'cpp' => '10.2.0', 'python' => '3.12.0', 'java' => '15.0.2'],
+    // Docker Piston package versions (ccc-deploy/bin/xg-piston-packages.sh); native Windows runner uses '*' by default
+    // because its toolchains are SHA-256 pinned in installers/windows-ccc/pins.env.
+    'piston_versions' => [
+        'c' => env('XG_PISTON_VERSION_C', (bool) env('XG_NATIVE', false) ? '*' : '10.2.0'),
+        'cpp' => env('XG_PISTON_VERSION_CPP', (bool) env('XG_NATIVE', false) ? '*' : '10.2.0'),
+        'python' => env('XG_PISTON_VERSION_PYTHON', (bool) env('XG_NATIVE', false) ? '*' : '3.12.0'),
+        'java' => env('XG_PISTON_VERSION_JAVA', (bool) env('XG_NATIVE', false) ? '*' : '15.0.2'),
+    ],
 
     // Agent behaviour
     'heartbeat_timeout_s' => (int) env('XG_HEARTBEAT_TIMEOUT', 45),   // 3 missed heartbeats (15 s default)

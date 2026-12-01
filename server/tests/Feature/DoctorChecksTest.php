@@ -20,12 +20,21 @@ class DoctorChecksTest extends TestCase
 
     private ?string $pac = null;
 
+    /** @var array<int, array<string, string>>|int|null */
+    private array|int|null $runtimes = 503;
+
     protected function setUp(): void
     {
         parent::setUp();
         $this->bootLab();
         Setting::put('ccc_ip', '127.0.0.1');
-        Http::fake(['*' => fn () => $this->pac === null ? Http::response('', 404) : Http::response($this->pac)]);
+        Http::fake(['*' => function ($req) {
+            if (str_ends_with($req->url(), '/api/v2/runtimes')) {
+                return is_array($this->runtimes) ? Http::response($this->runtimes) : Http::response('', $this->runtimes ?? 503);
+            }
+
+            return $this->pac === null ? Http::response('', 404) : Http::response($this->pac);
+        }]);
     }
 
     private function check(string $name): ?array
@@ -143,5 +152,59 @@ class DoctorChecksTest extends TestCase
         $this->assertStringContainsString('nginx', $c['fix']);
         Setting::put('ccc_ip', null);
         $this->assertStringContainsString('CCC IP is not set', $this->check('Agent endpoint (mTLS)')['detail']);
+    }
+
+    public function test_code_runner_doctor_check_for_native_windows_linux_and_docker(): void
+    {
+        Setting::put('ccc_ip', '');   // skip the 1 s TCP probes: this test calls HealthChecks several times
+        config([
+            'xephyguard.native' => true,
+            'xephyguard.piston_url' => 'http://127.0.0.1:2000',
+            'xephyguard.piston_versions' => ['c' => '*', 'cpp' => '*', 'python' => '*', 'java' => '*'],
+        ]);
+        $runFor = fn (string $os) => collect((new HealthChecks($os))->run())->firstWhere('check', 'Code runner');
+
+        // Native Linux (.deb) has no runner (DECISIONS #41).
+        $this->assertNull($runFor('Linux'));
+
+        // Native Windows: runner down -> warning naming xephyguard-runner.
+        $this->runtimes = 503;
+        $down = $runFor('Windows');
+        $this->assertSame([false, 'warning'], [$down['ok'], $down['level']]);
+        $this->assertStringContainsString('http://127.0.0.1:2000', $down['detail']);
+        $this->assertStringContainsString('xephyguard-runner', $down['fix']);
+
+        // Partial languages -> warning listing missing ones.
+        $this->runtimes = [
+            ['language' => 'c', 'version' => '16.2.0'],
+            ['language' => 'c++', 'version' => '16.2.0'],
+        ];
+        $partial = $runFor('Windows');
+        $this->assertFalse($partial['ok']);
+        $this->assertSame('Missing languages: Python, Java (has: C (16.2.0), C++ (16.2.0))', $partial['detail']);
+
+        // All 4 languages present -> ok.
+        $this->runtimes = [
+            ['language' => 'c', 'version' => '16.2.0'],
+            ['language' => 'c++', 'version' => '16.2.0'],
+            ['language' => 'python', 'version' => '3.13.17'],
+            ['language' => 'java', 'version' => '21.0.13'],
+        ];
+        $ok = $runFor('Windows');
+        $this->assertTrue($ok['ok']);
+        $this->assertSame('C (16.2.0), C++ (16.2.0), Python (3.13.17), Java (21.0.13)', $ok['detail']);
+
+        // Specific configured version mismatch -> warning naming the missing version.
+        config(['xephyguard.piston_versions.java' => '15.0.2']);
+        $mismatch = $runFor('Windows');
+        $this->assertFalse($mismatch['ok']);
+        $this->assertStringContainsString('Java (15.0.2)', $mismatch['detail']);
+
+        // Docker install gets the Docker fix hint.
+        config(['xephyguard.native' => false]);
+        $this->runtimes = 503;
+        $docker = $runFor('Linux');
+        $this->assertFalse($docker['ok']);
+        $this->assertStringContainsString('xg-piston-packages.sh', $docker['fix']);
     }
 }

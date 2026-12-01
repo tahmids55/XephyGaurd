@@ -45,6 +45,10 @@ class InstallEnvTest extends TestCase
         $e = $this->env();
         $this->assertFileMode('0600', $this->dir.'/.env');
         $this->assertSame('proxy_only', $e['XG_NETWORK_MODE']);
+        $this->assertSame('http://127.0.0.1:2000', $e['XG_PISTON_URL']);
+        foreach (['XG_PISTON_VERSION_C', 'XG_PISTON_VERSION_CPP', 'XG_PISTON_VERSION_PYTHON', 'XG_PISTON_VERSION_JAVA'] as $k) {
+            $this->assertSame('*', $e[$k], $k);
+        }
         $this->assertSame('"CSE Lab 3"', $e['XG_LAB_NAME']);
         $this->assertSame($this->dir.'/ca', $e['XG_CA_DIR']);
         $this->assertSame('https://192.168.10.1', $e['APP_URL']);
