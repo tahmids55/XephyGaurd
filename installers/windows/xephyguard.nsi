@@ -74,6 +74,63 @@ Page custom ServerConfigPage ServerConfigPageLeave
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
+; Pushes "1" if the string contains quotes, backslash, CR, or LF; otherwise pushes "0" (BUG-23).
+Function HasBadParamChar
+  Exch $R0
+  Push $R1
+  Push $R2
+  Push $R3
+  Push $R4
+  StrLen $R1 $R0
+  StrCpy $R2 0
+  StrCpy $R3 "0"
+  ${While} $R2 < $R1
+    StrCpy $R4 $R0 1 $R2
+    ${If} $R4 == '$\"'
+    ${OrIf} $R4 == "'"
+    ${OrIf} $R4 == '\'
+    ${OrIf} $R4 == "$\r"
+    ${OrIf} $R4 == "$\n"
+      StrCpy $R3 "1"
+      ${Break}
+    ${EndIf}
+    IntOp $R2 $R2 + 1
+  ${EndWhile}
+  StrCpy $R0 $R3
+  Pop $R4
+  Pop $R3
+  Pop $R2
+  Pop $R1
+  Exch $R0
+FunctionEnd
+
+; Verifies that a PEM/DER CA certificate file's SHA-256 DER fingerprint matches $CAFP (BUG-23).
+; Input (stack): path to certificate file. Output (stack): 0 on match, non-zero otherwise.
+Function VerifyCaFile
+  Exch $R0
+  Push $R1
+  System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_INST_CAFILE", t "$R0")'
+  System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_INST_CAFP", t "$CAFP")'
+  nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -Command "$$p = $$env:XG_INST_CAFILE; $$want = ($$env:XG_INST_CAFP -replace '[:\s]', '').ToLowerInvariant(); if ($$want -notmatch '^[0-9a-f]{64}$$') { Write-Output 'Invalid CA fingerprint format'; exit 2 }; try { $$c = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 $$p; $$sha = [Security.Cryptography.SHA256]::Create(); $$got = ([BitConverter]::ToString($$sha.ComputeHash($$c.RawData)) -replace '-', '').ToLowerInvariant(); $$sha.Dispose(); if ($$got -eq $$want) { exit 0 }; Write-Output ('CA fingerprint mismatch: expected ' + $$want + ' got ' + $$got); exit 1 } catch { Write-Output ('Invalid CA file: ' + $$_.Exception.Message); exit 3 }"`
+  Pop $R1
+  System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_INST_CAFILE", i 0)'
+  System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_INST_CAFP", i 0)'
+  StrCpy $R0 $R1
+  Pop $R1
+  Exch $R0
+FunctionEnd
+
+; Rejects NTFS junctions/symlinks (reparse points) on %ProgramData%\XephyGuard and its entries (BUG-23).
+; Output (stack): 0 if safe, non-zero if a reparse point is detected.
+Function CheckProgramDataSafe
+  Push $R0
+  System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_INST_CFGDIR", t "$COMMONPROGRAMDATA\XephyGuard")'
+  nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -Command "$$root = $$env:XG_INST_CFGDIR; $$paths = [Collections.Generic.List[string]]::new(); $$paths.Add($$root); foreach ($$n in @('data','logs','agent.toml','ca.crt','signatures.json','manifest.sha256','agent.crt','agent.key','queue.db')) { $$paths.Add((Join-Path $$root $$n)) }; if ((Test-Path -LiteralPath $$root) -and (([IO.File]::GetAttributes($$root) -band [IO.FileAttributes]::ReparsePoint) -eq 0)) { Get-ChildItem -LiteralPath $$root -Force -ErrorAction SilentlyContinue | ForEach-Object { $$paths.Add($$_.FullName) } }; foreach ($$t in $$paths) { if (Test-Path -LiteralPath $$t) { if (([IO.File]::GetAttributes($$t) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { Write-Output ('ERROR: reparse point detected at ' + $$t); exit 1 } } }; exit 0"`
+  Pop $R0
+  System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_INST_CFGDIR", i 0)'
+  Exch $R0
+FunctionEnd
+
 ; Sets $ALREADY_ENROLLED to "1" when agent.crt exists and agent.toml [identity] has a non-empty token.
 Function CheckAlreadyEnrolled
   StrCpy $ALREADY_ENROLLED "0"
@@ -160,6 +217,38 @@ Function .onInit
   ${If} $1 != ""
     StrCpy $CAFP $1
   ${EndIf}
+
+  ; Reject quotes, backslashes, or newlines in /CCC and /CAFP (BUG-23).
+  Push $CCC
+  Call HasBadParamChar
+  Pop $1
+  ${If} $1 == "1"
+    ${If} ${Silent}
+      SetErrorLevel 2
+      Abort
+    ${EndIf}
+    StrCpy $CCC ""
+  ${EndIf}
+  Push $CAFP
+  Call HasBadParamChar
+  Pop $1
+  ${If} $1 == "1"
+    ${If} ${Silent}
+      SetErrorLevel 2
+      Abort
+    ${EndIf}
+    StrCpy $CAFP ""
+  ${EndIf}
+
+  ; Silent fresh installs MUST supply /ENROLLKEY (or /KEY) and /CAFP (BUG-23).
+  ${If} ${Silent}
+  ${AndIf} $ALREADY_ENROLLED != "1"
+    ${If} $KEY == ""
+    ${OrIf} $CAFP == ""
+      SetErrorLevel 2
+      Abort
+    ${EndIf}
+  ${EndIf}
 FunctionEnd
 
 Function ServerConfigPage
@@ -216,19 +305,63 @@ Function ServerConfigPageLeave
     MessageBox MB_ICONEXCLAMATION "Lab Enrollment Key is required (see the CCC 'Downloads' or 'Add a PC' page)."
     Abort
   ${EndIf}
+  Push $CCC
+  Call HasBadParamChar
+  Pop $0
+  ${If} $0 == "1"
+    MessageBox MB_ICONEXCLAMATION "CCC Server address must not contain quotes, backslashes, or newlines."
+    Abort
+  ${EndIf}
+  Push $CAFP
+  Call HasBadParamChar
+  Pop $0
+  ${If} $0 == "1"
+    MessageBox MB_ICONEXCLAMATION "CA SHA-256 fingerprint must not contain quotes, backslashes, or newlines."
+    Abort
+  ${EndIf}
 FunctionEnd
 
 Section "Agent" SecAgent
+  ; Reject NTFS junctions/symlinks on %ProgramData%\XephyGuard before touching or extracting any files (BUG-23).
+  Call CheckProgramDataSafe
+  Pop $0
+  ${If} $0 != 0
+    DetailPrint "ERROR: NTFS junction or symlink detected under $COMMONPROGRAMDATA\XephyGuard; aborting."
+    SetErrorLevel 5
+    Abort
+  ${EndIf}
+
   CreateDirectory "$INSTDIR"
   CreateDirectory "$COMMONPROGRAMDATA\XephyGuard"
   CreateDirectory "$COMMONPROGRAMDATA\XephyGuard\data"
   CreateDirectory "$COMMONPROGRAMDATA\XephyGuard\logs"
 
+  ; Take ownership and lock down ProgramData\XephyGuard BEFORE extracting files (BUG-23).
+  nsExec::ExecToLog 'icacls "$COMMONPROGRAMDATA\XephyGuard" /setowner "*S-1-5-32-544" /T /C /Q'
+  Pop $0
+  ${If} $0 != 0
+    DetailPrint "ERROR: icacls /setowner on $COMMONPROGRAMDATA\XephyGuard failed (exit $0)."
+    SetErrorLevel 5
+    Abort
+  ${EndIf}
+  nsExec::ExecToLog 'icacls "$COMMONPROGRAMDATA\XephyGuard" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"'
+  Pop $0
+  ${If} $0 != 0
+    DetailPrint "ERROR: icacls lockdown on $COMMONPROGRAMDATA\XephyGuard failed (exit $0)."
+    SetErrorLevel 5
+    Abort
+  ${EndIf}
+  nsExec::ExecToLog 'icacls "$COMMONPROGRAMDATA\XephyGuard" /remove:g "*S-1-5-32-545" /T /C /Q'
+  Pop $0
+  ${If} $0 != 0
+    DetailPrint "WARNING: icacls /remove Users on $COMMONPROGRAMDATA\XephyGuard exited $0."
+  ${EndIf}
   ; Ensure Administrators and SYSTEM have full write permissions before replacing files
   nsExec::ExecToLog 'icacls "$INSTDIR" /grant "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"'
   Pop $0
-  nsExec::ExecToLog 'icacls "$COMMONPROGRAMDATA\XephyGuard" /grant "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"'
-  Pop $0
+  ${If} $0 != 0
+    DetailPrint "WARNING: icacls /grant on $INSTDIR exited $0."
+  ${EndIf}
   nsExec::ExecToLog 'attrib -R -S -H "$INSTDIR\*.*" /S'
   Pop $0
   nsExec::ExecToLog 'attrib -R -S -H "$COMMONPROGRAMDATA\XephyGuard\*.*" /S'
@@ -280,21 +413,74 @@ Section "Agent" SecAgent
   File "signatures.json"
   File /nonfatal "ca.crt"
   ${If} ${FileExists} "$EXEDIR\ca.crt"
-    CopyFiles /SILENT "$EXEDIR\ca.crt" "$COMMONPROGRAMDATA\XephyGuard\ca.crt"
+    ${If} $CAFP != ""
+      Push "$EXEDIR\ca.crt"
+      Call VerifyCaFile
+      Pop $0
+      ${If} $0 != 0
+        DetailPrint "ERROR: $EXEDIR\ca.crt SHA-256 fingerprint does not match /CAFP (exit $0); aborting."
+        SetErrorLevel 5
+        Abort
+      ${EndIf}
+      CopyFiles /SILENT "$EXEDIR\ca.crt" "$COMMONPROGRAMDATA\XephyGuard\ca.crt"
+    ${Else}
+      DetailPrint "WARNING: ignoring $EXEDIR\ca.crt because /CAFP was not supplied."
+    ${EndIf}
   ${EndIf}
   ; SYSTEM + Administrators only: queue.db and the logs hold the PC's events. The helper (runs as the student)
   ; never reads this folder; it gets its settings over IPC (I-AGENT-2).
   nsExec::ExecToLog 'icacls "$COMMONPROGRAMDATA\XephyGuard" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"'
+  Pop $0
+  ${If} $0 != 0
+    DetailPrint "ERROR: icacls on $COMMONPROGRAMDATA\XephyGuard failed (exit $0)."
+    SetErrorLevel 5
+    Abort
+  ${EndIf}
   nsExec::ExecToLog 'icacls "$COMMONPROGRAMDATA\XephyGuard" /remove:g "*S-1-5-32-545" /T /C /Q'
+  Pop $0
   nsExec::ExecToLog 'icacls "$INSTDIR" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX"'
+  Pop $0
+  ${If} $0 != 0
+    DetailPrint "WARNING: icacls on $INSTDIR failed (exit $0)."
+  ${EndIf}
 
   ; tamper manifest (expected hashes of our binaries)
-  nsExec::ExecToStack 'powershell -NoProfile -Command "Get-FileHash -Algorithm SHA256 \"$INSTDIR\xephyguard-agent.exe\",\"$INSTDIR\xephyguard-helper.exe\" | ForEach-Object { $$_.Hash.ToLower() + \"  \" + $$_.Path } | Set-Content -Encoding ascii \"$COMMONPROGRAMDATA\XephyGuard\manifest.sha256\""'
+  System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_INST_DIR", t "$INSTDIR")'
+  System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_INST_CFGDIR", t "$COMMONPROGRAMDATA\XephyGuard")'
+  nsExec::ExecToStack `powershell.exe -NoProfile -NonInteractive -Command "Get-FileHash -Algorithm SHA256 (Join-Path $$env:XG_INST_DIR 'xephyguard-agent.exe'),(Join-Path $$env:XG_INST_DIR 'xephyguard-helper.exe') | ForEach-Object { $$_.Hash.ToLower() + '  ' + $$_.Path } | Set-Content -Encoding ascii (Join-Path $$env:XG_INST_CFGDIR 'manifest.sha256')"`
+  Pop $0
+  Pop $1
+  System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_INST_DIR", i 0)'
+  System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_INST_CFGDIR", i 0)'
+  ${If} $0 != 0
+    DetailPrint "WARNING: generating manifest.sha256 failed (exit $0)."
+  ${EndIf}
 
-  ; lab CA -> LocalMachine\Root (when bundled or already present on upgrade)
+  ; lab CA -> LocalMachine\Root only when verified against /CAFP (or already enrolled on upgrade)
   ${If} ${FileExists} "$COMMONPROGRAMDATA\XephyGuard\ca.crt"
-    nsExec::ExecToLog 'certutil -addstore -f Root "$COMMONPROGRAMDATA\XephyGuard\ca.crt"'
-    Pop $0
+    ${If} $CAFP != ""
+      Push "$COMMONPROGRAMDATA\XephyGuard\ca.crt"
+      Call VerifyCaFile
+      Pop $0
+      ${If} $0 != 0
+        DetailPrint "ERROR: $COMMONPROGRAMDATA\XephyGuard\ca.crt SHA-256 fingerprint does not match /CAFP (exit $0); aborting."
+        SetErrorLevel 5
+        Abort
+      ${EndIf}
+      nsExec::ExecToLog 'certutil -addstore -f Root "$COMMONPROGRAMDATA\XephyGuard\ca.crt"'
+      Pop $0
+      ${If} $0 != 0
+        DetailPrint "WARNING: certutil failed to import lab CA into LocalMachine\Root (exit $0)."
+      ${EndIf}
+    ${ElseIf} $ALREADY_ENROLLED == "1"
+      nsExec::ExecToLog 'certutil -addstore -f Root "$COMMONPROGRAMDATA\XephyGuard\ca.crt"'
+      Pop $0
+      ${If} $0 != 0
+        DetailPrint "WARNING: certutil failed to import existing lab CA into LocalMachine\Root (exit $0)."
+      ${EndIf}
+    ${Else}
+      DetailPrint "Skipping unverified ca.crt import before enrollment (no /CAFP supplied)."
+    ${EndIf}
   ${EndIf}
 
   ; Xerophyte Labs code signing certificate -> LocalMachine\TrustedPublisher only
@@ -305,6 +491,9 @@ Section "Agent" SecAgent
   ${If} ${FileExists} "$INSTDIR\XerophyteLabs-CodeSigning.cer"
     nsExec::ExecToLog 'certutil -addstore -f TrustedPublisher "$INSTDIR\XerophyteLabs-CodeSigning.cer"'
     Pop $0
+    ${If} $0 != 0
+      DetailPrint "WARNING: certutil failed to import code-signing cert into TrustedPublisher (exit $0)."
+    ${EndIf}
   ${EndIf}
 
   ; service: LocalSystem, automatic, restart on failure (5 s, 5 s, then 15 s), reset after 24 h (86400 s).
@@ -348,9 +537,16 @@ Section "Agent" SecAgent
 
   ; outbound firewall rule for the agent only (no inbound ports are opened)
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="XephyGuard Agent"'
+  Pop $0
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="XephyGuard Isolate"'
+  Pop $0
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="XephyGuard Lock"'
+  Pop $0
   nsExec::ExecToLog 'netsh advfirewall firewall add rule name="XephyGuard Agent" dir=out action=allow program="$INSTDIR\xephyguard-agent.exe" enable=yes'
+  Pop $0
+  ${If} $0 != 0
+    DetailPrint "WARNING: netsh firewall rule creation failed (exit $0)."
+  ${EndIf}
 
   ; managed browser policies
   WriteRegDWORD HKLM "Software\Policies\Microsoft\Edge" "HubsSidebarEnabled" 0
@@ -406,11 +602,13 @@ Section "Agent" SecAgent
     ; The service does not enroll by itself, so a failed enrollment here leaves the PC unenrolled. GPO startup
     ; scripts often run before the network is up: retry the network failures (3 no CCC answered, 4 CA download,
     ; 7 request failed), stop on the rest (5 fingerprint mismatch, 2/6/8 local errors).
+    ; Pass enrollment key via XG_ENROLL_KEY env var rather than argv (BUG-23).
+    System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_ENROLL_KEY", t "$KEY")'
     StrCpy $3 0
     ${Do}
       IntOp $3 $3 + 1
       DetailPrint "Enrolling with CCC Server ($CCC), attempt $3 of 6..."
-      nsExec::ExecToLog '"$INSTDIR\xephyguard-agent.exe" enroll --key "$KEY" $1 --no-wait'
+      nsExec::ExecToLog '"$INSTDIR\xephyguard-agent.exe" enroll $1 --no-wait'
       Pop $0
       ${If} $0 == 0
         ${Break}
@@ -425,6 +623,7 @@ Section "Agent" SecAgent
       ${EndIf}
       Sleep 10000
     ${Loop}
+    System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_ENROLL_KEY", i 0)'
     ${If} $0 == 0
       ; enroll verified ca.crt against the CA fingerprint and wrote it to ProgramData; trust it now.
       ${If} ${FileExists} "$COMMONPROGRAMDATA\XephyGuard\ca.crt"
@@ -460,16 +659,25 @@ SectionEnd
 Section "Uninstall"
   SetRegView 64
   nsExec::ExecToLog 'sc.exe failure XephyGuardAgent reset= 0 actions= ""'
+  Pop $0
   nsExec::ExecToLog 'sc.exe stop XephyGuardAgent'
+  Pop $0
   nsExec::ExecToLog 'taskkill /F /T /IM xephyguard-agent.exe'
+  Pop $0
   nsExec::ExecToLog 'taskkill /F /T /IM xephyguard-helper.exe'
+  Pop $0
   Sleep 2000
   nsExec::ExecToLog 'sc.exe delete XephyGuardAgent'
+  Pop $0
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="XephyGuard Agent"'
+  Pop $0
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="XephyGuard Isolate"'
+  Pop $0
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="XephyGuard Lock"'
+  Pop $0
   ; The proxy's interception CA the agent added to Root (agent Step 41), found by the copy it kept.
   nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -Command "$$f = Join-Path $$env:ProgramData 'XephyGuard\interception-ca.crt'; if (Test-Path $$f) { $$t = (New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 $$f).Thumbprint; Remove-Item -Path ('Cert:\LocalMachine\Root\' + $$t) -ErrorAction SilentlyContinue; Remove-Item $$f -ErrorAction SilentlyContinue }"`
+  Pop $0
   ; A PC without the agent must not keep trusting the lab CA or our code-signing certificate (Linux purge does the
   ; same). Each is removed by the thumbprint of the copy we installed, so other Root entries are untouched.
   nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -Command "foreach ($$p in @((Join-Path $$env:ProgramData 'XephyGuard\ca.crt'), '$INSTDIR\XerophyteLabs-CodeSigning.cer', (Join-Path $$env:ProgramData 'XephyGuard\XerophyteLabs-CodeSigning.cer'))) { if (Test-Path $$p) { $$t = (New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 $$p).Thumbprint; foreach ($$s in 'Root', 'TrustedPublisher') { Remove-Item -Path ('Cert:\LocalMachine\' + $$s + '\' + $$t) -ErrorAction SilentlyContinue } } }"`

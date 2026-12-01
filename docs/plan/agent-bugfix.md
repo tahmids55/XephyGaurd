@@ -151,7 +151,7 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
   `CM_Register_Notification` (`cfgmgr32.dll`, works natively in Session 0 without any window) or
   `RegisterDeviceNotificationW(..., DEVICE_NOTIFY_SERVICE_HANDLE)`; fix early-`stop()` deadlock, unregister handles on
   stop, and resolve VID/PID for `USBSTOR` parent devices.
-- [ ] 28. **BUG-23** `installers/windows/xephyguard.nsi` + `agent/apps/agent_main.cpp`:
+- [x] 28. **BUG-23** `installers/windows/xephyguard.nsi` + `agent/apps/agent_main.cpp`:
   - Silent mode without `/ENROLLKEY` (or `/ENROLLTOKEN`) or without `/CAFP` aborts with exit code 2.
   - Reset ownership (`/setowner *S-1-5-32-544`) and reject NTFS junctions/symlinks on `%ProgramData%\XephyGuard` before
     extracting files.
