@@ -1003,4 +1003,111 @@ TEST_CASE("Windows NetworkIsolator carves IPv6 CCC addresses and verifies COM fi
     CHECK(elapsed_ms < 2000);
 }
 
+TEST_CASE("Windows AgentUpgrader validates staging dir, rejects reparse points, and builds silent NSIS launch (BUG-08.1)") {
+    namespace fs = std::filesystem;
+
+    // 1. Command-line construction quotes spaces and rejects embedded quotes/control chars.
+    CHECK(win::build_windows_upgrade_cmdline("C:\\ProgramData\\XephyGuard\\updates\\XephyGuard-Setup-0.2.0.exe") ==
+          L"\"C:\\ProgramData\\XephyGuard\\updates\\XephyGuard-Setup-0.2.0.exe\" /S");
+    CHECK(win::build_windows_upgrade_cmdline("C:\\With Space\\XephyGuard-Setup-0.2.0.exe") ==
+          L"\"C:\\With Space\\XephyGuard-Setup-0.2.0.exe\" /S");
+    CHECK(win::build_windows_upgrade_cmdline("C:\\evil\" /D=C:\\bad.exe").empty());
+    CHECK(win::build_windows_upgrade_cmdline("C:\\line\nbreak.exe").empty());
+    CHECK(win::build_windows_upgrade_cmdline("").empty());
+
+    // 2. ServicePlatform factory wires a live Windows upgrader.
+    auto plat = make_service_platform(Config::defaults());
+    CHECK(plat->upgrader != nullptr);
+
+    const fs::path root = fs::temp_directory_path() / ("xg-win-upg-" + std::to_string(now_ms()));
+    fs::create_directories(root);
+    struct Cleanup {
+        fs::path p;
+        ~Cleanup() {
+            std::error_code ec;
+            fs::remove_all(p, ec);
+        }
+    } cleanup{root};
+
+    std::wstring spawned_app, spawned_cmd, spawned_dir;
+    DWORD spawned_flags = 0;
+    int spawn_calls = 0;
+
+    auto upg = win::make_agent_upgrader_for_tests(
+        root.string(), false,
+        [&](const std::wstring& app, const std::wstring& cmdline, const std::wstring& work_dir, DWORD flags,
+            std::string&) {
+            ++spawn_calls;
+            spawned_app = app;
+            spawned_cmd = cmdline;
+            spawned_dir = work_dir;
+            spawned_flags = flags;
+            return true;
+        });
+
+    // 3. prepare_staging_dir creates updates/ and cleans stale files.
+    const fs::path updates = root / "updates";
+    fs::create_directories(updates);
+    {
+        std::ofstream stale(updates / "XephyGuard-Setup-0.1.0.exe", std::ios::binary);
+        stale << "old";
+    }
+    std::string dir_out, err;
+    REQUIRE(upg->prepare_staging_dir(dir_out, err));
+    CHECK(err.empty());
+    CHECK(fs::path(dir_out) == updates);
+    CHECK_FALSE(fs::exists(updates / "XephyGuard-Setup-0.1.0.exe"));
+
+    // 4. launch_upgrade rejects installers outside staging dir and launches valid staged installers detached.
+    const fs::path outside = root / "XephyGuard-Setup-0.2.0.exe";
+    {
+        std::ofstream f(outside, std::ios::binary);
+        f << "outside";
+    }
+    CHECK_FALSE(upg->launch_upgrade(outside.string(), "0.2.0", err));
+    CHECK(spawn_calls == 0);
+
+    const fs::path staged = updates / "XephyGuard-Setup-0.2.0.exe";
+    {
+        std::ofstream f(staged, std::ios::binary);
+        f << "MZ-test";
+    }
+    REQUIRE(upg->launch_upgrade(staged.string(), "0.2.0", err));
+    CHECK(spawn_calls == 1);
+    CHECK(spawned_app == win::to_wide(staged.string()));
+    CHECK(spawned_cmd == L"\"" + win::to_wide(staged.string()) + L"\" /S");
+    CHECK(spawned_dir == win::to_wide(updates.string()));
+    CHECK((spawned_flags & CREATE_BREAKAWAY_FROM_JOB) != 0);
+    CHECK((spawned_flags & DETACHED_PROCESS) != 0);
+    CHECK((spawned_flags & CREATE_NO_WINDOW) != 0);
+
+    // 5. Unexpected subdirectory inside staging_dir is rejected.
+    fs::create_directories(updates / "sub");
+    CHECK_FALSE(upg->prepare_staging_dir(dir_out, err));
+    fs::remove_all(updates / "sub");
+
+    // 6. NTFS junction (reparse point) at updates/ is rejected.
+    const fs::path decoy = root / "decoy";
+    fs::create_directories(decoy);
+    fs::remove_all(updates);
+    std::wstring mklink = L"cmd.exe /c mklink /J \"" + win::to_wide(updates.string()) + L"\" \"" +
+                          win::to_wide(decoy.string()) + L"\" >NUL 2>&1";
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    std::vector<wchar_t> cmdbuf(mklink.begin(), mklink.end());
+    cmdbuf.push_back(L'\0');
+    if (CreateProcessW(nullptr, cmdbuf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        WaitForSingleObject(pi.hProcess, 5000);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        const DWORD jattrs = GetFileAttributesW(win::to_wide(updates.string()).c_str());
+        if (jattrs != INVALID_FILE_ATTRIBUTES && (jattrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+            CHECK_FALSE(upg->prepare_staging_dir(dir_out, err));
+            CHECK(err.find("reparse point") != std::string::npos);
+            RemoveDirectoryW(win::to_wide(updates.string()).c_str());
+        }
+    }
+}
+
 #endif

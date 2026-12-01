@@ -74,6 +74,14 @@ std::unique_ptr<IIpcServer> make_ipc_server(std::string allowed_exe);
 std::unique_ptr<IIpcClient> make_ipc_client();
 std::unique_ptr<IIpcClient> make_ipc_client_for_tests(DWORD write_timeout_ms);
 std::unique_ptr<ITrustStore> make_trust_store();
+std::unique_ptr<IAgentUpgrader> make_agent_upgrader();
+/// Builds the quoted silent NSIS command line (`"<path>" /S`); empty if `installer_path` has unsafe chars.
+std::wstring build_windows_upgrade_cmdline(const std::string& installer_path);
+using WinUpgradeSpawnFn =
+    std::function<bool(const std::wstring& app, const std::wstring& cmdline, const std::wstring& work_dir,
+                       DWORD flags, std::string& err)>;
+std::unique_ptr<IAgentUpgrader> make_agent_upgrader_for_tests(std::string base_dir, bool enforce_admin_acl,
+                                                              WinUpgradeSpawnFn spawner = {});
 
 std::unique_ptr<IWindowMonitor> make_window_monitor();
 std::unique_ptr<IClipboardMonitor> make_clipboard_monitor();
