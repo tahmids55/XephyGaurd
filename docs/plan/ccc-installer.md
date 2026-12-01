@@ -159,7 +159,12 @@ New Go dependency `golang.org/x/sys` (approved with #41). Linux keeps Piston.
       DB password via `MYSQL_PWD` env only (never argv), verifying `-- Dump completed`, rejecting Zip Slip / symlinks /
       disallowed entries / SQLite paths outside data dir, and requiring `--force` before overwriting; `pint --test` and
       493/495 server tests pass (2 skipped, 0 failed); not yet run against live MySQL.
-- [ ] 6.2 server: import a Docker `xephyguard-ccc backup` archive (check its format first); tests.
+- [x] 6.2 server: import a Docker `xephyguard-ccc backup` archive (check its format first); tests.
+      Done 2026-12-02: checked `ccc-deploy/bin/xephyguard-ccc` + `docs/SETUP_CCC.md` (`xephyguard-{db,ca,storage,mitmproxy,env}-TS`);
+      added `DockerBackupArchive`, `NativeBackup::importDocker()`, and `xephyguard:import-docker` (validates tar checksums,
+      refuses symlinks/hardlinks/traversal/wrong root/truncated `.sql.gz`, migrates `.env` to native `proxy_only` while
+      keeping secrets and lab settings, loads MySQL via `MYSQL_PWD` env before writing disk, requires `--force` to
+      overwrite); `pint --test` and 496/498 server tests pass (2 skipped, 0 failed); not yet run against live MySQL.
 - [ ] 6.3 uninstall: deb remove keeps data, purge deletes; NSIS asks before deleting data; NSIS removes the firewall
       group `XephyGuard Server` and the lab CA from LocalMachine\Root (firstrun.ps1 adds both).
 - [ ] 6.4 docs: RUNNING_THE_SERVER setup E, SETUP_CCC, README status.

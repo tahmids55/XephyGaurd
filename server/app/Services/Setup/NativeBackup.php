@@ -248,6 +248,142 @@ final class NativeBackup
     }
 
     /**
+     * Imports a Docker `xephyguard-ccc backup DIR` set into a native CCC data directory:
+     * validates db.sql.gz + .tgz archives (no symlinks/traversal/incomplete dumps), loads MySQL,
+     * restores ca/ (+ mitmproxy/ and storage/ when present) and rewrites `.env` for native proxy_only.
+     *
+     * @return array{timestamp: string, files: list<string>}
+     */
+    public function importDocker(string $backupDir, string $dataDir, string $programDir, ?string $timestamp = null, bool $force = false): array
+    {
+        $data = $this->cleanDir($dataDir);
+        $this->refuseSymlink($data);
+        if (! $force && (is_file("$data/.env") || is_file("$data/ca/ca.key"))) {
+            throw new RuntimeException("$data already contains an install (.env or ca.key); pass --force to overwrite");
+        }
+
+        $src = DockerBackupArchive::locate($backupDir, $timestamp);
+        $rawEnv = (string) file_get_contents($src['env']);
+        $dockerEnv = Dotenv::parse($rawEnv);
+        if (trim($rawEnv) === '' || $dockerEnv === []) {
+            throw new RuntimeException("Docker backup .env is empty or invalid: {$src['env']}");
+        }
+
+        $archiveFiles = DockerBackupArchive::readTgz($src['ca'], 'ca');
+        if (! isset($archiveFiles['ca/ca.crt']) || ! isset($archiveFiles['ca/ca.key'])) {
+            throw new RuntimeException("Docker CA archive is missing ca/ca.crt or ca/ca.key: {$src['ca']}");
+        }
+        if ($src['mitmproxy'] !== null) {
+            $archiveFiles += DockerBackupArchive::readTgz($src['mitmproxy'], 'mitmproxy');
+        }
+        if ($src['storage'] !== null) {
+            $archiveFiles += DockerBackupArchive::readTgz($src['storage'], 'storage');
+        }
+
+        foreach ([$data, "$data/.env", "$data/ca", "$data/mitmproxy", "$data/storage"] as $p) {
+            $this->refuseSymlink($p);
+        }
+        foreach (array_keys($archiveFiles) as $rel) {
+            $this->refuseSymlink("$data/$rel");
+        }
+
+        $tmpSql = rtrim(str_replace('\\', '/', sys_get_temp_dir()), '/').'/xg-docker-'.bin2hex(random_bytes(6)).'.sql';
+        try {
+            DockerBackupArchive::decompressSqlGz($src['db'], $tmpSql);
+            $sql = (string) file_get_contents($tmpSql);
+        } finally {
+            if (is_file($tmpSql)) {
+                @unlink($tmpSql);
+            }
+        }
+
+        $migratedEnv = $this->migrateDockerEnv($dockerEnv, $data);
+        $existingEnv = is_file("$data/.env") ? Dotenv::parse((string) file_get_contents("$data/.env")) : [];
+
+        // Load MySQL dump before replacing .env / CA so a DB error leaves the target untouched.
+        $this->restoreMysql($migratedEnv, $existingEnv, $programDir, $sql);
+
+        if (! is_dir($data) && ! @mkdir($data, 0750, true) && ! is_dir($data)) {
+            throw new RuntimeException("Cannot create $data");
+        }
+
+        $restored = ['db.sql', '.env'];
+        $this->writeMigratedEnv("$data/.env", $migratedEnv, $data);
+
+        foreach ($archiveFiles as $rel => $bytes) {
+            $mode = isset(self::SECRET_FILES[$rel]) ? 0600 : 0644;
+            NativeTemplates::write("$data/$rel", $bytes, $mode);
+            $restored[] = $rel;
+        }
+        sort($restored);
+
+        return ['timestamp' => $src['timestamp'], 'files' => $restored];
+    }
+
+    /**
+     * Rewrites Docker `.env` values for native `proxy_only` while keeping secrets and lab settings.
+     *
+     * @param  array<string, string>  $docker
+     * @return array<string, string>
+     */
+    private function migrateDockerEnv(array $docker, string $dataDir): array
+    {
+        $cccIp = (string) ($docker['XG_CCC_IP'] ?? '');
+        $subnet = (string) ($docker['XG_LAB_SUBNET'] ?? '');
+        $labName = (string) ($docker['XG_LAB_NAME'] ?? 'Computer Lab');
+        $tz = (string) ($docker['APP_TIMEZONE'] ?? 'UTC');
+        EnvWriter::validate([
+            'data_dir' => $dataDir,
+            'ccc_ip' => $cccIp,
+            'lab_subnet' => $subnet,
+            'lab_name' => $labName,
+            'timezone' => $tz,
+        ]);
+
+        unset($docker['XG_LAN_IF'], $docker['XG_WAN_IF']);
+
+        $overrides = [
+            'DB_CONNECTION' => 'mysql',
+            'DB_HOST' => '127.0.0.1',
+            'DB_PORT' => '3306',
+            'REVERB_HOST' => '127.0.0.1',
+            'REVERB_PORT' => '8081',
+            'REVERB_SCHEME' => 'http',
+            'REVERB_SERVER_HOST' => '127.0.0.1',
+            'REVERB_SERVER_PORT' => '8081',
+            'XG_NETWORK_MODE' => 'proxy_only',
+            'XG_NATIVE' => 'true',
+            'XG_CA_DIR' => "$dataDir/ca",
+            'XG_NET_STATE' => "$dataDir/net/state.json",
+            'XG_INTERNAL_URL' => 'http://127.0.0.1:8000',
+            'XG_ANALYSIS_URL' => 'http://127.0.0.1:8090',
+        ];
+
+        return $overrides + $docker;
+    }
+
+    /** @param  array<string, string>  $env */
+    private function writeMigratedEnv(string $path, array $env, string $dataDir): void
+    {
+        $lines = ['# XephyGuard CCC, native install (imported from Docker backup).'];
+        foreach ($env as $k => $v) {
+            if (! preg_match('/^[A-Z][A-Z0-9_]*$/', $k) || preg_match('/[\r\n\0"]/', $v)) {
+                continue;
+            }
+            $lines[] = $k.'='.(preg_match('/\s/', $v) ? '"'.$v.'"' : $v);
+        }
+        NativeTemplates::write($path, implode("\n", $lines)."\n", 0600);
+        // Append any new native-only defaults (e.g. XG_PISTON_*) and fill missing secrets via EnvWriter.
+        EnvWriter::native()->write($path, [
+            'data_dir' => $dataDir,
+            'ccc_ip' => $env['XG_CCC_IP'],
+            'lab_subnet' => $env['XG_LAB_SUBNET'],
+            'lab_name' => $env['XG_LAB_NAME'] ?? 'Computer Lab',
+            'timezone' => $env['APP_TIMEZONE'] ?? 'UTC',
+        ]);
+    }
+
+    /**
      * Validates every entry of $zip before any file or database is touched.
      *
      * @return array{entries: list<string>, db_connection: string, env_text: string}
