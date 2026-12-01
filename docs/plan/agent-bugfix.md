@@ -206,11 +206,13 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
 - [x] 36. **BUG-26** `agent/apps/helper_main.cpp` + `agent/platform/windows/helper_win.cpp`: log to
   `%LOCALAPPDATA%\XephyGuard\helper.log` with rotation; break cleanly out of `helper_main`'s loop on `WM_QUIT` /
   `WM_ENDSESSION` so `SettingsGuard` runs and Windows shutdown never hangs.
-- [ ] 37. **BUG-27 + BUG-28** `agent/platform/windows/system_win.cpp` + `agent/core/src/agent.cpp` + `agent/apps/helper_main.cpp`:
+- [x] 37. **BUG-27 + BUG-28** `agent/platform/windows/system_win.cpp` + `agent/core/src/agent.cpp` + `agent/apps/helper_main.cpp`:
   - Retry `GetAdaptersAddresses` on `ERROR_BUFFER_OVERFLOW`; resolve true user profile dir via `GetUserProfileDirectoryW`.
   - Compute heartbeat `capabilities.keys` from connected helpers when `plat_.input == nullptr`; send `"session": "win"`
     (and WTS session name) in helper `hello`.
   - [ASK] whether Windows needs `set_lab_dns()` for `gateway` mode (skip if using `proxy_only` or router/DHCP DNS).
+    *(Decision: Option A — keep `set_lab_dns()` as a documented no-op on Windows logging once when gateway mode requests
+    DNS pinning; document that Windows gateway deployments rely on `proxy_only` or router/DHCP DNS.)*
 - [ ] 38. **BUG-29 + BUG-31** `agent/platform/windows` + `agent/core`:
   - `BUG-29`: ignore held-key auto-repeat in `ll_keyboard`; compute IKI from `steady_ms()` in `KeyStatsAggregator`; track
     `paste_chords` inside the helper's `KeyStatsAggregator` window on Windows instead of emitting separate zero-key

@@ -225,9 +225,10 @@ private:
     std::map<std::string, int64_t> next_run_;
     // Steady-clock deadline of the CCC's process lease (Programs tab open): process_snapshot every 2 s until then.
     int64_t proc_lease_until_ = 0;
-    // Auto evidence (F123) and live streaming: helpers whose screen_caps advertise `evidence` / `ipc_stream`.
+    // Auto evidence (F123), live streaming, and helper-side key timing (Windows, BUG-28).
     std::set<uint64_t> evidence_helpers_;
     std::set<uint64_t> stream_helpers_;
+    std::set<uint64_t> key_helpers_;
     struct PendingEvidence {
         std::string cmd_id, nonce;
         std::string label;  // for the log: "alert 7", or "rule <id>" on the local path (the CCC links it by nonce)

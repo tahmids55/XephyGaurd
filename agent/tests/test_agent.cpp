@@ -1251,3 +1251,38 @@ TEST_CASE("Only direct instructor messages request modal notify dialog; routine 
     CHECK(saw_msg_modal);
     CHECK(saw_iso_non_modal);
 }
+
+TEST_CASE("Heartbeat capabilities.keys reflects connected helper when service has no direct input monitor (BUG-28)") {
+    // Simulate Windows service: plat.input == nullptr (keys come from session helper).
+    const auto dir = fs::temp_directory_path() / ("xg-hb-keys-" + random_hex(4));
+    fs::create_directories(dir);
+    {
+        ServicePlatform plat;
+        plat.processes = std::make_unique<test::FakeProcesses>();
+        plat.network = std::make_unique<test::FakeNetwork>();
+        plat.isolator = std::make_unique<test::FakeIsolator>();
+        plat.extensions = std::make_unique<test::FakeExtensions>();
+        plat.system = std::make_unique<test::FakeSystem>();
+        plat.ipc = std::make_unique<test::FakeIpc>();
+        plat.input = nullptr;
+
+        Config cfg = Config::defaults();
+        cfg.data_dir = dir.string();
+        cfg.pc_id = "1";
+        cfg.token = "tok";
+        Agent a(cfg, (dir / "agent.toml").string(), plat);
+
+        CHECK(a.build_heartbeat()["capabilities"]["keys"] == false);
+
+        IIpcServer::Peer peer{10, 1, 500, "student"};
+        a.post(msg::HelperConn{peer, true});
+        a.drain();
+        a.on_helper_message(peer, R"({"t":"hello","v":1,"session":"win","display":"Console","caps":{"window":true,"clipboard":true,"keys":true}})");
+        CHECK(a.build_heartbeat()["capabilities"]["keys"] == true);
+
+        a.post(msg::HelperConn{peer, false});
+        a.drain();
+        CHECK(a.build_heartbeat()["capabilities"]["keys"] == false);
+    }
+    fs::remove_all(dir);
+}

@@ -29,6 +29,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <wtsapi32.h>
 #endif
 
 using namespace xg;
@@ -121,6 +122,28 @@ int count_monitors() {
         if (std::getline(f, status) && status == "connected") ++connected;
     }
     return connected > 0 ? connected : 1;
+#endif
+}
+
+std::pair<std::string, std::string> helper_session_info() {
+#ifdef _WIN32
+    std::string display;
+    LPWSTR wname = nullptr;
+    DWORD bytes = 0;
+    if (WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTSWinStationName, &wname,
+                                    &bytes) &&
+        wname) {
+        const int need = WideCharToMultiByte(CP_UTF8, 0, wname, -1, nullptr, 0, nullptr, nullptr);
+        if (need > 1) {
+            display.resize(size_t(need - 1));
+            WideCharToMultiByte(CP_UTF8, 0, wname, -1, display.data(), need - 1, nullptr, nullptr);
+        }
+        WTSFreeMemory(wname);
+    }
+    return {"win", display.empty() ? "Console" : display};
+#else
+    return {std::getenv("XDG_SESSION_TYPE") ? std::getenv("XDG_SESSION_TYPE") : "unknown",
+            std::getenv("DISPLAY") ? std::getenv("DISPLAY") : ""};
 #endif
 }
 
@@ -532,10 +555,11 @@ int helper_main() {
             was_connected = false;
             if (plat->ipc->connect(endpoint)) {
                 was_connected = true;
+                const auto [sess_name, disp_name] = helper_session_info();
                 send({{"t", "hello"},
                       {"v", ipc::kVersion},
-                      {"session", std::getenv("XDG_SESSION_TYPE") ? std::getenv("XDG_SESSION_TYPE") : "unknown"},
-                      {"display", std::getenv("DISPLAY") ? std::getenv("DISPLAY") : ""},
+                      {"session", sess_name},
+                      {"display", disp_name},
                       {"caps", {{"window", plat->window && plat->window->available()},
                                 {"clipboard", plat->clipboard && plat->clipboard->available()},
                                 {"keys", plat->input && plat->input->available()}}}});

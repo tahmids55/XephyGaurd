@@ -755,6 +755,7 @@ void Agent::on_helper_conn(const IIpcServer::Peer& peer, bool connected) {
         peer_budget_.erase(peer.conn_id);
         evidence_helpers_.erase(peer.conn_id);
         stream_helpers_.erase(peer.conn_id);
+        key_helpers_.erase(peer.conn_id);
         if (evidence_pending_ && evidence_pending_->conn == peer.conn_id) cancel_evidence("helper disconnected");
         if (screen_relay_->source() == peer.conn_id) screen_relay_->set_source(0);
     }
@@ -801,9 +802,12 @@ void Agent::on_helper_message(const IIpcServer::Peer& peer, const std::string& l
     const Policy& pol = policy_;
     const std::string user = peer.user;
     if (t == "hello") {
+        const auto caps = jr::obj(j, "caps");
+        if (jr::boolean(caps, "keys")) key_helpers_.insert(peer.conn_id);
+        else key_helpers_.erase(peer.conn_id);
         sink_->emit(ev::helper_status, {{"connected", true}, {"user", user}, {"session", limit(jr::str(j, "session"), 64)},
                                         {"display", limit(jr::str(j, "display"), 64)},
-                                        {"caps", jr::obj(j, "caps")}, {"helper_version", jr::i64(j, "v")}});
+                                        {"caps", caps}, {"helper_version", jr::i64(j, "v")}});
         push_helper_config();
     } else if (t == "window") {
         if (!pol.collect.window) return;
@@ -1069,6 +1073,7 @@ void Agent::check_helpers() {
         peer_budget_.erase(id);
         evidence_helpers_.erase(id);
         stream_helpers_.erase(id);
+        key_helpers_.erase(id);
         if (evidence_pending_ && evidence_pending_->conn == id) cancel_evidence("helper unresponsive");
         if (screen_relay_->source() == id) screen_relay_->set_source(0);
         lost_helpers_.try_emplace(peer.uid, LostHelper{now, peer.user});
@@ -1347,7 +1352,7 @@ json Agent::build_heartbeat() {
     caps["devices"] = plat_.devices != nullptr;
     caps["extensions"] = plat_.extensions != nullptr;
     caps["files"] = plat_.files != nullptr;
-    caps["keys"] = plat_.input != nullptr && plat_.input->available();
+    caps["keys"] = (plat_.input != nullptr && plat_.input->available()) || !key_helpers_.empty();
     caps["gpu"] = plat_.gpu != nullptr && plat_.gpu->available();
     std::vector<UserSession> sess_list = plat_.system ? plat_.system->sessions() : std::vector<UserSession>{};
     {

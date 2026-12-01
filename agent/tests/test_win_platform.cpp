@@ -915,4 +915,38 @@ TEST_CASE("Windows helper resolves %LOCALAPPDATA%\\XephyGuard\\helper.log and Tr
     }
 }
 
+TEST_CASE("Windows SystemInfo retries GetAdaptersAddresses, resolves session profile via GetUserProfileDirectoryW, and keeps set_lab_dns no-op (BUG-27)") {
+    auto sys = win::make_system_info();
+    const auto macs = sys->mac_addresses();
+    for (const auto& m : macs) {
+        CHECK(m.size() == 17);
+        CHECK(m[2] == ':');
+        CHECK(m[5] == ':');
+    }
+
+    // Current session home path should match the real %USERPROFILE% directory (via GetUserProfileDirectoryW).
+    DWORD my_sid = 0;
+    REQUIRE(ProcessIdToSessionId(GetCurrentProcessId(), &my_sid));
+    const auto sessions = sys->sessions();
+    const DWORD need = GetEnvironmentVariableW(L"USERPROFILE", nullptr, 0);
+    if (need > 1) {
+        std::wstring up(need, L'\0');
+        const DWORD got = GetEnvironmentVariableW(L"USERPROFILE", up.data(), need);
+        up.resize(got);
+        const std::string expected_home = to_lower(win::to_utf8(up));
+        bool matched_self = false;
+        for (const auto& s : sessions) {
+            if (s.uid == my_sid) {
+                CHECK(to_lower(s.home) == expected_home);
+                matched_self = true;
+            }
+        }
+        if (my_sid != 0) CHECK(matched_self);
+    }
+
+    // set_lab_dns() is a documented no-op on Windows (Option A).
+    CHECK_NOTHROW(sys->set_lab_dns("192.168.10.2"));
+    CHECK_NOTHROW(sys->set_lab_dns(""));
+}
+
 #endif

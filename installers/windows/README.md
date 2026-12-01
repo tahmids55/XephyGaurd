@@ -61,6 +61,13 @@ dumpbin /dependents agent\build-windows\Release\xephyguard-helper.exe
   using an internal/self-signed code-signing cert, push its `.cer` to `TrustedPublisher` and `TrustedRoot` via Active
   Directory GPO **before** rollout (the installer itself only imports into `TrustedPublisher`, never `Root`).
 
+### Network & DNS modes
+
+- **`proxy_only` (recommended for Windows labs):** The agent pushes the CCC PAC URL to system/browser proxy policies
+  and disables DoH/QUIC.
+- **`gateway` mode:** `set_lab_dns()` is intentionally a no-op on Windows so per-NIC static DNS overrides never break
+  Active Directory or campus DNS when laptops roam; configure lab DHCP/router DNS to point at the CCC resolver.
+
 ## Student account privilege model
 
 Student accounts on lab PCs **must be standard (non-admin) Windows users** (not members of `BUILTIN\Administrators`).
