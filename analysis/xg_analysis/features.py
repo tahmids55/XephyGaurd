@@ -251,7 +251,9 @@ def compute(sd: SessionData) -> pd.DataFrame:
             "idle_then_burst": _idle_then_burst(ks, pa, files),
             "focus_switches_per_min": fsw,
             "time_outside_ide": outside,
-            "blocked_attempts": int((ne.action == "blocked").sum()) if not ne.empty else 0,
+            # Refusals by an allowlist (F135, category `allowlist`) are not attempts to reach AI or bypass
+            # services: they include the PC's background traffic (ETHICS.md), so they never add to the score.
+            "blocked_attempts": int(((ne.action == "blocked") & (ne.category != "allowlist")).sum()) if not ne.empty else 0,
             "adapter_device_changes": int(((ev.type == "net_adapter") | (ev.type == "device")).sum()) if not ev.empty else 0,
             "ai_flags": int(al.category.isin(scoring_lists().ai_categories).sum()) if not al.empty else 0,
             "tamper_flags": int((al.category == "tamper").sum()) if not al.empty else 0,

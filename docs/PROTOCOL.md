@@ -280,7 +280,7 @@ no network connection for the screen.
 
 ## Proxy → CCC (internal)
 `POST http://127.0.0.1:8000/api/internal/net-events` with `Authorization: Bearer $XG_INTERNAL_TOKEN`,
-`{events:[{client_ip, host, path?, layer: sni|http|path|search-ai, action: blocked|allowed|rewritten|observed, category?, matched?, reason?, ts}]}`.
+`{events:[{client_ip, host, path?, layer: sni|http|path|search-ai|connect, action: blocked|allowed|rewritten|observed, category?, matched?, reason?, ts}]}`.
 The proxy sends (a test keeps this list, the addon and `NetEventsController` equal):
 
 | action | layer | when |
@@ -288,6 +288,7 @@ The proxy sends (a test keeps this list, the addon and `NetEventsController` equ
 | `blocked` | `sni` | TLS ClientHello to a blocked host (no decryption); `category`, `matched`, `reason` |
 | `blocked` | `http` / `path` | plain-HTTP request to a blocked host, or an inspected HTTPS request matching a path rule (403); `category`, `matched`, `reason` |
 | `blocked` | `search-ai` | Google AI path (`google_ai_paths`, answered 204); `category: search_ai` |
+| `blocked` | `sni` / `http` / `connect` | allowlist PC (F135): a host not on its allowlist, refused at the ClientHello (SNI), at a plain or inspected request (Host) or at a CONNECT (authority, proxy_only, 403); `category: allowlist`, `host`, `reason`; **no `path`, no `matched`**; only for a PC in a session; at most once per (PC, host) per 5 min and 30 per PC per minute (see below) |
 | `rewritten` | `search-ai` | Google search forced to `udm=14`; `path: /search`, `category: search_ai` |
 | `observed` | `sni` / `http` / `path` | only with `log_urls.enabled` and for a PC in a session; `path` is the first segment only; see below |
 | `allowed` | `sni` / `http` | only with `log_urls.enabled` and for a PC in a session (like `observed`), not for AI/IDE hosts; `path` without query string or fragment (the CCC strips them again on arrival, for every action) |
@@ -302,6 +303,14 @@ arrives, so a replayed spill event from an earlier session stays there; an event
 (`/search/<query-slug>` is sent as `/search`), at most once per (client IP, matched domain) per 30 s. For a known
 PC the CCC raises a `proxy.ai_observed` / `proxy.ide_ai_observed` alert (high, at most one unreviewed per PC, session and title
 per 30 min); other categories and unknown IPs are only stored in `net_events`.
+
+Allowlist refusals (`category: allowlist`, allowlist Step 9, owner 2026-12-01): a blocklisted host of an allowlist PC
+keeps its own category and event; every other host the allowlist refuses is shipped as above. Dedup key = PC and host
+(lower case, no trailing dot), whatever the layer, so a CONNECT, its ClientHello and a request for the same host give one
+event per 5 minutes (`deduped_allowlist` in `proxy-stats.json`). Beyond 30 refusal events of one PC in a minute the rest
+are only counted (`capped_allowlist`, no host) and a capped host is logged when it is tried again after that minute.
+They include the PC's background traffic (OS and browser services that reach the proxy). The CCC stores them like other
+`blocked` events (no alert); the integrity score does not count them (analysis `blocked_attempts` excludes them).
 
 ## LMS exam editor (browser → CCC, F128–F134)
 Not agent traffic: the student's browser talks to the CCC web app (`https://<ccc>/lms/…`, Laravel session cookie

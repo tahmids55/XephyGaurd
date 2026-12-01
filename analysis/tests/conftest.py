@@ -67,9 +67,9 @@ class LabBuilder:
         self.c.execute("INSERT INTO alerts (pc_id, lab_session_id, rule_id, severity, category, title, user, occurred_at) "
                        "VALUES (?,?,?,?,?,?,?,?)", (pc, sid, rule, severity, category, rule, user, ts(minute)))
 
-    def blocked(self, sid, pc, minute, host="chatgpt.com"):
+    def blocked(self, sid, pc, minute, host="chatgpt.com", category="ai"):
         self.c.execute("INSERT INTO net_events (pc_id, lab_session_id, client_ip, host, layer, action, category, occurred_at) "
-                       "VALUES (?,?, '192.168.10.9', ?, 'sni', 'blocked', 'ai', ?)", (pc, sid, host, ts(minute)))
+                       "VALUES (?,?, '192.168.10.9', ?, 'sni', 'blocked', ?, ?)", (pc, sid, host, category, ts(minute)))
 
     def event(self, sid, pc, user, minute, type_, data):
         self.seq += 1

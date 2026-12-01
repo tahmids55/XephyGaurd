@@ -7,8 +7,10 @@ namespace App\Http\Controllers\Web;
 use App\Http\Controllers\Controller;
 use App\Lms\LmsNotice;
 use App\Models\Lab;
+use App\Models\LabSession;
 use App\Models\Pc;
 use App\Models\Setting;
+use App\Services\AllowlistLabels;
 use App\Services\CertificateAuthority;
 use App\Services\NoticeText;
 use App\Services\PolicyService;
@@ -23,8 +25,12 @@ class PublicController extends Controller
 {
     public function notice()
     {
-        return view('public.notice', ['text' => NoticeText::text(), 'features' => NoticeText::features(), 'lab' => Lab::query()->first(),
-            'lmsNoticeTitle' => LmsNotice::TITLE, 'lmsNotice' => LmsNotice::text()]);
+        $lab = Lab::query()->first();
+
+        return view('public.notice', ['text' => NoticeText::text(), 'features' => NoticeText::features(), 'lab' => $lab,
+            'lmsNoticeTitle' => LmsNotice::TITLE, 'lmsNotice' => LmsNotice::text(),
+            // F135 Step 9: the allowed sites of the running session's allowlist PCs, with their domains if not too many
+            'allowlist' => AllowlistLabels::forNotice($lab ? LabSession::activeFor($lab->id) : null)]);
     }
 
     /** F26 demo dataset: served only when APP_ENV=local, 404 everywhere else (S-50). */

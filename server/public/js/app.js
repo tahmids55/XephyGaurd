@@ -1116,6 +1116,10 @@ document.addEventListener('alpine:init', () => {
         if (tile.user !== undefined) target.user = tile.user || 'No one signed in';
         if (tile.app !== undefined) target.app = tile.app || '—';
         if (tile.last_event !== undefined) target.last = tile.last_event || 'Active';
+        if (tile.allowlist !== undefined) {   // F135: only /lab/feed and the page carry it, not PcUpdated
+          target.allowlist = tile.allowlist;
+          target.allowlist_override = !!tile.allowlist_override;
+        }
         if (tile.capabilities !== undefined) {
           target.caps = this.mapScreenCaps({ ...target, ...tile }, target);
           target.session = this.mapSessionType({ ...target, ...tile }, target);

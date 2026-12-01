@@ -69,7 +69,10 @@ class NetEventsController extends Controller
                 continue;
             }
             if ($e['action'] === 'blocked') {
-                $pc->last_event = mb_substr('Blocked: '.($e['host'] ?? ''), 0, 160);
+                // category `allowlist` (F135 Step 9): refused because it is not on the PC's allowlist, often the
+                // PC's own background traffic; stored like any blocked event, no alert
+                $label = ($e['category'] ?? null) === 'allowlist' ? 'Not on allowlist: ' : 'Blocked: ';
+                $pc->last_event = mb_substr($label.($e['host'] ?? ''), 0, 160);
                 $dirtyPcs[$pc->id] = $pc;
             } elseif ($e['action'] === 'observed' && in_array($e['category'] ?? '', ['ai', 'ide'], true)) {
                 $prefix = ($e['category'] === 'ide') ? 'IDE AI traffic: ' : 'AI traffic: ';

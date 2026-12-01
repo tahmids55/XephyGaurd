@@ -19,7 +19,7 @@ such controls work.
 | Typing rhythm per 5 s (counts and intervals — **never which keys**) | – | ✓ | ✓ |
 | Copy/paste size, line count, "looks like code" flag — **never the text** | – | ✓ | ✓ |
 | Work-folder save timestamps and size changes — **never file contents** | – | – | ✓ |
-| Blocked website attempts (host name) | – | if blocking | ✓ |
+| Blocked website attempts (host name, never the path or query). In a session whose profile picks allowlist templates (F135) also **every host the allowlist refuses**, which includes the PC's own background traffic (OS updates, browser and system services); at most one record per PC and host per 5 minutes and 30 per PC per minute, shown to staff apart from blocklist hits, never counted in a score | – | if blocking (an allowlist counts) | ✓ |
 | Visited hosts/paths of allowed sites (never the query string, so never search terms) and visits to known AI/IDE sites (`observed`: host and first path segment only), both recorded only with this setting on and during a session, never outside class | – | off by default | off by default |
 | Live screen view by lab staff (on demand, not stored; every view is logged in `screen_view_audits`) | on request | on request | on request |
 | Streaming cost while viewed: frames/s, kbit/s, CPU % and throttle level (numbers only, in the heartbeat) | on request | on request | on request |
@@ -124,6 +124,11 @@ drift from them (`App\Lms\LmsNotice`):
   that are really on (live view, screenshot evidence), so a custom text cannot leave them out.
 * The exam sign-in page (`/lms/login`) shows the LMS student notice above before the student enters an exam, and
   `/notice` repeats it in its own section.
+* In a session whose profile picks allowlist templates (F135), the notice of each such PC adds a generated sentence:
+  the names of the allowed templates, that other websites are refused, and that the name of each refused website is
+  recorded (never the page or a search), also for websites the computer contacts by itself in the background.
+  `/notice` lists the allowed templates of the running session with their domains (up to 40 per template; a longer
+  one shows its count) and its table row on blocked websites says the same.
 * Students may ask to see the data recorded about them.
 
 ## Decisions

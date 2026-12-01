@@ -19,6 +19,23 @@
     <div class="row" style="--gap:10px;margin-bottom:22px"><img src="images/logo-icon-only.svg" alt="" width="28" height="28" style="border-radius:7px"><b>XephyGuard</b><span class="chip plain" style="margin-left:auto">Student notice</span></div>
     <h1>This lab uses XephyGuard. Here is exactly what it does.</h1>
     <p style="color:var(--text-2);max-width:68ch;font-size:15px">{{ $text }}</p>
+    @if(!empty($allowlist))
+    <h2 id="allowlist">Allowed websites in this session</h2>
+    <p style="max-width:68ch">{{ \App\Services\NoticeText::allowlistSentence(array_column($allowlist, 'name')) }}</p>
+    <ul style="max-width:68ch">
+      @foreach($allowlist as $t)
+        <li><b>{{ $t['name'] }}</b>:
+          @if($t['domains'] !== [])
+            <span class="mono small">{{ implode(', ', $t['domains']) }}</span> and their subdomains
+          @elseif($t['count'] > 0)
+            {{ $t['count'] }} websites (ask the lab staff for the full list)
+          @else
+            no website (only the lab server)
+          @endif
+        </li>
+      @endforeach
+    </ul>
+    @endif
     <h2>What is noticed, and when</h2>
     <div style="border:1px solid var(--border);border-radius:10px;overflow:hidden"><table class="tbl matrix">
       <thead><tr><th>What</th><th>Outside class</th><th>Practice</th><th>Test or exam</th></tr></thead>
@@ -28,6 +45,7 @@
         <tr><td>Which program is in front</td><td class="no">–</td><td class="yes"><svg class="i i-sm" aria-hidden="true"><use href="#i-check"/></svg></td><td class="yes"><svg class="i i-sm" aria-hidden="true"><use href="#i-check"/></svg></td></tr>
         <tr><td>Typing pace, never which keys</td><td class="no">–</td><td class="yes"><svg class="i i-sm" aria-hidden="true"><use href="#i-check"/></svg></td><td class="yes"><svg class="i i-sm" aria-hidden="true"><use href="#i-check"/></svg></td></tr>
         <tr><td>Size of a paste, never what it says</td><td class="no">–</td><td class="yes"><svg class="i i-sm" aria-hidden="true"><use href="#i-check"/></svg></td><td class="yes"><svg class="i i-sm" aria-hidden="true"><use href="#i-check"/></svg></td></tr>
+        <tr><td>Names of websites that were blocked (never the page or what you searched for); in a session on an allowlist, every website that is not on it, also those this computer contacts by itself in the background</td><td class="no">–</td><td>if blocking</td><td class="yes"><svg class="i i-sm" aria-hidden="true"><use href="#i-check"/></svg></td></tr>
         <tr><td>Your screen, when staff open it (live, not recorded)</td>@for($i = 0; $i < 3; $i++)@if($features['live_view'])<td class="yes"><svg class="i i-sm" aria-hidden="true"><use href="#i-check"/></svg></td>@else<td class="no">–</td>@endif @endfor</tr>
       </tbody></table></div>
     <h2>Never collected</h2>

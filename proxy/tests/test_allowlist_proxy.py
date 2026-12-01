@@ -191,6 +191,43 @@ def test_policy_change_closes_a_connection_the_new_list_refuses(tmp_path, state_
     assert c2.recheck_live(live) == ["a"]
 
 
+# -- refusal events: dedup and per-PC cap (Step 9) ----------------------------------------------------
+def test_refusal_dedup_window_and_per_pc_cap(tmp_path, state_dict, monkeypatch):
+    from xg_netpolicy import proxy_logic
+    from xg_netpolicy.proxy_logic import ALLOWLIST_DEDUP_S, ALLOWLIST_MAX_PER_MIN, EventShipper
+
+    clock = [1000.0]
+    monkeypatch.setattr(proxy_logic.time, "monotonic", lambda: clock[0])
+    s = EventShipper(_cache(tmp_path, _allow(state_dict)), fallback=str(tmp_path / "ev.jsonl"))
+    s.stop()
+    assert s.should_emit_refused("::ffff:" + PY, "a.example") is True
+    assert s.should_emit_refused(PY, "A.example.") is False                 # same PC and host
+    assert s.should_emit_refused(CPP, "a.example") is True                  # other PC
+    clock[0] += ALLOWLIST_DEDUP_S
+    assert s.should_emit_refused(PY, "a.example") is True                   # window over
+    assert s.stats["deduped_allowlist"] == 1
+    # cap: at most ALLOWLIST_MAX_PER_MIN events per PC per minute, whatever the hosts
+    clock[0] += 60
+    sent = [s.should_emit_refused(PY, f"h{i}.example") for i in range(ALLOWLIST_MAX_PER_MIN + 5)]
+    assert sent.count(True) == ALLOWLIST_MAX_PER_MIN and s.stats["capped_allowlist"] == 5
+    assert s.should_emit_refused(CPP, "h99.example") is True                # the cap is per PC
+    capped = f"h{ALLOWLIST_MAX_PER_MIN}.example"
+    assert s.should_emit_refused(PY, capped) is False                       # still capped this minute
+    clock[0] += 60
+    assert s.should_emit_refused(PY, capped) is True                        # not remembered while capped
+    assert s.should_emit_refused(PY, "h0.example") is False                 # inside its 5-minute window
+
+
+def test_refused_events_follow_the_session_list(tmp_path, state_dict):
+    d = _allow(state_dict)
+    c = _cache(tmp_path, d)
+    assert c.records_refused(PY) and c.records_refused("::ffff:" + PY)
+    d["session_clients"] = [TEST]
+    c2 = _cache(tmp_path, d, "net2")
+    assert not c2.records_refused(PY)
+    assert not c2.records_refused(None)
+
+
 # -- the CCC never goes through the proxy -----------------------------------------------------------
 def test_ccc_traffic_bypasses_the_proxy_in_both_modes():
     """gateway: nftables redirects only lab traffic to a destination other than the CCC; proxy_only: the
@@ -247,17 +284,85 @@ def dns(monkeypatch):
     return answers
 
 
-def test_hook_refusal_ships_no_event_blocklist_still_does(addon):
+def _connect(addon, ip, host):
+    f = tflow.tflow()
+    f.client_conn.peername = (ip, 50000)
+    f.request = http.Request.make("CONNECT", f"http://{host}:443/")
+    f.request.host, f.request.port = host, 443
+    addon.http_connect(f)
+    return f
+
+
+def test_hook_refusal_ships_allowlist_event_blocklist_keeps_its_own(addon):
+    """Step 9, option (c): a refusal by the allowlist is a `blocked` event with category `allowlist`, the
+    host and the layer, never a path or query; a blocklisted host keeps its category, rule and event."""
     emitted = _capture(addon)
     d = _send_sni(addon, PY, "example.com")
     assert d.ignore_connection is True and d.context.client.id in addon.blocked_conns
     _send_sni(addon, PY, "chat.openai.com")
     _send_sni(addon, PY, "docs.python.org")
-    assert [(e["action"], e["host"], e["category"]) for e in emitted if e["action"] == "blocked"] == [
-        ("blocked", "chat.openai.com", "ai")]
-    f = _flow(PY, "example.com", "/x", scheme="http")
+    assert emitted == [
+        {"client_ip": PY, "host": "example.com", "layer": "sni", "action": "blocked", "category": "allowlist",
+         "reason": "not on this PC's allowlist"},
+        {"client_ip": PY, "host": "chat.openai.com", "layer": "sni", "action": "blocked", "category": "ai",
+         "matched": "openai.com", "reason": "domain blocklist"}]
+    emitted.clear()
+    f = _flow(PY, "example.org", "/private/page?q=secret+terms", scheme="http")
     addon.request(f)
-    assert f.response.status_code == 403 and not any(e.get("host") == "example.com" for e in emitted)
+    assert f.response.status_code == 403
+    g = _flow(PY, "other.example", "/x?y=1")                       # Host of an inspected request
+    addon.request(g)
+    assert g.response.status_code == 403
+    c = _connect(addon, PY, "tracker.example")                     # proxy_only: the CONNECT authority
+    assert c.response.status_code == 403
+    assert emitted == [
+        {"client_ip": PY, "host": "example.org", "layer": "http", "action": "blocked", "category": "allowlist",
+         "reason": "not on this PC's allowlist"},
+        {"client_ip": PY, "host": "other.example", "layer": "http", "action": "blocked", "category": "allowlist",
+         "reason": "not on this PC's allowlist"},
+        {"client_ip": PY, "host": "tracker.example", "layer": "connect", "action": "blocked",
+         "category": "allowlist", "reason": "not on this PC's allowlist"}]
+    assert not any("path" in e or "matched" in e for e in emitted)
+
+
+def test_allowlist_events_are_deduplicated_per_pc_and_host(addon):
+    emitted = _capture(addon)
+    for _ in range(3):
+        _send_sni(addon, PY, "Example.com")
+        _connect(addon, PY, "example.com.")                         # same host, other layer and spelling
+        addon.request(_flow(PY, "example.com", "/a", scheme="http"))
+    _send_sni(addon, CPP, "example.com")                            # another PC: its own event
+    _send_sni(addon, PY, "www.example.com")                         # another host: its own event
+    assert [(e["client_ip"], e["host"]) for e in emitted] == [
+        (PY, "Example.com"), (CPP, "example.com"), (PY, "www.example.com")]
+    assert addon.events.stats["deduped_allowlist"] == 8
+    # blocklist hits are not deduplicated by this (unchanged)
+    _send_sni(addon, PY, "chat.openai.com")
+    _send_sni(addon, PY, "chat.openai.com")
+    assert [e["category"] for e in emitted[3:]] == ["ai", "ai"]
+
+
+def test_no_allowlist_event_outside_a_session(addon):
+    emitted = _capture(addon, session_clients=[TEST, BLOCK_AI, EXEMPT])   # PY is not a session PC here
+    assert _send_sni(addon, PY, "example.com").ignore_connection is True
+    assert _connect(addon, PY, "example.com").response.status_code == 403
+    f = _flow(PY, "example.com", "/", scheme="http")
+    addon.request(f)
+    assert f.response.status_code == 403                            # still refused, only not logged
+    _send_sni(addon, PY, "chat.openai.com")                         # blocklist hits are shipped as before
+    assert [(e["host"], e["category"]) for e in emitted] == [("chat.openai.com", "ai")]
+
+
+def test_other_pcs_ship_exactly_what_they_did_before(addon):
+    emitted = _capture(addon)
+    _send_sni(addon, TEST, "example.com")
+    _connect(addon, TEST, "example.com")
+    _send_sni(addon, TEST, "chat.openai.com")
+    f = _flow(TEST, "chat.openai.com", "/c?q=1", scheme="http")
+    addon.request(f)
+    assert [(e["action"], e["layer"], e["category"]) for e in emitted] == [
+        ("blocked", "sni", "ai"), ("blocked", "http", "ai")]
+    assert emitted[1]["path"] == "/c" and addon.events.stats["deduped_allowlist"] == 0
 
 
 def test_server_connect_goes_to_the_checked_sni_not_the_clients_address(addon, dns):
@@ -281,11 +386,7 @@ def test_server_connect_goes_to_the_checked_sni_not_the_clients_address(addon, d
 
 def test_http_connect_refuses_hosts_off_the_list(addon):
     def connect(ip, host):
-        f = tflow.tflow()
-        f.client_conn.peername = (ip, 50000)
-        f.request = http.Request.make("CONNECT", f"http://{host}:443/")
-        f.request.host, f.request.port = host, 443
-        addon.http_connect(f)
+        f = _connect(addon, ip, host)
         return f.response.status_code if f.response else None
 
     assert connect(PY, "docs.python.org") is None

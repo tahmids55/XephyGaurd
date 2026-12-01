@@ -24,8 +24,10 @@ class ReportModel
             'session' => $session->load('profile'),
             'scores' => $scores,
             'alerts' => Alert::query()->with('pc:id,name')->where('lab_session_id', $session->id)->orderBy('occurred_at')->get(),
-            'blocked' => NetEvent::query()->where('lab_session_id', $session->id)->where('action', 'blocked')
-                ->selectRaw('pc_id, host, category, count(*) as n, min(occurred_at) as first_at')
+            'blocked' => self::blocked($session)->where(fn ($q) => $q->whereNull('category')->orWhere('category', '!=', 'allowlist'))
+                ->groupBy('pc_id', 'host', 'category')->orderByDesc('n')->with('pc:id,name')->get(),
+            // F135 Step 9: hosts refused only by the allowlist (incl. the PCs' background traffic), apart from blocklist hits
+            'refused' => self::blocked($session)->where('category', 'allowlist')
                 ->groupBy('pc_id', 'host', 'category')->orderByDesc('n')->with('pc:id,name')->get(),
             'pastes' => PasteEvent::query()->where('lab_session_id', $session->id)->where('is_copy', false)
                 ->where('chars', '>=', 300)->orderBy('occurred_at')->get(),
@@ -33,6 +35,13 @@ class ReportModel
                 ->where('lab_session_id', $session->id)->orderBy('occurred_at')->get(),
             'report' => Report::query()->where('lab_session_id', $session->id)->where('kind', 'session')->first(),
         ];
+    }
+
+    /** `blocked` net events of one session, per PC, host and category: count and first time. */
+    private static function blocked(LabSession $session)
+    {
+        return NetEvent::query()->where('lab_session_id', $session->id)->where('action', 'blocked')
+            ->selectRaw('pc_id, host, category, count(*) as n, min(occurred_at) as first_at');
     }
 
     /** Scores of one session, highest first. */

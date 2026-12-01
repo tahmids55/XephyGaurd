@@ -9,6 +9,7 @@ use App\Models\AllowlistTemplate;
 use App\Models\AuditLog;
 use App\Models\Profile;
 use App\Services\Bootstrap;
+use App\Services\NoticeText;
 use App\Services\PolicyService;
 use App\Services\SessionManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -184,9 +185,14 @@ class ProfileAllowlistTest extends TestCase
         $this->assertSame(['exam-lms-only', 'python-docs'], $test->fresh()->allowlistTemplates());
 
         $after = $policies->resolve($pc);
-        $this->assertSame($before, $after);   // same fields, same version: agents see no change
+        // Only the notice changes (allowlist Step 9: the student is told which templates the PC may reach, by name);
+        // the slugs and the domains never reach the agent. Gateway mode: no network_lock (Step 8).
+        $skip = ['notice_text' => true, 'version' => true];
+        $this->assertSame(array_diff_key($before, $skip), array_diff_key($after, $skip));
+        $this->assertSame($before['notice_text'].' '.NoticeText::allowlistSentence(['Exam: LMS only', 'Python documentation']),
+            $after['notice_text']);
         $body = $this->withHeaders($this->agentHeaders($token, $cert))->getJson('/api/agent/v1/policy')->assertOk()->json();
-        $this->assertSame($before['version'], $body['policy']['version']);
+        $this->assertSame($after['version'], $body['policy']['version']);
         $json = json_encode($body);
         $this->assertStringNotContainsString('allowlist', $json);
         $this->assertStringNotContainsString('python-docs', $json);

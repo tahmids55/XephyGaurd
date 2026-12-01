@@ -64,4 +64,19 @@ class NoticeText
     {
         return self::adminText().' '.self::featureSentences();
     }
+
+    /**
+     * For a PC in a session whose profile picks allowlist templates (F135 Step 9, ETHICS.md "Blocked website
+     * attempts"): which sites it may reach (template names; /notice lists the domains) and that every refused
+     * website name is recorded, including the computer's own background traffic.
+     *
+     * @param  list<string>  $templateNames
+     */
+    public static function allowlistSentence(array $templateNames): string
+    {
+        return 'In this session this computer can reach only these websites: '.implode(', ', $templateNames)
+            .' (and the lab server). Other websites are refused, and the name of each refused website is recorded '
+            .'(never the page or what you searched for), also for websites this computer contacts by itself in the '
+            .'background, for example for updates.';
+    }
 }

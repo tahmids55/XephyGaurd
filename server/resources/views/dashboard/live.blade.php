@@ -26,6 +26,8 @@
           'score' => $uiStatus === 'offline' || $uiStatus === 'idle' ? '—' : $score,
           'status' => $uiStatus,
           'isolated' => (bool) ($p['isolated'] ?? false),
+          'allowlist' => $p['allowlist'] ?? null,
+          'allowlist_override' => (bool) ($p['allowlist_override'] ?? false),
           'monitors' => (int) ($scr['monitors'] ?? 1) ?: 1,
           'seat' => $seat ? ['x' => (int) $seat->x, 'y' => (int) $seat->y] : null,
           'scene' => $uiStatus === 'offline' ? 'off' : ($uiStatus === 'idle' ? 'idle' : ($uiStatus === 'alert' ? 'flag' : $scenes[$idx % count($scenes)])),
@@ -72,6 +74,13 @@
     @if(!empty($session))
       <span class="mode {{ $session->mode }}">{{ str_replace('_', ' ', ucfirst($session->mode)) }}</span>
       <span class="osub">{{ $session->course }}{{ $session->ends_at ? ' · ' . max(0, (int) now()->diffInMinutes($session->ends_at, false)) . ' min left' : '' }}</span>
+      @if(($allowlist['session'] ?? null) !== null)
+        <span class="chip plain" data-allowlist><svg class="i i-sm" aria-hidden="true"><use href="#i-globe"/></svg> allowlist: {{ $allowlist['session'] }}</span>
+      @endif
+      @php $alOverrides = count(array_filter($allowlist['overrides'] ?? [])); @endphp
+      @if($alOverrides > 0)
+        <span class="chip plain" data-allowlist>{{ $alOverrides }} {{ $alOverrides === 1 ? 'PC' : 'PCs' }} on an allowlist by override</span>
+      @endif
     @else
       <span class="mode always">Always-on</span><span class="osub">No active session</span>
       <a class="btn btn-sm btn-quiet" href="{{ route('sessions.index') }}#start">Start session</a>
@@ -149,6 +158,7 @@
                   <div class="top"><span class="pcn"><span class="dot"></span><span x-text="c.pc.name"></span><svg class="i i-sm" x-show="c.pc.isolated" style="color:var(--iso)"><use href="#i-lock"/></svg></span><span class="sc" :class="scoreClass(c.pc)" x-text="c.pc.score"></span></div>
                   <div class="who" x-text="c.pc.user"></div>
                   <div class="sapp" x-text="c.pc.app"></div>
+                  <div class="sapp" x-show="c.pc.allowlist_override" :title="c.pc.allowlist ? 'This PC reaches only the sites of its allowlist (per-PC override)' : 'Per-PC override without an allowlist'" x-text="c.pc.allowlist ? 'allowlist: ' + c.pc.allowlist : 'no allowlist'"></div>
                   <div class="evt" x-show="!['ok','idle'].includes(kind(c.pc))" x-text="c.pc.last"></div>
                 </div>
               </template>
@@ -259,7 +269,8 @@
         <div class="row" style="--gap:8px"><span class="h1" x-text="active.name"></span>
           <span class="chip iso" x-show="active.isolated"><svg class="i i-sm" aria-hidden="true"><use href="#i-lock"/></svg> Isolated</span>
           <span class="chip ok" x-show="!active.isolated && active.status !== 'offline'">Online</span>
-          <span class="chip" x-show="active.status === 'offline'">Offline</span></div>
+          <span class="chip" x-show="active.status === 'offline'">Offline</span>
+          <span class="chip plain" x-show="active.allowlist" x-cloak><svg class="i i-sm" aria-hidden="true"><use href="#i-globe"/></svg> <span x-text="'allowlist: ' + active.allowlist"></span></span></div>
         <div class="muted small" x-text="active.user + ' · ' + active.host + ' · ' + active.os"></div>
       </div>
       <span class="grow"></span>
@@ -391,7 +402,7 @@
           <div class="row" style="padding:16px 20px 8px"><span class="h3">All traffic</span><span class="grow"></span><span class="tiny muted">Proxy log grouped by site, this session. Host names only.</span></div>
           <div class="note" style="margin:0 20px 8px" x-show="det && !det.logUrls && det.traffic.length"><svg class="i i-sm" aria-hidden="true"><use href="#i-info"/></svg><span>Allowed sites are not logged (Settings → Privacy and retention → “Log which allowed sites are visited” is off). Only blocked and AI sites are listed.</span></div>
           <table class="tbl" x-show="det && det.traffic.length"><thead><tr><th>Site</th><th>Category</th><th class="right">Requests</th><th>Last</th><th>First</th><th>Result</th></tr></thead><tbody>
-            <template x-for="(r, idx) in (det ? det.traffic : [])" :key="idx + '-' + r.host + '-' + r.action"><tr><td class="mono small" x-text="r.host"></td><td class="muted" x-text="r.category || '—'"></td><td class="right num" x-text="r.count"></td><td class="num" x-text="r.last"></td><td class="num muted" x-text="r.first"></td><td><span class="chip" :class="r.action === 'blocked' ? 'ok' : (r.ai ? 'alert' : '')" x-text="r.action === 'blocked' ? 'Blocked' : (r.ai ? 'AI' : (r.action === 'allowed' ? 'Allowed' : r.action))"></span></td></tr></template></tbody></table>
+            <template x-for="(r, idx) in (det ? det.traffic : [])" :key="idx + '-' + r.host + '-' + r.action"><tr><td class="mono small" x-text="r.host"></td><td class="muted" x-text="r.category || '—'"></td><td class="right num" x-text="r.count"></td><td class="num" x-text="r.last"></td><td class="num muted" x-text="r.first"></td><td><span class="chip" :class="r.action === 'blocked' ? (r.category === 'allowlist' ? 'plain' : 'ok') : (r.ai ? 'alert' : '')" x-text="r.action === 'blocked' ? (r.category === 'allowlist' ? 'Not on allowlist' : 'Blocked') : (r.ai ? 'AI' : (r.action === 'allowed' ? 'Allowed' : r.action))"></span></td></tr></template></tbody></table>
           <div class="empty-state" x-show="det && !det.traffic.length && !det.logUrls" style="padding:20px"><b>Site logging is off</b>Turn on “Log which allowed sites are visited” in Settings → Privacy and retention to list every site this PC visits. Blocked and AI sites appear here when seen.</div>
           <div class="empty-state" x-show="det && !det.traffic.length && det.logUrls" style="padding:20px"><b>No traffic</b>The proxy has not seen any traffic from this PC in this session.</div>
         </section>

@@ -29,9 +29,14 @@ class HttpHooks:
         assert self.cache
         ip = flow.client_conn.peername[0] if flow.client_conn.peername else None
         d = self.cache.decide_connect(ip, flow.request.host)
-        if d.action == "block":   # no event: allowlist refusals are not logged (open decision)
+        if d.action == "block":
             flow.response = http.Response.make(403, block_page(flow.request.host, d.reason),
                                                {"Content-Type": "text/html; charset=utf-8"})
+            assert self.events
+            if self.cache.records_refused(ip) and self.events.should_emit_refused(ip, flow.request.host):
+                # the CONNECT authority only (F135 Step 9): in a session, deduplicated per PC and host
+                self.events.emit(client_ip=ip, host=flow.request.host, layer="connect", action="blocked",
+                                 category=ALLOWLIST_REFUSED, reason=d.reason)
 
     # ------------------------------------------------- HTTP and inspected HTTPS requests/responses
     def request(self, flow: http.HTTPFlow) -> None:
@@ -42,10 +47,15 @@ class HttpHooks:
         d = self.cache.decide_http(ip, host, path)
         if d.action == "block":
             flow.response = http.Response.make(403, block_page(host, d.reason), {"Content-Type": "text/html; charset=utf-8"})
-            if d.category != ALLOWLIST_REFUSED:   # no host logged for allowlist refusals (open decision, F135)
+            if d.category != ALLOWLIST_REFUSED:
                 self.events.emit(client_ip=ip, host=host, path=loggable_path(path, 256),
                                  layer="http" if flow.request.scheme == "http" else "path", action="blocked",
                                  category=d.category, matched=d.matched, reason=d.reason)
+            elif self.cache.records_refused(ip) and self.events.should_emit_refused(ip, host):
+                # Host of a plain or inspected request not on the PC's allowlist (F135 Step 9): no path, no
+                # query; in a session, deduplicated per PC and host
+                self.events.emit(client_ip=ip, host=host, layer="http", action="blocked",
+                                 category=ALLOWLIST_REFUSED, reason=d.reason)
             return
         if self.cache.state.allowlist_for(ip) is not None and flow.request.host != host:
             # allowlist PC: the request goes to the Host that was checked, not to the address the

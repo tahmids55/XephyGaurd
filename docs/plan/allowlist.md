@@ -5,7 +5,7 @@ templates**, a student PC reaches **only** the CCC and the domains in those temp
 A template is a named set of allowed domains (e.g. "Python documentation"). Instructor request 2026-12-01.
 
 Status: **planned**, DECISIONS #40 **approved by the owner 2026-12-01** (with the open-decision answers and the
-contract below). Steps 1-8 (tables, seed templates, seed import, admin pages, profile picker, state-document fields, proxy parsing, Unbound views, proxy host check, gateway set and proxy_only lock) are done; DNS, the proxy and the egress rules enforce an allowlist; Steps 9 (UI, notice, ETHICS, refusal logging) and 10 (red team, live run) are open. Before allowlist mode the only network path was the blocklist:
+contract below). Steps 1-9 (tables, seed templates, seed import, admin pages, profile picker, state-document fields, proxy parsing, Unbound views, proxy host check, gateway set and proxy_only lock, UI / notice / ETHICS / refusal logging) are done; DNS, the proxy and the egress rules enforce an allowlist, staff and students see it; Step 10 (red team, live run) is open. Before allowlist mode the only network path was the blocklist:
 `data/blocklists/*.txt` → `blocklist_entries` → `NetworkPolicyWriter` (state document) → `proxy/xg_netpolicy`
 (Unbound, nftables, mitmproxy).
 
@@ -27,7 +27,7 @@ contract below). Steps 1-8 (tables, seed templates, seed import, admin pages, pr
 Decided 2026-12-01 (owner, with Step 8): refused hosts of allowlist PCs are logged as option (c) of the Step 7 note
 (`blocked` events, category `allowlist`, with the host, deduplicated per PC and host, only in a session), built in
 Step 9 together with ETHICS.md (row 22 already allows host names in Test and blocking Practice, but an allowlist refuses
-far more hosts, incl. OS background traffic) and a notice text that says so; until then no event is shipped.
+far more hosts, incl. OS background traffic) and a notice text that says so. Built in Step 9 (see there).
 Not decided yet (later steps ask): what an allowlist PC does about OS services (time sync, updates, captive-portal
 checks), which are refused unless a template lists them.
 
@@ -244,9 +244,54 @@ Three new fields in the state document `NetworkPolicyWriter` writes. All existin
   an allowlist session; `xephyguard-ccc` only `bash -n` (no shellcheck here). **Left for Steps 9-10:** the sessions
   page still shows the session's own lock for allowlist PCs; refusal logging (c); `strict` drops only public
   destinations and depends on a running agent.
-- [ ] 9 server + docs: session page and lab map show "allowlist: <templates>" (and that its PCs are `strict` in
+- [x] 9 server + docs: session page and lab map show "allowlist: <templates>" (and that its PCs are `strict` in
   proxy_only); student notice names the allowed sites; refusal logging (c) (proxy event, server ingest, report row);
   ETHICS.md, THREAT_MODEL.md, FEATURES F135 status.
+  Done 2026-12-01. **Refusal logging (c):** the hooks ship an allowlist refusal as `blocked` with
+  `category: allowlist`, the host and the layer: `sni` (ClientHello), `http` (Host of a plain or inspected request)
+  or the new `connect` (CONNECT authority, proxy_only, 403); no `path`, no `matched`; `reason` is sent and dropped by
+  the CCC as for every event. Only for a PC in a session (`PolicyCache.records_refused` = `State.in_session`; it does
+  not need `log_urls`). Dedup per PC and host (normalized, whatever the layer) in its own table like `allowed`, but
+  5 minutes instead of 1, plus a **per-PC cap** of 30 events a minute (`EventShipper.should_emit_refused`,
+  `ALLOWLIST_DEDUP_S`, `ALLOWLIST_MAX_PER_MIN`): the per-host dedup does not bound a PC that tries many names
+  (sharded CDN hosts, random subdomains, a script), so the cap bounds one PC to 1800 events an hour; suppressed ones
+  are counted in `proxy-stats.json` (`deduped_allowlist`, `capped_allowlist`, no host) and the health check shows
+  them; a capped host is not remembered, so it is logged when tried again later. Blocklist hits of allowlist PCs keep
+  their category and event; other PCs ship exactly as before (tests). The upstream refusal in `server_connect` ships
+  nothing (its names were already refused and logged at the ClientHello / CONNECT / request; what is left is a raw
+  non-TLS connection to a bare IP). **Volume:** in gateway mode Unbound REFUSES every name off the list, so most
+  background traffic never opens a connection to the proxy; events come from names a PC already had an address for
+  (cache from before the session, hard-coded IPs, hosts file) and are few. In proxy_only every program that uses the
+  system proxy or the PAC (browsers' own services such as update, safe browsing, sync, telemetry; Windows WinINet /
+  WinHTTP services that follow the proxy setting) sends CONNECTs that are refused and logged; a guess for an idle
+  Windows PC with a browser open is 10-40 distinct refused hosts in the first minutes and a few new ones an hour,
+  each at most 12 times an hour, so roughly 100-500 events per PC per hour at worst, ~10-20k for a 40-PC lab in a
+  2-hour session; not measured (Step 10 records the real numbers per template). The cap makes the worst case
+  bounded (30 per PC per minute). **Server:** ingest already accepted it (`category` is a free string ≤ 24, `layer`
+  ≤ 16; only listed fields are stored, DECISIONS #27); no alert (as other `blocked` events); the tile line says
+  "Not on allowlist: <host>". The PC inspector's All traffic lists them as "Not on allowlist"; the session report
+  splits them from "Blocked connections" into its own "Not on the allowlist" table with a note that they include
+  background traffic and never count in a score; `ScoreSession`'s summary `blocked_attempts` excludes them and
+  `allowlist_refusals` counts them; analysis `blocked_attempts` (up to 15 points) excludes them, so an allowlist
+  session does not raise every student's score. **UI:** `AllowlistLabels::forSession` (effective profile per session
+  PC, `Profile::picksAllowlist`, template names in pick order, a missing slug shown as the slug) feeds the sessions
+  page ("allowlist: <names>", "N PCs on an allowlist by override", per override row "allowlist: …" or "no allowlist
+  (override)"; in proxy_only "always on network lock strict … does not loosen them", next to the lock control
+  "Allowlist PCs stay strict", in the start dialog a hint, and setting off / observe says "PCs on an allowlist stay
+  on strict.") and the lab map (header chips; a seat whose override differs from the session shows its allowlist;
+  inspector chip; tiles and `/lab/feed` carry `allowlist`, `allowlist_override`). Past sessions show none (the
+  profile may have changed since). **Notice:** `NoticeText::allowlistSentence` is appended to the agent's
+  `notice_text` of an allowlist PC in a session (template names, other sites refused, refused names recorded incl.
+  background traffic); `AllowlistTemplate` now invalidates cached policies, so a rename reaches the PCs. `/notice`
+  gets a table row on blocked websites and, while a session runs, "Allowed websites in this session" with each
+  template's enabled domains (≤ 40, else the count; `AllowlistLabels::forNotice`). ETHICS.md row and Transparency,
+  THREAT_MODEL row 53, PROTOCOL (layer `connect`, the table row and dedup / cap), FEATURES F23 / F24 / F27 / F33 /
+  F49 / F98 / F135. No agent change (the notice text is already shown as sent). Tests:
+  `proxy/tests/test_allowlist_proxy.py` (event shape, dedup across layers, no event outside a session, blocklist
+  category kept, other PCs unchanged, dedup window and cap; Step 7's "ships no event" test replaced),
+  `AllowlistVisibilityTest` (ingest, inspector, report, agent notice, `/notice`, sessions page, lab map, feed),
+  analysis `test_allowlist_refusals_are_not_blocked_attempts`. Pages rendered in tests only, not looked at in a
+  browser; no live proxy or lab run.
 - [ ] 10 eval: red-team cases (other domain, IP literal, DoH / DoT, QUIC, CDN host of an allowed site, blocklisted
   subdomain of an allowed domain) and a live run on a lab PC per template; record the refused hosts each template
   still needs.

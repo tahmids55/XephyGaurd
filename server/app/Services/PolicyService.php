@@ -133,7 +133,10 @@ class PolicyService
             'work_dirs' => $agent['work_dirs'] ?? Setting::get('work_dirs', ['~/lab', '~/Documents/Lab', '%USERPROFILE%\\Documents\\Lab']),
             'kill_exempt' => $agent['kill_exempt'] ?? [],
             'signatures_version' => SignatureVersion::active()?->version ?? '',
-            'notice_text' => NoticeText::text(),   // screen sentences generated from the enabled features (S-25)
+            // screen sentences generated from the enabled features (S-25); an allowlist PC in a session is also told
+            // which templates it may reach and that refused website names are recorded (F135 Step 9)
+            'notice_text' => NoticeText::text().(($session && $profile->picksAllowlist())
+                ? ' '.NoticeText::allowlistSentence(AllowlistLabels::templateNames($profile)) : ''),
             // cpu_budget_pct only once an admin has set it; the agent's default is 8 (docs/PROTOCOL.md).
             'screen' => array_filter([
                 'privacy_rules' => app(ScreenPrivacyRules::class)->rules(),

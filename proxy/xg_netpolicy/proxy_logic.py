@@ -28,8 +28,10 @@ from .state import GROUPS, State
 RESTRICTED = ("test", "block_ai", "allowlist")
 RESTRICTED_NO_SNI = ("test", "allowlist")
 # TlsDecision.category of a host refused only because it is not on the PC's allowlist (F135). The hooks
-# ship no event for it: whether such refusals are logged is an open decision (docs/plan/allowlist.md,
-# ETHICS.md "Blocked website attempts"), and an allowlist refuses far more hosts than a blocklist.
+# ship it as a `blocked` event with this category, the host and the layer, never a path (owner 2026-12-01,
+# option (c) of the allowlist plan's Step 7 note, built in Step 9): only for a PC in a session, at most
+# once per (PC, host) per ALLOWLIST_DEDUP_S and ALLOWLIST_MAX_PER_MIN per PC (EventShipper.should_emit_refused).
+# An allowlist refuses far more hosts than a blocklist, incl. the PC's background traffic (ETHICS.md).
 ALLOWLIST_REFUSED = "allowlist"
 
 log = logging.getLogger("xg-proxy")
@@ -451,6 +453,12 @@ class PolicyCache:
         session (I-PROXY-10, ETHICS.md "Visited hosts/paths of allowed sites")."""
         return bool(self.state.log_urls.get("enabled")) and self.state.in_session(client_ip)
 
+    def records_refused(self, client_ip: str | None) -> bool:
+        """Allowlist refusals (category `allowlist`) are shipped only for a PC in a running session
+        (ETHICS.md "Blocked website attempts"); unlike `allowed` they do not need `log_urls`. An
+        allowlist PC is always a session PC, so this guards a stale or half-written document."""
+        return self.state.in_session(client_ip)
+
     def records_allowed(self, client_ip: str | None) -> bool:
         """`allowed` visit events (`log_urls`) follow the same rule as `observed`: only with `log_urls`
         on and for a PC in a running session, never outside class (ETHICS.md "Visited hosts/paths of
@@ -665,6 +673,11 @@ REJECTED_STATUS = frozenset({400, 413, 422})
 
 ALLOWED_DEDUP_S = 60.0   # one `allowed` SNI event per (client, host) per minute (I-PROXY-30)
 OBSERVED_DEDUP_S = 30.0
+# Allowlist refusals (F135 Step 9): one `blocked` event per (client, host) per 5 minutes, and at most
+# ALLOWLIST_MAX_PER_MIN per client per minute whatever the hosts (a PC walking many names, e.g. sharded
+# CDN or random subdomains, would defeat the per-host dedup). Suppressed ones are only counted.
+ALLOWLIST_DEDUP_S = 300.0
+ALLOWLIST_MAX_PER_MIN = 30
 DEDUP_MAX_KEYS = 8192    # per dedup table; older keys are pruned beyond this
 STATS_INTERVAL_S = 60.0  # proxy-stats.json next to the spill file is rewritten this often
 
@@ -706,14 +719,18 @@ class EventShipper:
         self._seen_lock = threading.Lock()
         self._seen_observed: dict[tuple[str | None, str], float] = {}
         self._seen_allowed: dict[tuple[str | None, str], float] = {}
+        self._seen_refused: dict[tuple[str | None, str], float] = {}
+        self._refused_minute: dict[str | None, tuple[float, int]] = {}   # client -> (window start, events)
         self._stop = threading.Event()
         self._warned_token = False
         # spilled: kept for replay; replayed: delivered later; rejected: refused by the CCC as
         # invalid and dropped; purged: past retention; spill_lost: could not be kept;
-        # queue_full: dropped by emit because the queue was full; deduped_allowed/_observed:
-        # suppressed as repeats within the dedup window. Written to proxy-stats.json (stats_path).
+        # queue_full: dropped by emit because the queue was full; deduped_allowed/_observed/_allowlist:
+        # suppressed as repeats within the dedup window; capped_allowlist: allowlist refusals over a
+        # PC's per-minute cap. Written to proxy-stats.json (stats_path).
         self.stats: dict[str, int] = {"spilled": 0, "replayed": 0, "rejected": 0, "purged": 0, "spill_lost": 0,
-                                      "queue_full": 0, "deduped_allowed": 0, "deduped_observed": 0}
+                                      "queue_full": 0, "deduped_allowed": 0, "deduped_observed": 0,
+                                      "deduped_allowlist": 0, "capped_allowlist": 0}
         self._logged_queue_full = 0
         self._t = threading.Thread(target=self._run, daemon=True)
         self._t.start()
@@ -738,15 +755,21 @@ class EventShipper:
             if last is not None and now - last < window_s:
                 self.stats[counter] += 1
                 return False
-            if len(seen) >= DEDUP_MAX_KEYS:
-                cutoff = now - window_s
-                for k in [k for k, v in seen.items() if v <= cutoff]:
-                    del seen[k]
-                if len(seen) >= DEDUP_MAX_KEYS:  # all still inside the window: keep the newest half
-                    for k, _ in sorted(seen.items(), key=lambda kv: kv[1])[:len(seen) // 2]:
-                        del seen[k]
-            seen[key] = now
+            self._remember(seen, key, now, window_s)
             return True
+
+    @staticmethod
+    def _remember(seen: dict[tuple[str | None, str], float], key: tuple[str | None, str], now: float,
+                  window_s: float) -> None:
+        """Records key at now, pruning the table beyond DEDUP_MAX_KEYS (caller holds _seen_lock)."""
+        if len(seen) >= DEDUP_MAX_KEYS:
+            cutoff = now - window_s
+            for k in [k for k, v in seen.items() if v <= cutoff]:
+                del seen[k]
+            if len(seen) >= DEDUP_MAX_KEYS:  # all still inside the window: keep the newest half
+                for k, _ in sorted(seen.items(), key=lambda kv: kv[1])[:len(seen) // 2]:
+                    del seen[k]
+        seen[key] = now
 
     def should_emit_observed(self, client_ip: str | None, matched: str, window_s: float = OBSERVED_DEDUP_S) -> bool:
         """Deduplicates observed AI/IDE events per (client_ip, matched_domain) within window_s."""
@@ -757,6 +780,33 @@ class EventShipper:
         browser opens many TLS connections per site, each would be one event (I-PROXY-30)."""
         name = (host or "").strip().rstrip(".").lower()
         return self._first_in_window(self._seen_allowed, "deduped_allowed", client_ip, name, window_s)
+
+    def should_emit_refused(self, client_ip: str | None, host: str | None, window_s: float = ALLOWLIST_DEDUP_S,
+                            per_min: int = ALLOWLIST_MAX_PER_MIN) -> bool:
+        """For an allowlist refusal (F135 Step 9): True for the first (client_ip, host) within window_s,
+        unless the client already had per_min refusal events in the current minute. A repeat counts
+        in deduped_allowlist; a capped one in capped_allowlist and is not remembered, so the host is
+        logged once the minute is over and it is tried again."""
+        ip = client_ip.removeprefix("::ffff:") if client_ip else None
+        key = (ip, _host_name(host))
+        now = time.monotonic()
+        with self._seen_lock:
+            last = self._seen_refused.get(key)
+            if last is not None and now - last < window_s:
+                self.stats["deduped_allowlist"] += 1
+                return False
+            start, n = self._refused_minute.get(ip, (now, 0))
+            if now - start >= 60.0:
+                start, n = now, 0
+            if n >= per_min:
+                self.stats["capped_allowlist"] += 1
+                return False
+            if ip not in self._refused_minute and len(self._refused_minute) >= DEDUP_MAX_KEYS:
+                for k in [k for k, (t, _) in self._refused_minute.items() if now - t >= 60.0]:
+                    del self._refused_minute[k]
+            self._refused_minute[ip] = (start, n + 1)
+            self._remember(self._seen_refused, key, now, window_s)
+            return True
 
     def emit(self, **ev: Any) -> None:
         if isinstance(ev.get("client_ip"), str):

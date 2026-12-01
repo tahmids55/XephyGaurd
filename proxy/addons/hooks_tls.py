@@ -40,9 +40,13 @@ class TlsHooks:
         if d.action == "block":
             data.ignore_connection = True          # do not decrypt ...
             self.blocked_conns.add(client.id)      # ... and refuse the upstream connection below
-            if d.category != ALLOWLIST_REFUSED:    # no host logged for allowlist refusals (open decision, F135)
+            if d.category != ALLOWLIST_REFUSED:
                 self.events.emit(client_ip=ip, host=sni or "", layer="sni", action="blocked", category=d.category,
                                  matched=d.matched, reason=d.reason)
+            elif self.cache.records_refused(ip) and self.events.should_emit_refused(ip, sni):
+                # not on the PC's allowlist (F135 Step 9): host and layer only, in a session, deduplicated
+                self.events.emit(client_ip=ip, host=sni or "", layer="sni", action="blocked",
+                                 category=ALLOWLIST_REFUSED, reason=d.reason)
         elif d.action == "pass":
             data.ignore_connection = True
             if sni:
@@ -70,7 +74,9 @@ class TlsHooks:
             name, refused = self.cache.allowlist_upstream(ip, data.server.sni or data.client.sni,
                                                           data.server.address[0])
             if refused:
-                data.server.error = f"blocked by XephyGuard: {refused}"   # no host logged (open decision)
+                # no event: the name was already refused (and logged) at the ClientHello, CONNECT or request;
+                # what is left here is a raw non-TLS connection to a bare IP (transparent mode)
+                data.server.error = f"blocked by XephyGuard: {refused}"
                 return
             if name:
                 data.server.address = (name, data.server.address[1])
