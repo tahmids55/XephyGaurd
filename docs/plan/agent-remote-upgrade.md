@@ -52,10 +52,10 @@ Produced by `scripts/release.sh` (extending the existing `dist/<ver>/manifest.js
 
 - [x] 1. **Docs & protocol (`docs/`):** document `upgrade` command, `GET /api/agent/v1/releases/{file}`, and threat mitigations in `docs/PROTOCOL.md` *(note: `docs/THREAT_MODEL.md` and `docs/DECISIONS.md` had pre-existing dirty edits and were left untouched)*.
 - [x] 2. **Release signing (`scripts/release.sh`):** include `size`/`platform`/`arch` in `manifest.json`, sign `manifest.json` with `--release-sign-key` (ECDSA P-256) producing `manifest.json.sig`, and publish both alongside installers.
-- [ ] 3. **Server endpoint & CommandBus (`server/`):**
+- [x] 3. **Server endpoint & CommandBus (`server/`):**
   - Add `GET /api/agent/v1/releases/{file}` behind `middleware('agent')` in `server/routes/api.php` (strict filename regex, `storage/app/public/downloads`, streaming response).
   - Add `'upgrade'` to `CommandBus::TYPES` with strict validation rules (`admin` role only, never `instructor`).
-  - Add `ReleaseService` to read/validate staged `manifest.json` + `manifest.json.sig` from downloads dir and `php artisan xephyguard:upgrade-agents [--version=] [--batch=10] [--pc=]`.
+  - Add `ReleaseService` to read/validate staged `manifest.json` + `manifest.json.sig` from downloads dir and `php artisan xephyguard:upgrade-agents [--release=] [--batch=10] [--delay=0] [--pc=] [--dry-run]`.
   - Add Laravel feature tests (`server/tests/Feature/AgentUpgradeTest.php`) and run Pint.
 - [ ] 4. **Agent verification & downloader (`agent/core/`):**
   - Add pinned release-signing public key + semver comparison + `verify_upgrade_manifest(manifest, sig, version, file, sha256)` in `agent/core/`.

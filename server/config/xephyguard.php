@@ -25,6 +25,7 @@ return [
     'net_health_path' => env('XG_NET_HEALTH'),   // default: health.json next to net_state_path
     'proxy_stats_path' => env('XG_PROXY_STATS', storage_path('logs/proxy/proxy-stats.json')),   // host /var/log/xephyguard/proxy
     'data_dir' => env('XG_DATA_DIR', base_path('../data')),
+    'downloads_dir' => env('XG_DOWNLOADS_DIR', storage_path('app/public/downloads')),
     'internal_token' => env('XG_INTERNAL_TOKEN'),            // proxy -> CCC net event shipping
     'internal_url' => env('XG_INTERNAL_URL', 'http://app'),
     'native' => (bool) env('XG_NATIVE', false),             // native install, no Docker: proxy_only only (DECISIONS #34)

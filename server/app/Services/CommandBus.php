@@ -19,7 +19,7 @@ use Illuminate\Validation\ValidationException;
  */
 class CommandBus
 {
-    public const TYPES = ['policy_updated', 'message', 'kill', 'isolate_notice', 'rescan', 'ping', 'flush', 'screen_lease', 'process_lease', 'evidence_snapshot'];
+    public const TYPES = ['policy_updated', 'message', 'kill', 'isolate_notice', 'rescan', 'ping', 'flush', 'screen_lease', 'process_lease', 'evidence_snapshot', 'upgrade'];
 
     public const RESCAN_TARGETS = ['processes', 'network', 'ports', 'devices', 'extensions', 'artifacts', 'all'];
 
@@ -40,12 +40,23 @@ class CommandBus
             'process_lease' => ['ttl_s' => 'required|integer|min:1|max:60'],    // the agent's own cap
             // F123: sent only by AutoScreenshotRequester; the nonce is single-use proof for the upload.
             'evidence_snapshot' => ['alert_id' => 'required|integer|min:1', 'nonce' => ['required', 'string', 'regex:/^[0-9a-f]{32}$/']],
+            // BUG-08.1: admin-only signed remote agent upgrade (docs/PROTOCOL.md).
+            'upgrade' => [
+                'version' => ['required', 'string', 'regex:'.ReleaseService::VERSION_REGEX],
+                'file' => ['required', 'string', 'regex:'.ReleaseService::FILE_REGEX],
+                'sha256' => ['required', 'string', 'regex:/^[0-9a-f]{64}$/'],
+                'manifest' => 'required|string|max:16384',
+                'manifest_sig' => 'required|string|max:512',
+            ],
         ];
     }
 
     public function send(Pc $pc, string $type, array $args = [], ?User $by = null): Command
     {
         abort_unless(in_array($type, self::TYPES, true), 422, 'unknown command');
+        if ($type === 'upgrade' && $by !== null && $by->role !== 'admin') {
+            abort(403, 'only admins may dispatch agent upgrades');
+        }
         $args = $this->validated($pc, $type, $args);
         $cmd = Command::create(['pc_id' => $pc->id, 'user_id' => $by?->id, 'type' => $type, 'args' => $args]);
         broadcast(new AgentCommand($cmd));
