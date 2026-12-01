@@ -41,6 +41,7 @@ void rotate_if_needed() {
 
 void init(const std::string& path, Level level, bool also_stderr) {
     std::lock_guard lk(g_mu);
+    if (g_file.is_open()) g_file.close();
     g_level = level;
     g_stderr = also_stderr;
     g_path = path;

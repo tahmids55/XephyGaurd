@@ -859,4 +859,60 @@ TEST_CASE("Windows TrayUi uses hidden top-level window, retries NIM_ADD, handles
     CHECK_FALSE(IsWindow(hwnd));
 }
 
+TEST_CASE("Windows helper resolves %LOCALAPPDATA%\\XephyGuard\\helper.log and TrayUi exits cleanly on WM_ENDSESSION / WM_QUIT (BUG-26)") {
+    // 1. default_helper_log_path() uses %LOCALAPPDATA%\XephyGuard\helper.log and honours XG_HELPER_LOG.
+    SetEnvironmentVariableW(L"XG_HELPER_LOG", nullptr);
+    const std::string def_log = default_helper_log_path();
+    REQUIRE_FALSE(def_log.empty());
+    const std::filesystem::path def_p(def_log);
+    CHECK(def_p.filename() == "helper.log");
+    CHECK(def_p.parent_path().filename() == "XephyGuard");
+
+    SetEnvironmentVariableW(L"XG_HELPER_LOG", L"C:\\Custom\\my-helper.log");
+    CHECK(default_helper_log_path() == "C:\\Custom\\my-helper.log");
+    SetEnvironmentVariableW(L"XG_HELPER_LOG", nullptr);
+
+    // 2. WM_QUERYENDSESSION returns TRUE, WM_ENDSESSION(FALSE) does not quit, WM_ENDSESSION(TRUE) sets should_quit().
+    win::TrayTestHooks hooks;
+    hooks.on_add = [](const win::TrayIconSnapshot&) { return true; };
+    hooks.on_set_version = [] {};
+    hooks.on_delete = [] {};
+    HWND hwnd = nullptr;
+    {
+        auto ui = win::make_student_ui_for_tests(hooks, &hwnd);
+        REQUIRE(hwnd != nullptr);
+        CHECK_FALSE(ui->should_quit());
+        CHECK(SendMessageW(hwnd, WM_QUERYENDSESSION, 0, 0) == TRUE);
+        CHECK_FALSE(ui->should_quit());
+
+        SendMessageW(hwnd, WM_ENDSESSION, FALSE, 0);
+        CHECK_FALSE(ui->should_quit());
+
+        SendMessageW(hwnd, WM_ENDSESSION, TRUE, 0);
+        CHECK(ui->should_quit());
+
+        const auto t0 = std::chrono::steady_clock::now();
+        ui->pump(2000);
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                 std::chrono::steady_clock::now() - t0)
+                                 .count();
+        CHECK(elapsed < 250);
+    }
+
+    // 3. WM_QUIT posted to the helper UI thread exits pump() immediately and sets should_quit().
+    {
+        auto ui = win::make_student_ui_for_tests(hooks, &hwnd);
+        REQUIRE(hwnd != nullptr);
+        CHECK_FALSE(ui->should_quit());
+        PostThreadMessageW(GetCurrentThreadId(), WM_QUIT, 0, 0);
+        const auto t0 = std::chrono::steady_clock::now();
+        ui->pump(2000);
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                 std::chrono::steady_clock::now() - t0)
+                                 .count();
+        CHECK(ui->should_quit());
+        CHECK(elapsed < 250);
+    }
+}
+
 #endif

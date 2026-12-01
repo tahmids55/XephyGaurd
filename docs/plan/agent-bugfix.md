@@ -203,7 +203,7 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
   non-overlapping instructor message dialog on a managed thread. *(Decision: Option A — always show tray balloons;
   show at most one non-overlapping, non-`MB_SYSTEMMODAL` dialog on a managed joinable thread only for direct instructor
   `message` commands via `modal: true` / `IStudentUi::notify_dialog`, closing cleanly on helper exit.)*
-- [ ] 36. **BUG-26** `agent/apps/helper_main.cpp` + `agent/platform/windows/helper_win.cpp`: log to
+- [x] 36. **BUG-26** `agent/apps/helper_main.cpp` + `agent/platform/windows/helper_win.cpp`: log to
   `%LOCALAPPDATA%\XephyGuard\helper.log` with rotation; break cleanly out of `helper_main`'s loop on `WM_QUIT` /
   `WM_ENDSESSION` so `SettingsGuard` runs and Windows shutdown never hangs.
 - [ ] 37. **BUG-27 + BUG-28** `agent/platform/windows/system_win.cpp` + `agent/core/src/agent.cpp` + `agent/apps/helper_main.cpp`:

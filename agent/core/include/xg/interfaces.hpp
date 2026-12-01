@@ -225,6 +225,8 @@ public:
     }
     /// Pumps the UI event loop for up to `ms` (needed by X11/Win32 message loops).
     virtual void pump(int ms) = 0;
+    /// True once the desktop session or OS asked the helper to exit (WM_QUIT / WM_ENDSESSION, BUG-26).
+    virtual bool should_quit() const { return false; }
 };
 
 /// OS and browser trust for CAs managed by the agent (interception CA and lab CA). Never the agent's own TLS trust.
@@ -291,6 +293,8 @@ std::string default_ipc_endpoint();
 std::string default_data_dir();
 std::string default_log_dir();
 std::string default_config_dir();
+/// Default log file path for the per-user session helper (%LOCALAPPDATA%\XephyGuard\helper.log on Windows).
+std::string default_helper_log_path();
 /// Installed path of the session helper binary.
 std::string default_helper_path();
 /// Resolves Windows helper path relative to `self_exe` first, then `config_dir` / `program_files` (BUG-04).

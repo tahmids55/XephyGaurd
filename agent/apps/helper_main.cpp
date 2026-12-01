@@ -136,7 +136,13 @@ bool linux_screen_ready() {
 }
 
 int helper_main() {
-    log::init("", log::Level::info, true);
+    const std::string helper_log = default_helper_log_path();
+#ifdef _WIN32
+    log::init(helper_log, log::Level::info, false);
+#else
+    log::init(helper_log, log::Level::info, true);
+#endif
+    log::info("helper: starting");
 #ifdef _WIN32
     // Enable Per-Monitor-V2 DPI awareness before any GDI/DXGI/window call so screen capture
     // is never DPI-cropped and cursor coordinates match DXGI physical pixels (BUG-24).
@@ -500,7 +506,7 @@ int helper_main() {
     // the current environment. First check after 5 s so restarts stay below systemd's start limit.
     const bool under_systemd = std::getenv("INVOCATION_ID") != nullptr;
     int64_t next_env_check_ms = steady_ms() + 5000;
-    while (true) {
+    while (!plat->ui->should_quit()) {
         if (under_systemd && steady_ms() >= next_env_check_ms) {
             next_env_check_ms = steady_ms() + 5000;
             if (plat->system && plat->system->session_env_stale()) {
@@ -536,10 +542,12 @@ int helper_main() {
                 send_screen_caps(cfg_screen_enabled.load());
             } else {
                 plat->ui->pump(2000);
+                if (plat->ui->should_quit()) break;
                 continue;
             }
         }
         plat->ui->pump(100);
+        if (plat->ui->should_quit()) break;
         refresh_indicator();
         while (auto line = plat->ipc->receive(0)) {
             auto j = json::parse(*line, nullptr, false);
@@ -675,6 +683,14 @@ int helper_main() {
             check_screen_stream();
         }
     }
+    // Stop monitors and workers before locals (key_ring, st) unwind so SettingsGuard runs cleanly (BUG-26).
+    log::info("helper: shutting down cleanly");
+    if (plat->input) plat->input->stop();
+    if (plat->clipboard) plat->clipboard->stop();
+    if (plat->window) plat->window->stop();
+    screen_streamer.stop();
+    if (plat->ipc) plat->ipc->close();
+    return 0;
 }
 
 }  // namespace

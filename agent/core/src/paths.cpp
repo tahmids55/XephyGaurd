@@ -43,6 +43,19 @@ static std::string env_or_win(const char* name, const std::string& fallback) {
     const char* p = std::getenv(name);
     return (p && *p) ? std::string(p) : fallback;
 }
+static std::string env_wide_utf8(const wchar_t* name) {
+    const DWORD need = GetEnvironmentVariableW(name, nullptr, 0);
+    if (need <= 1) return {};
+    std::wstring w(need, L'\0');
+    const DWORD got = GetEnvironmentVariableW(name, w.data(), need);
+    if (got == 0 || got >= need) return {};
+    w.resize(got);
+    const int bytes = WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), nullptr, 0, nullptr, nullptr);
+    if (bytes <= 0) return {};
+    std::string out(size_t(bytes), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), out.data(), bytes, nullptr, nullptr);
+    return out;
+}
 static std::string self_exe_win() {
     std::vector<wchar_t> buf(512, L'\0');
     while (buf.size() <= 32768) {
@@ -65,6 +78,16 @@ std::string default_data_dir() { return env_or_win("XG_DATA_DIR", program_data()
 std::string default_log_dir() { return env_or_win("XG_LOG_DIR", program_data() + "\\XephyGuard\\logs"); }
 std::string default_ipc_endpoint() { return env_or_win("XG_IPC_ENDPOINT", "\\\\.\\pipe\\XephyGuardHelper"); }
 std::string default_config_path() { return default_config_dir() + "\\agent.toml"; }
+std::string default_helper_log_path() {
+    if (auto ov = env_wide_utf8(L"XG_HELPER_LOG"); !ov.empty()) return ov;
+    std::string base = env_wide_utf8(L"LOCALAPPDATA");
+    if (base.empty()) {
+        if (auto prof = env_wide_utf8(L"USERPROFILE"); !prof.empty()) base = prof + "\\AppData\\Local";
+    }
+    if (base.empty()) base = env_wide_utf8(L"TEMP");
+    if (base.empty()) return {};
+    return (std::filesystem::path(base) / "XephyGuard" / "helper.log").string();
+}
 std::string default_helper_path() {
     return resolve_windows_helper_path(self_exe_win(), default_config_dir(),
                                        env_or_win("ProgramFiles", "C:\\Program Files"));
@@ -79,6 +102,7 @@ std::string default_data_dir() { return env_or_unix("XG_STATE_DIR", "/var/lib/xe
 std::string default_log_dir() { return env_or_unix("XG_LOG_DIR", "/var/log/xephyguard"); }
 std::string default_ipc_endpoint() { return env_or_unix("XG_IPC_ENDPOINT", "/run/xephyguard/helper.sock"); }
 std::string default_config_path() { return default_config_dir() + "/agent.toml"; }
+std::string default_helper_log_path() { return env_or_unix("XG_HELPER_LOG", ""); }
 std::string default_helper_path() { return "/usr/lib/xephyguard/xephyguard-helper"; }
 #endif
 

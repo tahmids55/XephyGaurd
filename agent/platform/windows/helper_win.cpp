@@ -416,14 +416,22 @@ public:
     }
 
     void pump(int ms) override {
+        if (should_quit()) return;
         if (!icon_added_ && steady_ms() >= next_add_retry_ms_) ensure_icon(false);
         if (ms > 0) MsgWaitForMultipleObjects(0, nullptr, FALSE, DWORD(ms), QS_ALLINPUT);
         MSG m;
         while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+            if (m.message == WM_QUIT) {
+                quit_requested_.store(true, std::memory_order_release);
+                break;
+            }
             TranslateMessage(&m);
             DispatchMessageW(&m);
+            if (should_quit()) break;
         }
     }
+
+    bool should_quit() const override { return quit_requested_.load(std::memory_order_acquire); }
 
 private:
     struct DialogMsg {
@@ -498,9 +506,20 @@ private:
             return DefWindowProcW(h, m, w, l);
         }
         auto* self = reinterpret_cast<TrayUi*>(GetWindowLongPtrW(h, GWLP_USERDATA));
-        if (self && self->taskbar_created_msg_ != 0 && m == self->taskbar_created_msg_) {
-            self->on_taskbar_created();
-            return 0;
+        if (self) {
+            if (m == WM_QUERYENDSESSION) return TRUE;
+            if (m == WM_ENDSESSION) {
+                if (w != 0) self->quit_requested_.store(true, std::memory_order_release);
+                return 0;
+            }
+            if (m == WM_CLOSE) {
+                self->quit_requested_.store(true, std::memory_order_release);
+                return 0;
+            }
+            if (self->taskbar_created_msg_ != 0 && m == self->taskbar_created_msg_) {
+                self->on_taskbar_created();
+                return 0;
+            }
         }
         return DefWindowProcW(h, m, w, l);
     }
@@ -571,6 +590,7 @@ private:
     std::wstring tip_ = L"Monitored by XephyGuard";
     bool icon_added_ = false;
     int64_t next_add_retry_ms_ = 0;
+    std::atomic<bool> quit_requested_{false};
 
     std::mutex dialog_mu_;
     std::condition_variable dialog_cv_;
