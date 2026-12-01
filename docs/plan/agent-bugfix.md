@@ -104,7 +104,7 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
     and last IPC message time per connected helper (kill & relaunch if silent for 60 s).
   - Resolve `default_helper_path()` relative to `self_exe_path()` as primary fallback (works on fresh installs AND
     upgrades even in custom `$INSTDIR`).
-- [ ] 20. **BUG-04.3** `installers/windows/xephyguard.nsi`: write `[paths] helper = "$INSTDIR\xephyguard-helper.exe"`
+- [x] 20. **BUG-04.3** `installers/windows/xephyguard.nsi`: write `[paths] helper = "$INSTDIR\xephyguard-helper.exe"`
   when creating/updating `agent.toml`.
 - [ ] 21. **BUG-01** [ASK] `agent/platform/windows/system_win.cpp` + `installers/windows/xephyguard.nsi`: decide student
   privilege model — if students may have local admin rights on lab PCs, harden service stop resistance (drop

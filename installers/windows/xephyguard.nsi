@@ -93,20 +93,21 @@ Function CheckAlreadyEnrolled
   ${EndIf}
 FunctionEnd
 
-; Update host and/or ca_fingerprint under [ccc] in an existing agent.toml without wiping [identity] or [paths].
-Function UpdateAgentTomlCcc
-  ${If} $CCC == ""
-  ${AndIf} $CAFP == ""
-    Return
-  ${EndIf}
+; Update [ccc] (when host/ca_fingerprint supplied) and [paths] helper in agent.toml without wiping [identity] or other [paths].
+Function UpdateAgentToml
   System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_INST_CFGDIR", t "$COMMONPROGRAMDATA\XephyGuard")'
   System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_INST_CCC", t "$CCC")'
   System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_INST_CAFP", t "$CAFP")'
-  nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -Command "$$p = Join-Path $$env:XG_INST_CFGDIR 'agent.toml'; $$tmp = $$p + '.tmp'; $$ccc = $$env:XG_INST_CCC; $$fp = $$env:XG_INST_CAFP; $$q = [string][char]34; $$fmt = { param($$k, $$v) $$k + ' = ' + $$q + $$v.Replace('\', '\\').Replace($$q, ('\' + $$q)) + $$q }; $$out = [Collections.Generic.List[string]]::new(); $$inCcc = $$false; $$sawCcc = $$false; $$wH = $$false; $$wF = $$false; foreach ($$l in [IO.File]::ReadAllLines($$p)) { $$s = $$l.Trim(); if ($$s -match '^\[([^\]]+)\]') { if ($$inCcc) { if ($$ccc -and -not $$wH) { $$out.Add((& $$fmt 'host' $$ccc)); $$wH = $$true }; if ($$fp -and -not $$wF) { $$out.Add((& $$fmt 'ca_fingerprint' $$fp)); $$wF = $$true } }; $$inCcc = ($$matches[1].Trim() -eq 'ccc'); if ($$inCcc) { $$sawCcc = $$true }; $$out.Add($$l); continue }; if ($$inCcc) { if ($$ccc -and $$s -match '^host\s*=') { if (-not $$wH) { $$out.Add((& $$fmt 'host' $$ccc)); $$wH = $$true }; continue }; if ($$fp -and $$s -match '^ca_fingerprint\s*=') { if (-not $$wF) { $$out.Add((& $$fmt 'ca_fingerprint' $$fp)); $$wF = $$true }; continue } }; $$out.Add($$l) }; if ($$inCcc) { if ($$ccc -and -not $$wH) { $$out.Add((& $$fmt 'host' $$ccc)) }; if ($$fp -and -not $$wF) { $$out.Add((& $$fmt 'ca_fingerprint' $$fp)) } } elseif (-not $$sawCcc) { $$out.Add(''); $$out.Add('[ccc]'); if ($$ccc) { $$out.Add((& $$fmt 'host' $$ccc)) }; $$out.Add('api_port = ${CCC_API_PORT}'); $$out.Add('discovery_port = ${CCC_DISCOVERY_PORT}'); if ($$fp) { $$out.Add((& $$fmt 'ca_fingerprint' $$fp)) } }; [IO.File]::WriteAllLines($$tmp, $$out, [Text.UTF8Encoding]::new($$false)); [IO.File]::Replace($$tmp, $$p, [NullString]::Value)"`
+  System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_INST_HELPER", t "$INSTDIR\xephyguard-helper.exe")'
+  nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -Command "$$p = Join-Path $$env:XG_INST_CFGDIR 'agent.toml'; $$tmp = $$p + '.tmp'; $$ccc = $$env:XG_INST_CCC; $$fp = $$env:XG_INST_CAFP; $$hlp = $$env:XG_INST_HELPER; $$q = [string][char]34; $$fmt = { param($$k, $$v) $$k + ' = ' + $$q + $$v.Replace('\', '\\').Replace($$q, ('\' + $$q)) + $$q }; $$out = [Collections.Generic.List[string]]::new(); $$sec = ''; $$sawCcc = $$false; $$wH = $$false; $$wF = $$false; $$sawPaths = $$false; $$wHlp = $$false; foreach ($$l in [IO.File]::ReadAllLines($$p)) { $$s = $$l.Trim(); if ($$s -match '^\[([^\]]+)\]') { if ($$sec -eq 'ccc') { if ($$ccc -and -not $$wH) { $$out.Add((& $$fmt 'host' $$ccc)); $$wH = $$true }; if ($$fp -and -not $$wF) { $$out.Add((& $$fmt 'ca_fingerprint' $$fp)); $$wF = $$true } } elseif ($$sec -eq 'paths') { if ($$hlp -and -not $$wHlp) { $$out.Add((& $$fmt 'helper' $$hlp)); $$wHlp = $$true } }; $$sec = $$matches[1].Trim(); if ($$sec -eq 'ccc') { $$sawCcc = $$true }; if ($$sec -eq 'paths') { $$sawPaths = $$true }; $$out.Add($$l); continue }; if ($$sec -eq 'ccc') { if ($$ccc -and $$s -match '^host\s*=') { if (-not $$wH) { $$out.Add((& $$fmt 'host' $$ccc)); $$wH = $$true }; continue }; if ($$fp -and $$s -match '^ca_fingerprint\s*=') { if (-not $$wF) { $$out.Add((& $$fmt 'ca_fingerprint' $$fp)); $$wF = $$true }; continue } } elseif ($$sec -eq 'paths') { if ($$hlp -and $$s -match '^helper\s*=') { if (-not $$wHlp) { $$out.Add((& $$fmt 'helper' $$hlp)); $$wHlp = $$true }; continue } }; $$out.Add($$l) }; if ($$sec -eq 'ccc') { if ($$ccc -and -not $$wH) { $$out.Add((& $$fmt 'host' $$ccc)) }; if ($$fp -and -not $$wF) { $$out.Add((& $$fmt 'ca_fingerprint' $$fp)) } } elseif ($$sec -eq 'paths') { if ($$hlp -and -not $$wHlp) { $$out.Add((& $$fmt 'helper' $$hlp)) } }; if (-not $$sawCcc -and ($$ccc -or $$fp)) { $$out.Add(''); $$out.Add('[ccc]'); if ($$ccc) { $$out.Add((& $$fmt 'host' $$ccc)) }; $$out.Add('api_port = ${CCC_API_PORT}'); $$out.Add('discovery_port = ${CCC_DISCOVERY_PORT}'); if ($$fp) { $$out.Add((& $$fmt 'ca_fingerprint' $$fp)) } }; if (-not $$sawPaths -and $$hlp) { $$out.Add(''); $$out.Add('[paths]'); $$out.Add((& $$fmt 'helper' $$hlp)) }; [IO.File]::WriteAllLines($$tmp, $$out, [Text.UTF8Encoding]::new($$false)); [IO.File]::Replace($$tmp, $$p, [NullString]::Value)"`
   Pop $0
+  ${If} $0 != 0
+    DetailPrint "WARNING: updating agent.toml failed (exit $0)."
+  ${EndIf}
   System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_INST_CFGDIR", i 0)'
   System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_INST_CCC", i 0)'
   System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_INST_CAFP", i 0)'
+  System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_INST_HELPER", i 0)'
 FunctionEnd
 
 Function RestoreServiceFailure
@@ -373,23 +374,18 @@ Section "Agent" SecAgent
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Policies\System" "legalnoticecaption" "This computer is monitored by XephyGuard"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Policies\System" "legalnoticetext" "During lab sessions AI-tool use is recorded and, in tests, blocked. Programs, websites and typing/paste statistics are recorded, never what you type or your clipboard text. Lab staff can view this screen live and may save a screenshot as evidence; every view is logged."
 
-  ; write deploy-time CCC parameters into agent.toml on fresh install; on upgrade preserve [identity]/[paths]
+  ; write deploy-time CCC parameters and [paths] helper into agent.toml; on upgrade preserve [identity] and other [paths]
   ${IfNot} ${FileExists} "$COMMONPROGRAMDATA\XephyGuard\agent.toml"
     FileOpen $2 "$COMMONPROGRAMDATA\XephyGuard\agent.toml" w
     FileWrite $2 "# XephyGuard agent configuration. Managed by the agent; edit only with administrator rights.$\r$\n"
     FileWrite $2 "[ccc]$\r$\n"
-    ${If} $CCC != ""
-      FileWrite $2 'host = "$CCC"$\r$\n'
-    ${EndIf}
     FileWrite $2 "api_port = ${CCC_API_PORT}$\r$\n"
     FileWrite $2 "discovery_port = ${CCC_DISCOVERY_PORT}$\r$\n"
-    ${If} $CAFP != ""
-      FileWrite $2 'ca_fingerprint = "$CAFP"$\r$\n'
-    ${EndIf}
     FileClose $2
+    Call UpdateAgentToml
   ${Else}
-    DetailPrint "Preserving existing agent.toml (updating [ccc] only if parameters were supplied)."
-    Call UpdateAgentTomlCcc
+    DetailPrint "Preserving existing agent.toml (updating [ccc] if supplied and [paths] helper)."
+    Call UpdateAgentToml
   ${EndIf}
 
   ; Re-check enrollment state after ACLs are ensured; skip re-enrollment when already enrolled.
