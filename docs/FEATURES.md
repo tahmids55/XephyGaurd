@@ -1598,6 +1598,27 @@ Defined in `server/routes/console.php`.
 - **Test:** 1. `bash installers/windows-ccc/test.sh`. 2. On an installed server open "XephyGuard Control Panel",
   restart one service, open its Logs, run Health check.
 
+### F126. Agent link diagnostics ⚠SEC
+- **What:** admin page **Lab → Diagnostics** (`/debug`, JSON at `/debug.json`) that shows where the agent ↔ CCC round
+  trip breaks: the health checks grouped by hop (mTLS :8443, API, jobs, Reverb, PCs); one verdict per PC (first failing
+  hop, why, what to do) from heartbeat age, the agent's `realtime` flag, queue depth, helpers, certificate state, clock
+  offset and the last 24 h of commands (stuck = `sent` > 30 s, failed, median ack time); a **Ping** button per PC (sends
+  the existing `ping` command, audit `pc.debug.ping`); the last 100 commands with a PC / status filter (staff message
+  text shown as its length only); where the logs are. Guide: `docs/DEBUGGING.md`. No new data is collected.
+- **Code:** `server/app/Services/AgentDiagnostics.php`, `AdminController::debug` / `debugPing`,
+  `server/resources/views/admin/debug.blade.php`, routes `admin.debug*`.
+- **Status:** working in tests (`AgentDiagnosticsTest`); not tried against real lab PCs.
+- **Test:** 1. `php artisan test --filter=AgentDiagnosticsTest`. 2. Stop Reverb, press Ping on an online PC: the command
+  stays `sent` and turns `stuck`, the PC shows "Reverb → agent".
+
+### F127. Dashboard look: classic or modern
+- **What:** View menu "Classic look" (default) / "Modern look"; the choice is kept per browser (`localStorage xg-skin`).
+  Classic = square framed panels, navy title bar, ruled tables, bevelled buttons; Modern = the earlier UI v2 look. Both
+  work with the light / dark / system theme. Style only: no page or feature differs between them.
+- **Code:** `server/public/css/xg.css` (classic block scoped to `html[data-skin="classic"]`), `server/public/js/theme.js`,
+  `Alpine.store('skin')` in `server/public/js/app.js`, View menu in `layouts/app.blade.php`.
+- **Status:** menu items checked in tests (`AgentDiagnosticsTest`); not looked at in a browser yet.
+
 ---
 
 ## 20. Evaluation tools
