@@ -499,5 +499,8 @@ Section "Uninstall"
   DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\XephyGuard"
   DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Policies\System" "legalnoticecaption"
   DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Policies\System" "legalnoticetext"
+  ; Clear DisableTaskMgr from HKLM and all loaded user profile hives (also cleans legacy HKCU leftovers, BUG-05).
   DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Policies\System" "DisableTaskMgr"
+  nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -Command "foreach ($$k in [Microsoft.Win32.Registry]::Users.GetSubKeyNames()) { if ($$k -like '*_Classes') { continue }; try { $$s = [Microsoft.Win32.Registry]::Users.OpenSubKey(($$k + '\Software\Microsoft\Windows\CurrentVersion\Policies\System'), $$true); if ($$s) { $$s.DeleteValue('DisableTaskMgr', $$false); $$s.Close() } } catch {} }"`
+  Pop $0
 SectionEnd

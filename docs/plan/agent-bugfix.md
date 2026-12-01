@@ -113,9 +113,10 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
   *(Decision: Option A — students are strictly standard non-admin users; retain `SERVICE_ACCEPT_STOP` for admins/installer,
   tighten `IU`/`SU` service SDDL to read-only `CCLCSWLORC`, verify rights, and document requirement in installer README
   and Windows test checklist.)*
-- [ ] 22. **BUG-05** [ASK] `agent/platform/windows/helper_system_win.cpp` + `installers/windows/xephyguard.nsi`: stop
+- [x] 22. **BUG-05** [ASK] `agent/platform/windows/helper_system_win.cpp` + `installers/windows/xephyguard.nsi`: stop
   writing `DisableTaskMgr` in HKCU (keep HKLM from the `LocalSystem` service only); uninstall clears both HKLM and
-  loaded HKCU profiles.
+  loaded HKCU profiles. *(Decision: approved — HKLM-only from `LocalSystem` service; helper clears any stale legacy
+  HKCU value when disabled and never writes `1`; uninstall clears HKLM and all loaded `HKEY_USERS` hives.)*
 
 ### Wave 3: Networking, screen streaming, and reliability (do before first graded exam)
 - [ ] 23. **BUG-11 + BUG-24.6** `agent/core/src/tls.cpp` + `agent/core/src/websocket.cpp`:
