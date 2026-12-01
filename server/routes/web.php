@@ -16,6 +16,7 @@ use App\Http\Controllers\Web\RosterController;
 use App\Http\Controllers\Web\SessionController;
 use App\Http\Controllers\Web\SetupController;
 use App\Http\Controllers\Web\SignatureController;
+use App\Http\Controllers\Web\UpgradeController;
 use App\Lms\Http\Controllers\CodeRunController;
 use App\Lms\Http\Controllers\EditorEventController;
 use App\Lms\Http\Controllers\ExamController;
@@ -224,6 +225,11 @@ Route::group([], function () {
             Route::get('/users.html', [AdminController::class, 'users'])->name('admin.users.html');
             Route::get('/admin-users.html', [AdminController::class, 'users'])->name('admin.users.alias');
             Route::post('/users/{user?}', [AdminController::class, 'saveUser'])->name('admin.users.save');
+            // BUG-08.1 signed remote agent upgrade: canary + staggered rollout (docs/plan/agent-remote-upgrade.md)
+            Route::get('/upgrades', [UpgradeController::class, 'index'])->name('admin.upgrades');
+            Route::get('/upgrades.json', [UpgradeController::class, 'feed'])->name('admin.upgrades.json');
+            Route::post('/upgrades/canary', [UpgradeController::class, 'canary'])->name('admin.upgrades.canary');
+            Route::post('/upgrades/rollout', [UpgradeController::class, 'rollout'])->name('admin.upgrades.rollout');
             Route::get('/audit', [AdminController::class, 'audit'])->name('admin.audit');
             Route::get('/audit.html', [AdminController::class, 'audit'])->name('admin.audit.html');
             Route::get('/admin-audit.html', [AdminController::class, 'audit'])->name('admin.audit.alias');

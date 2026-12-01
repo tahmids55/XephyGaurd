@@ -116,6 +116,37 @@ public:
     }
 };
 
+class FakeUpgrader : public IAgentUpgrader {
+public:
+    std::string staging_dir;
+    bool staging_ok = true;
+    bool launch_ok = true;
+    std::string last_installer;
+    std::string last_version;
+    int prepare_calls = 0;
+    int launch_calls = 0;
+
+    bool prepare_staging_dir(std::string& dir_out, std::string& err_out) override {
+        ++prepare_calls;
+        if (!staging_ok) {
+            err_out = "fake unsafe staging dir";
+            return false;
+        }
+        dir_out = staging_dir;
+        return true;
+    }
+    bool launch_upgrade(const std::string& installer_path, const std::string& version, std::string& err_out) override {
+        ++launch_calls;
+        if (!launch_ok) {
+            err_out = "fake launch failure";
+            return false;
+        }
+        last_installer = installer_path;
+        last_version = version;
+        return true;
+    }
+};
+
 inline json sample_signatures() {
     return json::parse(R"sig({
       "version": "test-1",

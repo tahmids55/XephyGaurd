@@ -112,8 +112,9 @@ Policy Policy::default_for(Mode m) {
             p.default_actions[Severity::critical] = {A::log, A::warn, A::alert, A::kill};
             break;
     }
-    // System-critical processes are never killed regardless of rules.
+    // System-critical processes are never killed regardless of rules (BUG-33).
     p.kill_exempt = {"systemd", "init", "explorer", "winlogon", "csrss", "lsass", "services", "smss", "wininit",
+                     "svchost", "sihost", "taskhostw", "conhost", "ctfmon", "fontdrvhost",
                      "xephyguard-agent", "xephyguard-helper", "sshd", "xorg", "gnome-shell", "plasmashell", "dwm"};
     // Fallback until the CCC sends its notice; must stay truthful (ETHICS.md, I-AGENT-21).
     p.notice_text = "This computer is monitored by XephyGuard. Programs, websites and typing/paste statistics are "

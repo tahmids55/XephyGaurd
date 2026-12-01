@@ -119,13 +119,13 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
   HKCU value when disabled and never writes `1`; uninstall clears HKLM and all loaded `HKEY_USERS` hives.)*
 
 ### Wave 3: Networking, screen streaming, and reliability (do before first graded exam)
-- [ ] 23. **BUG-11 + BUG-24.6** `agent/core/src/tls.cpp` + `agent/core/src/websocket.cpp`:
+- [x] 23. **BUG-11 + BUG-24.6** `agent/core/src/tls.cpp` + `agent/core/src/websocket.cpp`:
   - Return `-2` (retry/timeout) from `TlsConnection::read_some()` on `WSAETIMEDOUT` / `EAGAIN` / `SSL_ERROR_WANT_READ`
     so TLS 1.3 `KeyUpdate` / delayed `NewSessionTicket` / fragmented records never drop an idle `ScreenRelay` or
     `PusherClient` WebSocket, and never hold `io_mu_` across a 10 s blocking read.
   - Fix `WebSocketClient::raw_wait_readable()` so it never polls a closed/recycled socket handle concurrently with
     `send_loop` closing it. Add unit tests.
-- [ ] 24. **BUG-24 (DPI + helper capture)** `agent/packaging/windows/xephyguard-helper.rc` + `agent/apps/screen_streamer.cpp`
+- [x] 24. **BUG-24 (DPI + helper capture)** `agent/packaging/windows/xephyguard-helper.rc` + `agent/apps/screen_streamer.cpp`
   + `agent/apps/helper_main.cpp`:
   - Add Per-Monitor-V2 DPI awareness (`SetProcessDpiAwarenessContext` / manifest) to `xephyguard-helper.exe` so GDI
     capture isn't cropped and DXGI cursor coordinates match on 125%/150% displays.
@@ -133,78 +133,93 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
     permanently downgrade to GDI on startup lock-screen).
   - Run `evidence_shot()` off `helper_main`'s event loop, stop calling `initialize()` twice, and avoid conflicting with
     an active live-view DXGI duplication.
-- [ ] 25. **BUG-24 (`xephyguard-screen` + core)** `xephyguard-screen/agent/agent_state.cpp` + `agent/core/src/agent.cpp`:
+- [x] 25. **BUG-24 (`xephyguard-screen` + core)** `xephyguard-screen/agent/agent_state.cpp` + `agent/core/src/agent.cpp`:
   - Reinitialize capture with backoff on `CaptureStatus::Error` in `AgentStateMachine::capture_loop()` instead of
     spinning forever at 33 Hz.
   - Reconcile `screen_relay_->set_source()` inside `Agent::check_helpers()` when the active session changes (Fast User
     Switching / RDP reconnect). Add unit tests.
-- [ ] 26. **BUG-19** `agent/platform/windows/network_win.cpp`:
+- [x] 26. **BUG-19** `agent/platform/windows/network_win.cpp`:
   - Switch `DnsQuery_W` to `DNS_QUERY_NO_WIRE_QUERY | DNS_QUERY_CACHE_ONLY`; free `DnsGetCacheDataTable` entries with
     `DnsFree(..., DnsFreeFlat)` instead of `LocalFree`.
   - Add TTL (~5 min) and size cap to `ip_to_domains_`.
   - Fix the SNI raw-socket close-while-in-use race between `stop()` and `sni_thread_` (close socket only after joining
     or synchronize shutdown cleanly).
-  - [ASK] CDN false positives: require SNI / 5-tuple match rather than raw shared-CDN IP mapping.
-- [ ] 27. **BUG-18** `agent/platform/windows/device_win.cpp`: fix Session 0 USB arrival/removal notifications by using
+  - [ASK] CDN false positives: require SNI / 5-tuple match rather than raw shared-CDN IP mapping. *(Decision: Option A —
+    strict SNI 5-tuple match via bounded 5-min TTL `SniFlowTable` plus `hints_.process_domains` fallback for dedicated AI
+    apps; drop `DnsGetCacheDataTable`/`DnsQuery_W` and raw `ip_to_domains_` completely.)*
+- [x] 27. **BUG-18** `agent/platform/windows/device_win.cpp`: fix Session 0 USB arrival/removal notifications by using
   `CM_Register_Notification` (`cfgmgr32.dll`, works natively in Session 0 without any window) or
   `RegisterDeviceNotificationW(..., DEVICE_NOTIFY_SERVICE_HANDLE)`; fix early-`stop()` deadlock, unregister handles on
   stop, and resolve VID/PID for `USBSTOR` parent devices.
-- [ ] 28. **BUG-23** `installers/windows/xephyguard.nsi` + `agent/apps/agent_main.cpp`:
+- [x] 28. **BUG-23** `installers/windows/xephyguard.nsi` + `agent/apps/agent_main.cpp`:
   - Silent mode without `/ENROLLKEY` (or `/ENROLLTOKEN`) or without `/CAFP` aborts with exit code 2.
   - Reset ownership (`/setowner *S-1-5-32-544`) and reject NTFS junctions/symlinks on `%ProgramData%\XephyGuard` before
     extracting files.
   - Verify `$EXEDIR\ca.crt` SHA-256 against `/CAFP` before importing; reject quotes/backslashes/newlines in `$CCC` and
     `$CAFP`; `Pop` and check every `nsExec` call.
   - Support passing enrollment key via `XG_ENROLL_KEY` env var (instead of command-line argv).
-- [ ] 29. **BUG-37** `agent/core/src/enroll.cpp` + `installers/windows/xephyguard.nsi` (two commits: agent first, then
+- [x] 29. **BUG-37** `agent/core/src/enroll.cpp` + `installers/windows/xephyguard.nsi` (two commits: agent first, then
   installer):
   - Agent: add `--token` (`enroll_token`) support to `enroll`.
   - Installer: add `/ENROLLTOKEN=`; on uninstall remove all agent-written registry policies (`BuiltInDnsClientEnabled`,
     `ProxyMode`, `ProxyPacUrl`, `ExtensionInstallBlocklist`, `DefaultSearchProvider*`, `AIModeSettings`,
     `Brave`/`Opera`/`Vivaldi`, Firefox `Proxy`/`SearchEngines`, `HKLM\SOFTWARE\XephyGuard`, `HKCU\Software\XephyGuard`).
-    [ASK] whether uninstall should also delete `%ProgramData%\XephyGuard` (keys, config, DB).
-- [ ] 30. **BUG-30** `agent/core/src/event_queue.cpp`: add `sqlite3_busy_timeout(db_, 5000)`, null-safe
+    [ASK] whether uninstall should also delete `%ProgramData%\XephyGuard` (keys, config, DB). *(Decision: Option A —
+    delete `%ProgramData%\XephyGuard` by default on uninstall, with `/KEEPDATA` switch to preserve it.)*
+- [x] 30. **BUG-30** `agent/core/src/event_queue.cpp`: add `sqlite3_busy_timeout(db_, 5000)`, null-safe
   `sqlite3_column_text`, guarded `stoll` on `seq_high_water`, periodic `PRAGMA wal_checkpoint(TRUNCATE)`, and explicit
   retry/error handling instead of silently running with `db_ == nullptr`. Unit tests.
-- [ ] 31. **BUG-34** `agent/core/src/uplink.cpp`: keep pending evidence upload on transient network/5xx errors and retry
+- [x] 31. **BUG-34** `agent/core/src/uplink.cpp`: keep pending evidence upload on transient network/5xx errors and retry
   until the 60 s nonce deadline (use a small bounded queue instead of blindly overwriting `evidence_`); detect
   `UplinkView` realtime config changes (`app_key`/`channel`/`ccc_host`) in `Realtime::run` and reconnect. Unit tests.
-- [ ] 32. **BUG-33** `agent/platform/windows/process_monitor_win.cpp` + `agent/core/src/policy.cpp`: walk the full
+- [x] 32. **BUG-33** `agent/platform/windows/process_monitor_win.cpp` + `agent/core/src/policy.cpp`: walk the full
   descendant tree (including grandchildren) in `kill()`, killing children only if creation time >= parent's and exe is
   not in `kill_exempt`; add `svchost`, `sihost`, `taskhostw`, `conhost`, `ctfmon`, `fontdrvhost` to `kill_exempt`. Tests.
-- [ ] 33. **BUG-35 (rest)**:
+- [x] 33. **BUG-35 (rest)**:
   - `xephyguard-screen/agent/privacy.cpp`: precompile regexes once in `set_rules()`.
   - `data/signatures/extensions.yaml`: drop `googleapis.com` from `ext.gemini_assist`; [ASK] verify/replace sample Chrome
-    extension IDs.
+    extension IDs. *(Decision: Option A — replaced `googleapis.com` with specific Gemini Code Assist subdomains; verified
+    Chrome Web Store IDs, removed taken-down `jgjaeacdkonaoafenlfkkkmbaopkbilf`, fixed mislabeled Merlin/AITOPIA entries,
+    and added verified Sider/HARPA/MaxAI IDs.)*
   - `agent/core/src/artifact_scan.cpp`: normalize/canonicalize paths before deduplicating `seen`, skip symlinks/junctions
     in step 1, and on Windows only scan `DRIVE_REMOVABLE` drive letters instead of walking entire fixed `D:\`/`E:\`/`F:\`
     partitions every 15 min.
-  - `xephyguard-screen/CMakeLists.txt`: [ASK] enable `WITH_SIMD` when NASM is available.
+  - `xephyguard-screen/CMakeLists.txt`: [ASK] enable `WITH_SIMD` when NASM is available. *(Decision: Option A — auto-enable
+    `WITH_SIMD` via `XG_JPEG_SIMD` when `nasm`/`yasm` is found on x86/x86_64 or on non-x86 targets, falling back to `OFF`
+    with `REQUIRE_SIMD OFF`.)*
 
 ### Wave 4: UX, ops, hardening, and low-severity fixes
-- [ ] 34. **BUG-06 + BUG-44** [ASK] `scripts/sign_binaries.ps1` + `scripts/release.sh` + `new_setup_scripts/windows/deploy-agents.ps1` + docs:
+- [x] 34. **BUG-06 + BUG-44** [ASK] `scripts/sign_binaries.ps1` + `scripts/release.sh` + `new_setup_scripts/windows/deploy-agents.ps1` + docs:
   - Add `-TimestampServer` in `sign_binaries.ps1`; document signing `XephyGuard-Setup-*.exe` (avoid shipping unsigned
     Linux-built NSIS exe), static CRT (`x64-windows-static`) vs `vc_redist`, and GPO/Intune/WinRM deployment without MOTW.
   - Quote `/ENROLLKEY`, `/CCC`, `/CAFP` arguments properly in `deploy-agents.ps1`.
-- [ ] 35. **BUG-25 + BUG-36** [ASK for 36] `agent/platform/windows/helper_win.cpp`: change `TrayUi` from `HWND_MESSAGE`
+  - *(Decision: Option A for both — RFC 3161 `-TimestampServer` + `-Thumbprint`/`-PfxPath` + status check in
+    `sign_binaries.ps1`, optional `osslsigncode` `--win-sign-pfx` + loud unsigned warning in `release.sh`; standardize on
+    static CRT `x64-windows-static` without bundling `vc_redist`, document SmartScreen/MOTW & CRT checks, and quote
+    NSIS `/NAME="value"` args + reject bad chars in `deploy-agents.ps1`.)*
+- [x] 35. **BUG-25 + BUG-36** [ASK for 36] `agent/platform/windows/helper_win.cpp`: change `TrayUi` from `HWND_MESSAGE`
   to a hidden top-level window so it receives broadcast `TaskbarCreated`, re-add the icon on shell restart, and retry
   `NIM_ADD` when started before `explorer.exe`; show routine rule warnings as balloons/toasts and allow at most one
-  non-overlapping instructor message dialog on a managed thread.
-- [ ] 36. **BUG-26** `agent/apps/helper_main.cpp` + `agent/platform/windows/helper_win.cpp`: log to
+  non-overlapping instructor message dialog on a managed thread. *(Decision: Option A — always show tray balloons;
+  show at most one non-overlapping, non-`MB_SYSTEMMODAL` dialog on a managed joinable thread only for direct instructor
+  `message` commands via `modal: true` / `IStudentUi::notify_dialog`, closing cleanly on helper exit.)*
+- [x] 36. **BUG-26** `agent/apps/helper_main.cpp` + `agent/platform/windows/helper_win.cpp`: log to
   `%LOCALAPPDATA%\XephyGuard\helper.log` with rotation; break cleanly out of `helper_main`'s loop on `WM_QUIT` /
   `WM_ENDSESSION` so `SettingsGuard` runs and Windows shutdown never hangs.
-- [ ] 37. **BUG-27 + BUG-28** `agent/platform/windows/system_win.cpp` + `agent/core/src/agent.cpp` + `agent/apps/helper_main.cpp`:
+- [x] 37. **BUG-27 + BUG-28** `agent/platform/windows/system_win.cpp` + `agent/core/src/agent.cpp` + `agent/apps/helper_main.cpp`:
   - Retry `GetAdaptersAddresses` on `ERROR_BUFFER_OVERFLOW`; resolve true user profile dir via `GetUserProfileDirectoryW`.
   - Compute heartbeat `capabilities.keys` from connected helpers when `plat_.input == nullptr`; send `"session": "win"`
     (and WTS session name) in helper `hello`.
   - [ASK] whether Windows needs `set_lab_dns()` for `gateway` mode (skip if using `proxy_only` or router/DHCP DNS).
-- [ ] 38. **BUG-29 + BUG-31** `agent/platform/windows` + `agent/core`:
+    *(Decision: Option A — keep `set_lab_dns()` as a documented no-op on Windows logging once when gateway mode requests
+    DNS pinning; document that Windows gateway deployments rely on `proxy_only` or router/DHCP DNS.)*
+- [x] 38. **BUG-29 + BUG-31** `agent/platform/windows` + `agent/core`:
   - `BUG-29`: ignore held-key auto-repeat in `ll_keyboard`; compute IKI from `steady_ms()` in `KeyStatsAggregator`; track
     `paste_chords` inside the helper's `KeyStatsAggregator` window on Windows instead of emitting separate zero-key
     `"service"` rows.
   - `BUG-31`: terminate `netsh` on timeout, verify firewall rule is actually enabled and `action=block` (prefer Windows
     Firewall COM `INetFwPolicy2` over spawning `netsh.exe` every 20 s on the core thread), and exempt IPv6 CCC addresses.
-- [ ] 39. **Lows (one small commit each):**
+- [x] 39. **Lows (one small commit each):**
   - **BUG-38** `agent/core`: log certificate expiry warning via `crypto::cert_seconds_left()` (and track auto-renewal as
     a post-rollout enhancement).
   - **BUG-39** `agent/core/src/agent.cpp`: emit tamper event / warning when `manifest.sha256` is missing or empty.
@@ -219,4 +234,6 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
     multi-monitor `evidence_shot` (`BUG-24`), multi-NIC UDP discovery (`BUG-40`), static CRT dependencies (`BUG-44`),
     and Session 0 USB hotplug (`BUG-18`).
   - [ASK] **BUG-08.1 (Remote auto-updater):** design a lab-CA-signed remote agent upgrade command (or commit to GPO/Intune/PDQ
-    management) so future updates never require manual per-PC reinstalls.
+    management) so future updates never require manual per-PC reinstalls. *(Decision: Option B — CCC-triggered remote
+    upgrade designed with offline ECDSA P-256 release signing, mTLS `:8443` download, anti-downgrade, and exam-mode
+    protection; tracked in `docs/plan/agent-remote-upgrade.md`.)*

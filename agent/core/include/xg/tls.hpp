@@ -24,9 +24,10 @@ public:
 
     bool connect(const std::string& host, uint16_t port, const TlsOptions& opts, std::string* err);
     bool write_all(const void* data, size_t len);
-    /// Returns bytes read, 0 on orderly close, -1 on error/timeout.
+    /// Returns bytes read, 0 on orderly close, -2 on retry/timeout, -1 on error.
     long read_some(void* buf, size_t len);
     void set_read_timeout(int ms);
+    bool set_nonblocking(bool nonblocking);
     /// True if data is buffered or the socket becomes readable within `ms`.
     bool wait_readable(int ms);
     bool has_buffered() const;

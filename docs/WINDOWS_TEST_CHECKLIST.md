@@ -8,7 +8,9 @@ Setup: a test CCC, a Windows 11 VM with a standard user `student` and an admin `
 installer, and the dashboard open on the live view.
 
 ## Install and enrollment
-- [ ] Silent install `XephyGuard-Setup.exe /S /KEY=… /CCC=… /CAFP=…` as admin completes without UI.
+- [ ] Static CRT check (`BUG-44`): `dumpbin /dependents` on `xephyguard-agent.exe` and `xephyguard-helper.exe` lists no `VCRUNTIME140*.dll` or `MSVCP140*.dll`, and the agent starts cleanly on a VM without Visual C++ Redistributable installed.
+- [ ] Signing & MOTW check (`BUG-06`): `Get-AuthenticodeSignature` on `XephyGuard-Setup-*.exe`, `xephyguard-agent.exe`, and `xephyguard-helper.exe` shows a SHA-256 signature with a valid RFC 3161 timestamp, and deployment via GPO/WinRM/`Unblock-File` installs without a SmartScreen block.
+- [ ] Silent install `XephyGuard-Setup.exe /S /ENROLLKEY="…" /CCC="…" /CAFP="…"` (or `/ENROLLTOKEN="…"`) as admin completes without UI.
 - [ ] PC appears as Pending within 10 s; Approve → tile turns green within 10 s.
 - [ ] `sc qc XephyGuardAgent`: LocalSystem, AUTO_START; `sc qfailure`: restart actions present.
 - [ ] `certutil -store Root` lists the lab CA; `%ProgramData%\XephyGuard` is not readable by `student`.

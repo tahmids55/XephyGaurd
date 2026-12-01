@@ -18,6 +18,35 @@
 namespace xg::win {
 namespace {
 
+std::string token_profile_dir(HANDLE tok) {
+    if (!tok) return {};
+    DWORD chars = 0;
+    GetUserProfileDirectoryW(tok, nullptr, &chars);
+    if (chars <= 1) return {};
+    std::wstring dir(chars, L'\0');
+    if (!GetUserProfileDirectoryW(tok, dir.data(), &chars)) return {};
+    const size_t nul = dir.find(L'\0');
+    if (nul != std::wstring::npos) dir.resize(nul);
+    return to_utf8(dir);
+}
+
+std::string session_home_dir(DWORD session_id, const std::string& user) {
+    HANDLE tok = nullptr;
+    if (WTSQueryUserToken(session_id, &tok) && tok) {
+        std::string dir = token_profile_dir(tok);
+        CloseHandle(tok);
+        if (!dir.empty()) return dir;
+    }
+    DWORD my_sid = 0;
+    if (ProcessIdToSessionId(GetCurrentProcessId(), &my_sid) && my_sid == session_id &&
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok) && tok) {
+        std::string dir = token_profile_dir(tok);
+        CloseHandle(tok);
+        if (!dir.empty()) return dir;
+    }
+    return profiles_dir() + "\\" + user;
+}
+
 // ---------------------------------------------------------------------------------- system info
 class SystemInfo final : public ISystemInfo {
 public:
@@ -52,9 +81,15 @@ public:
     std::vector<std::string> mac_addresses() override {
         std::vector<std::string> out;
         ULONG len = 16 * 1024;
-        std::vector<BYTE> buf(len);
+        std::vector<BYTE> buf;
+        ULONG rc = ERROR_BUFFER_OVERFLOW;
+        // Retry on ERROR_BUFFER_OVERFLOW: hosts with Hyper-V/WSL/VPN/Bluetooth adapters exceed 16 KB (BUG-27).
+        for (int attempt = 0; attempt < 4 && rc == ERROR_BUFFER_OVERFLOW; ++attempt) {
+            buf.resize(len);
+            rc = GetAdaptersAddresses(AF_UNSPEC, 0, nullptr, reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buf.data()), &len);
+        }
+        if (rc != NO_ERROR || buf.empty()) return out;
         auto* aa = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buf.data());
-        if (GetAdaptersAddresses(AF_UNSPEC, 0, nullptr, aa, &len) != NO_ERROR) return out;
         for (auto* a = aa; a; a = a->Next) {
             if (a->IfType != IF_TYPE_ETHERNET_CSMACD && a->IfType != IF_TYPE_IEEE80211) continue;
             if (a->PhysicalAddressLength != 6) continue;
@@ -86,7 +121,7 @@ public:
             UserSession us;
             us.user = user;
             us.uid = s[i].SessionId;
-            us.home = profiles_dir() + "\\" + user;
+            us.home = session_home_dir(s[i].SessionId, user);
             us.session_type = s[i].SessionId == console ? "console" : "rdp";
             us.display = to_utf8(s[i].pWinStationName ? s[i].pWinStationName : L"");
             us.active = s[i].State == WTSActive;
@@ -94,6 +129,14 @@ public:
         }
         WTSFreeMemory(s);
         return out;
+    }
+    void set_lab_dns(const std::string& dns_ip) override {
+        // Option A (BUG-27): intentional no-op on Windows so per-NIC static DNS overrides never break
+        // AD/campus DNS; Windows gateway deployments rely on proxy_only or router/DHCP DNS.
+        if (dns_ip.empty() || dns_ip == last_lab_dns_logged_) return;
+        last_lab_dns_logged_ = dns_ip;
+        log::info("dns: gateway mode requested lab DNS {}, which is a no-op on Windows (use proxy_only or router/DHCP DNS)",
+                  dns_ip);
     }
     int64_t uptime_s() override { return int64_t(GetTickCount64() / 1000); }
     std::string self_exe_path() override {
@@ -544,6 +587,8 @@ private:
             }
         }
     }
+
+    std::string last_lab_dns_logged_;
 };
 
 // ------------------------------------------------------------------------------------------- GPU

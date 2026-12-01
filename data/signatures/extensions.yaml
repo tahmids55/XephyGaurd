@@ -12,17 +12,19 @@ rules:
   - { id: ext.cline,          severity: high,   ide: vscode, ext_ids: [saoudrizwan.claude-dev], domains: [anthropic.com, claude.ai, openrouter.ai], description: "Cline" }
   - { id: ext.roo,            severity: high,   ide: vscode, ext_ids: [rooveterinaryinc.roo-cline], domains: [anthropic.com, claude.ai, openrouter.ai], description: "Roo Code" }
   - { id: ext.amazon_q,       severity: high,   ide: vscode, ext_ids: [amazonwebservices.amazon-q-vscode, amazonwebservices.codewhisperer-for-command-line-companion], description: "Amazon Q" }
-  - { id: ext.gemini_assist,  severity: high,   ide: vscode, ext_ids: [google.geminicodeassist], domains: [googleapis.com, gemini.google.com], description: "Gemini Code Assist" }
+  - { id: ext.gemini_assist,  severity: high,   ide: vscode, ext_ids: [google.geminicodeassist], domains: [cloudaicompanion.googleapis.com, cloudcode-pa.googleapis.com, generativelanguage.googleapis.com, gemini.google.com], description: "Gemini Code Assist" }
   - { id: ext.chatgpt,        severity: high,   ide: vscode, ext_ids: [openai.chatgpt, genieai.chatgpt-vscode, danielsanmedium.dscodegpt], description: "ChatGPT-based extensions" }
   - { id: ext.blackbox,       severity: high,   ide: vscode, ext_ids: [blackboxapp.blackbox, blackboxapp.blackboxagent], domains: [blackbox.ai], description: "Blackbox AI" }
   # JetBrains plugin directory names (lowercase)
   - { id: ext.jb.ai_assistant, severity: high,  ide: jetbrains, ext_ids: [ml-llm, fullline, aiassistant], domains: [jetbrains.ai, grazie.ai], description: "JetBrains AI Assistant" }
   - { id: ext.jb.copilot,      severity: high,  ide: jetbrains, ext_ids: [github-copilot-intellij, copilot], domains: [githubcopilot.com, copilot-proxy.githubusercontent.com, copilot-telemetry.githubusercontent.com, copilot.microsoft.com], description: "Copilot for JetBrains" }
   - { id: ext.jb.misc,         severity: high,  ide: jetbrains, ext_ids: [tabnine, codeium, continue, sourcegraph-cody, amazon-q], id_domains: { tabnine: [tabnine.com], codeium: [codeium.com, windsurf.com], continue: [anthropic.com, openai.com, deepseek.com, openrouter.ai, groq.com, mistral.ai], sourcegraph-cody: [sourcegraph.com] }, description: "Other JetBrains AI plugins" }
-  # Chromium extension IDs (Chrome Web Store)
+  # Chromium extension IDs (verified against Chrome Web Store)
   - { id: ext.browser.ai,      severity: medium, ide: browser, ext_ids: [
-        "jgjaeacdkonaoafenlfkkkmbaopkbilf",   # Merlin
-        "camppjleccjaphfdbohjdohecfnoikec",   # Monica / ChatGPT sidebar (sample)
-        "becfinhbfclcgokjlobojlnldbfillpf",   # ChatGPT for Google (sample)
-        "ofpnmcalabcbjgholdjcjblkibolbppb"    # Monica AI (sample)
-      ], description: "Browser AI sidebar extensions (verify IDs against store before relying on them)" }
+        "camppjleccjaphfdbohjdohecfnoikec",   # Merlin AI
+        "ofpnmcalabcbjgholdjcjblkibolbppb",   # Monica AI
+        "becfinhbfclcgokjlobojlnldbfillpf",   # AITOPIA (ChatGPT / multi-AI sidebar)
+        "difoiogjjojoaoomphldepapgpbgkhkb",   # Sider AI Sidebar
+        "eanggfilgoajaocelnaflolkadkeghjp",   # HARPA AI
+        "mhnlakgilnojmhinhkckjpncpbhabphi"    # MaxAI
+      ], description: "Browser AI sidebar extensions" }

@@ -72,7 +72,7 @@ final class EventSchema
         'cmd_kill' => ['pid' => 'int', 'exe' => 'str:256', 'killed' => 'bool'],
         // Union of detail payloads the agent sends with command_result (agent.cpp handle_command).
         'cmd_detail' => ['helpers' => 'int', 'processes' => '@cmd_kill[]:64', 'isolated' => 'bool',
-            'reason' => 'str:128', 'requested' => 'bool', 'pong' => 'int'],
+            'reason' => 'str:128', 'requested' => 'bool', 'pong' => 'int', 'stage' => 'str:32', 'version' => 'str:32'],
         // Union of the contexts the agent sends with a rule_hit (agent.cpp handle_rule_hit callers).
         'context' => ['exe' => 'scalar:256', 'pid' => 'int', 'user' => 'str:64', 'port' => 'int', 'adapter' => 'str:128',
             'driver' => 'str:64', 'initial' => 'bool', 'default_routes' => 'int', 'class' => 'str:32', 'vendor' => 'str:16',

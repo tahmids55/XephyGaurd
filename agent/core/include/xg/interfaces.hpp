@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -27,6 +28,8 @@ public:
     /// Terminates `pid`. With `expected_start` != 0 it acts only if that pid still has this start time
     /// (ProcessInfo::start_time), checked race-free (pidfd / process handle), so a reused pid is never hit.
     virtual bool kill(int64_t pid, int64_t expected_start = 0) = 0;
+    /// Updates normalized executable names that must never be terminated (including as descendants, BUG-33).
+    virtual void set_kill_exempt(std::set<std::string> /*exempt*/) {}
     virtual void stop() = 0;
 };
 
@@ -216,8 +219,14 @@ public:
     virtual ~IStudentUi() = default;
     virtual void set_indicator(const std::string& text, const std::string& mode) = 0;
     virtual void notify(const std::string& title, const std::string& body, bool urgent) = 0;
+    /// Direct instructor message: shows the balloon/toast and, on Windows, at most one managed dialog (BUG-36).
+    virtual void notify_dialog(const std::string& title, const std::string& body, bool urgent) {
+        notify(title, body, urgent);
+    }
     /// Pumps the UI event loop for up to `ms` (needed by X11/Win32 message loops).
     virtual void pump(int ms) = 0;
+    /// True once the desktop session or OS asked the helper to exit (WM_QUIT / WM_ENDSESSION, BUG-26).
+    virtual bool should_quit() const { return false; }
 };
 
 /// OS and browser trust for CAs managed by the agent (interception CA and lab CA). Never the agent's own TLS trust.
@@ -235,6 +244,20 @@ public:
     }
 };
 
+/// Stages and launches a verified self-upgrade package (BUG-08.1).
+/// Implemented per-OS in platform/windows/upgrader_win.cpp and platform/linux/upgrader_linux.cpp.
+class IAgentUpgrader {
+public:
+    virtual ~IAgentUpgrader() = default;
+    /// Validates/creates the privileged staging directory (rejecting symlinks/reparse points and weak ACLs),
+    /// cleans stale installers, and returns the directory path in `dir_out`.
+    virtual bool prepare_staging_dir(std::string& dir_out, std::string& err_out) = 0;
+    /// Spawns the detached OS installer (`XephyGuard-Setup-<ver>.exe /S` or `systemd-run ... dpkg -i <deb>`)
+    /// so stopping the agent service during upgrade never terminates the installer.
+    virtual bool launch_upgrade(const std::string& installer_path, const std::string& version,
+                                std::string& err_out) = 0;
+};
+
 /// Everything the service process needs from the OS.
 struct ServicePlatform {
     std::unique_ptr<IProcessMonitor> processes;
@@ -250,6 +273,7 @@ struct ServicePlatform {
     std::unique_ptr<IHelperLauncher> helper_launcher;
     std::unique_ptr<IIpcServer> ipc;
     std::unique_ptr<ITrustStore> trust;   // interception CA; nullptr = only the agent's own copy is kept
+    std::unique_ptr<IAgentUpgrader> upgrader;  // signed remote self-upgrade (BUG-08.1); nullptr = unsupported
 };
 
 /// Per-user OS settings the helper applies inside the session (adapters only, never in apps/).
@@ -284,6 +308,8 @@ std::string default_ipc_endpoint();
 std::string default_data_dir();
 std::string default_log_dir();
 std::string default_config_dir();
+/// Default log file path for the per-user session helper (%LOCALAPPDATA%\XephyGuard\helper.log on Windows).
+std::string default_helper_log_path();
 /// Installed path of the session helper binary.
 std::string default_helper_path();
 /// Resolves Windows helper path relative to `self_exe` first, then `config_dir` / `program_files` (BUG-04).

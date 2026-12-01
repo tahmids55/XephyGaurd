@@ -544,4 +544,17 @@ TEST_CASE("Linux helper detects a session environment left by an earlier login",
     fs::remove_all(dir);
 }
 
+TEST_CASE("Linux AgentUpgrader builds detached systemd-run dpkg argv without shell (BUG-08.1)", "[linux][upgrade]") {
+    const auto argv =
+        xg::lnx::build_linux_upgrade_argv("/usr/bin/systemd-run", "/var/lib/xephyguard/updates/xephyguard-agent_0.2.0_amd64.deb", "0.2.0");
+    REQUIRE(argv.size() == 7);
+    CHECK(argv[0] == "/usr/bin/systemd-run");
+    CHECK(argv[1] == "--unit=xephyguard-upgrade-0_2_0");
+    CHECK(argv[2] == "--collect");
+    CHECK(argv[3] == "--no-block");
+    CHECK(argv[4] == "/usr/bin/dpkg");
+    CHECK(argv[5] == "-i");
+    CHECK(argv[6] == "/var/lib/xephyguard/updates/xephyguard-agent_0.2.0_amd64.deb");
+}
+
 #endif  // _WIN32

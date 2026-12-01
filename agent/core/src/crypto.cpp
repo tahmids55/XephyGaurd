@@ -68,6 +68,31 @@ std::optional<std::string> sha256_file_hex(const std::string& path) {
     return hex_encode(md, len);
 }
 
+struct Sha256Hasher::Impl {
+    MdCtxPtr ctx{EVP_MD_CTX_new()};
+    bool ok = false;
+    Impl() { ok = ctx && EVP_DigestInit_ex(ctx.get(), EVP_sha256(), nullptr) == 1; }
+};
+
+Sha256Hasher::Sha256Hasher() : impl_(std::make_unique<Impl>()) {}
+Sha256Hasher::~Sha256Hasher() = default;
+
+bool Sha256Hasher::update(const void* data, size_t len) {
+    if (!impl_ || !impl_->ok) return false;
+    if (len == 0) return true;
+    impl_->ok = EVP_DigestUpdate(impl_->ctx.get(), data, len) == 1;
+    return impl_->ok;
+}
+
+std::string Sha256Hasher::finish_hex() {
+    if (!impl_ || !impl_->ok) return {};
+    unsigned char md[EVP_MAX_MD_SIZE];
+    unsigned int len = 0;
+    const bool ok = EVP_DigestFinal_ex(impl_->ctx.get(), md, &len) == 1;
+    impl_->ok = false;
+    return ok ? hex_encode(md, len) : std::string{};
+}
+
 std::string sha1_raw(const std::string& data) {
     unsigned char md[SHA_DIGEST_LENGTH];
     SHA1(reinterpret_cast<const unsigned char*>(data.data()), data.size(), md);
@@ -124,15 +149,69 @@ bool verify_signature(const std::string& data, const std::string& sig_b64, const
                             reinterpret_cast<const unsigned char*>(data.data()), data.size()) == 1;
 }
 
-std::optional<std::string> generate_key_and_csr(const std::string& key_path, const std::string& cn, std::string* err) {
+bool verify_signature_pubkey(const std::string& data, const std::string& sig_b64,
+                             const std::string& pubkey_or_cert_pem) {
+    auto sig = base64_decode(sig_b64);
+    if (!sig || sig->empty() || pubkey_or_cert_pem.empty()) return false;
+    PkeyPtr key;
+    {
+        BioPtr bio(BIO_new_mem_buf(pubkey_or_cert_pem.data(), int(pubkey_or_cert_pem.size())));
+        if (bio) key.reset(PEM_read_bio_PUBKEY(bio.get(), nullptr, nullptr, nullptr));
+    }
+    if (!key) {
+        auto cert = load_cert(pubkey_or_cert_pem);
+        if (cert) key.reset(X509_get_pubkey(cert.get()));
+    }
+    if (!key) return false;
+    MdCtxPtr ctx(EVP_MD_CTX_new());
+    if (!ctx || EVP_DigestVerifyInit(ctx.get(), nullptr, EVP_sha256(), nullptr, key.get()) != 1) return false;
+    return EVP_DigestVerify(ctx.get(), reinterpret_cast<const unsigned char*>(sig->data()), sig->size(),
+                            reinterpret_cast<const unsigned char*>(data.data()), data.size()) == 1;
+}
+
+std::optional<std::string> generate_key_and_csr_pem(const std::string& cn, std::string* key_pem_out, std::string* err) {
     PkeyPtr key(EVP_EC_gen("P-256"));
     if (!key) { if (err) *err = "keygen: " + openssl_err(); return std::nullopt; }
-    // Write the key with restrictive permissions from the start.
     BioPtr kb(BIO_new(BIO_s_mem()));
-    PEM_write_bio_PrivateKey(kb.get(), key.get(), nullptr, nullptr, 0, nullptr, nullptr);
+    if (!kb || PEM_write_bio_PrivateKey(kb.get(), key.get(), nullptr, nullptr, 0, nullptr, nullptr) != 1) {
+        if (err) *err = "key pem: " + openssl_err();
+        return std::nullopt;
+    }
     char* kdata = nullptr;
     long klen = BIO_get_mem_data(kb.get(), &kdata);
     std::string kpem(kdata, size_t(klen));
+
+    ReqPtr req(X509_REQ_new());
+    if (!req) { if (err) *err = "csr alloc: " + openssl_err(); return std::nullopt; }
+    X509_REQ_set_version(req.get(), 0);
+    X509_NAME* name = X509_REQ_get_subject_name(req.get());
+    const std::string safe_cn = cn.empty() ? "xephyguard-agent" : cn;
+    if (X509_NAME_add_entry_by_txt(name, "O", MBSTRING_UTF8, reinterpret_cast<const unsigned char*>("XephyGuard Agent"), -1, -1, 0) != 1 ||
+        X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_UTF8, reinterpret_cast<const unsigned char*>(safe_cn.c_str()), -1, -1, 0) != 1) {
+        if (err) *err = "csr subject: " + openssl_err();
+        return std::nullopt;
+    }
+    if (X509_REQ_set_pubkey(req.get(), key.get()) != 1) {
+        if (err) *err = "csr pubkey: " + openssl_err();
+        return std::nullopt;
+    }
+    if (!X509_REQ_sign(req.get(), key.get(), EVP_sha256())) { if (err) *err = "csr sign: " + openssl_err(); return std::nullopt; }
+    BioPtr out(BIO_new(BIO_s_mem()));
+    if (!out || PEM_write_bio_X509_REQ(out.get(), req.get()) != 1) {
+        if (err) *err = "csr pem: " + openssl_err();
+        return std::nullopt;
+    }
+    char* d = nullptr;
+    long n = BIO_get_mem_data(out.get(), &d);
+    if (key_pem_out) *key_pem_out = std::move(kpem);
+    return std::string(d, size_t(n));
+}
+
+std::optional<std::string> generate_key_and_csr(const std::string& key_path, const std::string& cn, std::string* err) {
+    std::string kpem;
+    auto csr = generate_key_and_csr_pem(cn, &kpem, err);
+    if (!csr) return std::nullopt;
+    // Write the key with restrictive permissions from the start.
 #ifndef _WIN32
     int fd = ::open(key_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (fd < 0 || ::write(fd, kpem.data(), kpem.size()) != ssize_t(kpem.size())) {
@@ -145,18 +224,7 @@ std::optional<std::string> generate_key_and_csr(const std::string& key_path, con
 #else
     if (!write_file_atomic(key_path, kpem, FileMode::secret)) { if (err) *err = "cannot write key file"; return std::nullopt; }
 #endif
-    ReqPtr req(X509_REQ_new());
-    X509_REQ_set_version(req.get(), 0);
-    X509_NAME* name = X509_REQ_get_subject_name(req.get());
-    X509_NAME_add_entry_by_txt(name, "O", MBSTRING_ASC, reinterpret_cast<const unsigned char*>("XephyGuard Agent"), -1, -1, 0);
-    X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char*>(cn.c_str()), -1, -1, 0);
-    X509_REQ_set_pubkey(req.get(), key.get());
-    if (!X509_REQ_sign(req.get(), key.get(), EVP_sha256())) { if (err) *err = "csr sign: " + openssl_err(); return std::nullopt; }
-    BioPtr out(BIO_new(BIO_s_mem()));
-    PEM_write_bio_X509_REQ(out.get(), req.get());
-    char* d = nullptr;
-    long n = BIO_get_mem_data(out.get(), &d);
-    return std::string(d, size_t(n));
+    return csr;
 }
 
 std::optional<std::string> cert_fingerprint(const std::string& pem) {

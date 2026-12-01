@@ -2104,6 +2104,39 @@ document.addEventListener('alpine:init', () => {
     rerun() { this.running = true; setTimeout(() => { window.location.reload(); }, 600); }
   }));
 
+  // BUG-08.1 agent upgrades: polls /upgrades.json for agent_version and rollout state per PC.
+  Alpine.data('upgradesPage', () => {
+    const d = window.xgJson('xg-page-data', {}) || {};
+    const CLS = { done: 'tick-ok', failed: 'tick-bad', stalled: 'tick-warn' };
+    return {
+      rows: d.rows || {},
+      counts: d.counts || { done: 0, sent: 0, launching: 0, stalled: 0, failed: 0, none: 0 },
+      timer: null,
+      init() { this.timer = setInterval(() => this.poll(), 5000); },
+      destroy() { clearInterval(this.timer); },
+      async poll() {
+        if (document.hidden || !d.feed) return;
+        try {
+          const r = await fetch(d.feed, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+          if (!r.ok) return;
+          const j = await r.json();
+          const next = {};
+          (j.rows || []).forEach(row => { next[row.id] = row; });
+          this.rows = next;
+          if (j.counts) this.counts = j.counts;
+        } catch (e) { /* keep the last state; next poll retries */ }
+      },
+      label(id) {
+        const row = this.rows[id];
+        if (!row) return '';
+        const text = (d.states || {})[row.state] || row.state;
+        return row.reason ? `${text} (${row.reason})` : text;
+      },
+      cls(id) { return CLS[this.rows[id]?.state] || 'muted'; },
+      confirmSend(evt, msg) { if (!confirm(msg)) evt.preventDefault(); }
+    };
+  });
+
   Alpine.data('sessionReportPage', () => ({
     printReport() { window.print(); }
   }));

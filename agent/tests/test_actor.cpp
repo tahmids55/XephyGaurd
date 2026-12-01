@@ -327,6 +327,144 @@ TEST_CASE("Uplink::poll_enrollment handles collected, superseded, rejected, and 
     CHECK(calls == 7);  // already posted to core
 }
 
+TEST_CASE("Uplink evidence queue retries transient errors until 60 s deadline without overwriting (BUG-34)") {
+    Mailbox<AgentMessage> core(32);
+    Snapshot<UplinkView> view;
+    AgentStatus status;
+
+    std::vector<std::string> attempted_nonces;
+    std::vector<net::HttpResponse> responses;
+    size_t resp_idx = 0;
+
+    Uplink uplink(nullptr, view, core, status, {}, [&](const UplinkView&, const EvidenceUpload& u) {
+        attempted_nonces.push_back(u.nonce);
+        if (resp_idx < responses.size()) return responses[resp_idx++];
+        return net::HttpResponse{200, {}, "ok", {}};
+    });
+
+    UplinkView v;
+    v.enrolled = true;
+    v.ccc_host = "ccc.local";
+    const std::string n1(32, 'a');
+    const std::string n2(32, 'b');
+    const std::string n3(32, 'c');
+    const std::string n4(32, 'd');
+
+    // Queue two evidence uploads: bounded queue keeps both instead of overwriting n1.
+    EvidenceUpload u1{n1, "jpeg-one", false, false, 0, 1000};
+    EvidenceUpload u2{n2, "jpeg-two", false, false, 0, 1000};
+    uplink.queue_evidence(u1);
+    uplink.queue_evidence(u2);
+    CHECK(uplink.pending_evidence_count() == 2);
+
+    // 1. Network error (status 0) then 503 -> retries with 2 s then 4 s backoff, then both succeed.
+    responses = {
+        net::HttpResponse{0, {}, "", "connection reset"},
+        net::HttpResponse{503, {}, "", ""},
+        net::HttpResponse{200, {}, "ok", ""},
+        net::HttpResponse{200, {}, "ok", ""},
+    };
+    uplink.send_evidence(v, 1000);
+    CHECK(attempted_nonces == std::vector<std::string>{n1});
+    CHECK(uplink.pending_evidence_count() == 2);
+    CHECK(uplink.next_evidence_wait_ms(1500) == 1500);
+    uplink.send_evidence(v, 1500);  // still inside backoff
+    CHECK(attempted_nonces.size() == 1);
+
+    uplink.send_evidence(v, 3000);  // attempt 2 -> 503, backoff 4000 ms
+    CHECK(attempted_nonces == std::vector<std::string>{n1, n1});
+    CHECK(uplink.pending_evidence_count() == 2);
+
+    uplink.send_evidence(v, 7000);  // attempt 3 -> 200, then immediately sends n2 -> 200
+    CHECK(attempted_nonces == std::vector<std::string>{n1, n1, n1, n2});
+    CHECK(uplink.pending_evidence_count() == 0);
+    CHECK(status.bytes_up.load() == std::string("jpeg-one").size() + std::string("jpeg-two").size());
+
+    // 2. Permanent 4xx (409) drops immediately without retry.
+    attempted_nonces.clear();
+    responses = {net::HttpResponse{409, {}, "", ""}};
+    resp_idx = 0;
+    uplink.queue_evidence(EvidenceUpload{n3, "x", false, false, 0, 10000});
+    uplink.send_evidence(v, 10000);
+    CHECK(attempted_nonces == std::vector<std::string>{n3});
+    CHECK(uplink.pending_evidence_count() == 0);
+
+    // 3. Past 60 s nonce deadline: transient failure is dropped instead of retrying forever.
+    attempted_nonces.clear();
+    responses = {net::HttpResponse{502, {}, "", ""}};
+    resp_idx = 0;
+    uplink.queue_evidence(EvidenceUpload{n4, "y", false, false, 0, 20000});
+    uplink.send_evidence(v, 79000);  // next retry at 81000 >= 20000 + 60000 -> dropped
+    CHECK(attempted_nonces == std::vector<std::string>{n4});
+    CHECK(uplink.pending_evidence_count() == 0);
+
+    // 4. Bounded queue drops oldest beyond kMaxEvidenceQueue.
+    for (size_t i = 0; i < Uplink::kMaxEvidenceQueue + 2; ++i) {
+        std::string n(32, static_cast<char>('0' + i));
+        uplink.queue_evidence(EvidenceUpload{n, "z", false, false, 0, 100000});
+    }
+    CHECK(uplink.pending_evidence_count() == Uplink::kMaxEvidenceQueue);
+}
+
+TEST_CASE("Realtime::run detects UplinkView app_key, channel, and ccc_host changes and reconnects (BUG-34)") {
+    Mailbox<AgentMessage> core(32);
+    Snapshot<UplinkView> view;
+    AgentStatus status;
+
+    auto make_view = [](std::string host, std::string app_key, std::string channel) {
+        UplinkView v;
+        v.enrolled = true;
+        v.pc_id = "7";
+        v.ccc_host = std::move(host);
+        v.api_port = 8443;
+        v.token = "tok";
+        v.realtime = {{"app_key", std::move(app_key)}, {"channel", std::move(channel)}};
+        return v;
+    };
+    view.set(make_view("10.0.0.1", "key1", "private-pc.7"));
+
+    std::mutex mu;
+    std::vector<std::string> seen_keys;
+    Realtime rt(view, core, status, [&](const UplinkView& v, const std::atomic<bool>& sstop) {
+        {
+            std::lock_guard lk(mu);
+            seen_keys.push_back(Realtime::config_key(v));
+        }
+        while (!sstop.load()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    });
+
+    std::atomic<bool> stop{false};
+    std::thread th([&] { rt.run(stop); });
+
+    auto wait_count = [&](size_t want) {
+        for (int i = 0; i < 100; ++i) {
+            {
+                std::lock_guard lk(mu);
+                if (seen_keys.size() >= want) return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        return false;
+    };
+
+    REQUIRE(wait_count(1));
+    view.set(make_view("10.0.0.1", "key2", "private-pc.7"));  // app_key changed
+    REQUIRE(wait_count(2));
+    view.set(make_view("10.0.0.1", "key2", "private-pc.8"));  // channel changed
+    REQUIRE(wait_count(3));
+    view.set(make_view("10.0.0.9", "key2", "private-pc.8"));  // ccc_host changed
+    REQUIRE(wait_count(4));
+
+    stop.store(true);
+    th.join();
+    std::lock_guard lk(mu);
+    REQUIRE(seen_keys.size() >= 4);
+    CHECK(seen_keys[0].find("10.0.0.1:8443|key1|private-pc.7") != std::string::npos);
+    CHECK(seen_keys[1].find("10.0.0.1:8443|key2|private-pc.7") != std::string::npos);
+    CHECK(seen_keys[2].find("10.0.0.1:8443|key2|private-pc.8") != std::string::npos);
+    CHECK(seen_keys[3].find("10.0.0.9:8443|key2|private-pc.8") != std::string::npos);
+}
+
 #ifndef _WIN32
 #include <arpa/inet.h>
 #include <netinet/in.h>

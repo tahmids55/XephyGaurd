@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -14,7 +15,10 @@
 #include <vector>
 
 #include "win_common.hpp"
+#include <netfw.h>
+#include <shellapi.h>
 #include "xg/ipc_framing.hpp"
+#include "xg/policy.hpp"
 #include "xg/spsc_ring.hpp"
 #include "xg/util.hpp"
 
@@ -603,6 +607,507 @@ TEST_CASE("Windows DisableTaskMgr is written only by SystemInfo (HKLM), never by
     CHECK(val == 1);
     sys->set_exam_mode(false);
     CHECK_FALSE(reg_has_dword(hklm_pol, L"DisableTaskMgr"));
+}
+
+TEST_CASE("Windows SniFlowTable enforces 5-tuple matching, TTL, cap, and port-reuse clearing (BUG-19)") {
+    win::SniFlowTable tbl;
+    const std::string cdn_ip = "104.18.32.47";
+    const std::string k_ai = win::SniFlowTable::make_key(50001, cdn_ip, 443);
+    const std::string k_benign = win::SniFlowTable::make_key(50002, cdn_ip, 443);
+
+    tbl.observe(k_ai, "chatgpt.com", true, 1000);
+    // Exact 5-tuple matches; sibling connection to the same shared CDN IP must NOT match (Option A).
+    CHECK(tbl.match_live(k_ai, 2000) == "chatgpt.com");
+    CHECK(tbl.match_live(k_benign, 2000).empty());
+
+    // Long-lived active socket refreshes TTL past 5 minutes.
+    const int64_t t_mid = 1000 + win::SniFlowTable::kTtlMs - 1000;
+    CHECK(tbl.match_live(k_ai, t_mid) == "chatgpt.com");
+    CHECK(tbl.match_live(k_ai, t_mid + 60000) == "chatgpt.com");
+
+    // Ephemeral port reuse for a benign SNI immediately clears the prior AI entry.
+    tbl.observe(k_ai, "stackoverflow.com", false, t_mid + 61000);
+    CHECK(tbl.match_live(k_ai, t_mid + 62000).empty());
+
+    // Prune drops closed sockets past grace window and expired entries.
+    tbl.observe(k_ai, "claude.ai", true, 10000);
+    tbl.prune({}, 10000 + win::SniFlowTable::kClosedGraceMs - 1);
+    CHECK(tbl.size() == 1);  // still inside handshake grace window
+    tbl.prune({}, 10000 + win::SniFlowTable::kClosedGraceMs + 1);
+    CHECK(tbl.size() == 0);
+
+    // Bounded size cap evicts oldest entries.
+    for (size_t i = 0; i < win::SniFlowTable::kMaxEntries + 25; ++i) {
+        const auto k = win::SniFlowTable::make_key(uint16_t(10000 + (i % 50000)),
+                                                   "198.51.100." + std::to_string(i % 250), 443);
+        tbl.observe(k, "api.openai.com", true, 100000 + int64_t(i));
+    }
+    CHECK(tbl.size() <= win::SniFlowTable::kMaxEntries);
+
+    // NetworkMonitor starts and stops cleanly without closing the raw socket out from under sni_thread_.
+    for (int i = 0; i < 3; ++i) {
+        auto nm = win::make_network_monitor();
+        nm->set_ai_domains({"chatgpt.com"});
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        nm->stop();
+    }
+}
+
+TEST_CASE("Windows DeviceMonitor uses CM_Register_Notification, stops cleanly, and resolves USBSTOR VID/PID (BUG-18)") {
+    CHECK(win::device_path_to_instance_id_for_tests(
+              R"(\\?\USBSTOR#Disk&Ven_SanDisk&Prod_Ultra&Rev_1.00#4C53000123456789&0#{53f56307-b6bf-11d0-94f2-00a0c91efb8b})") ==
+          R"(USBSTOR\Disk&Ven_SanDisk&Prod_Ultra&Rev_1.00\4C53000123456789&0)");
+
+    auto d = win::parse_usbstor_with_parent_for_tests(
+        R"(\\?\USBSTOR#Disk&Ven_SanDisk&Prod_Ultra&Rev_1.00#4C53000123456789&0#{53f56307-b6bf-11d0-94f2-00a0c91efb8b})",
+        "add", R"(USB\VID_0781&PID_5583\4C53000123456789)");
+    REQUIRE(d.has_value());
+    CHECK(d->devclass == "usb_storage");
+    CHECK(d->action == "add");
+    CHECK(d->vendor_id == "0781");
+    CHECK(d->product_id == "5583");
+    CHECK(d->serial_hash.size() == 16);
+
+    // Internal non-USBSTOR disks are ignored.
+    CHECK_FALSE(win::parse_usbstor_with_parent_for_tests(
+                    R"(\\?\SCSI#Disk&Ven_NVMe&Prod_SSD#4&1234&0&000000#{53f56307-b6bf-11d0-94f2-00a0c91efb8b})",
+                    "add", R"(PCI\VEN_144D&DEV_A808\0000)")
+                    .has_value());
+
+    std::string vid, pid;
+    CHECK_FALSE(win::extract_usb_vid_pid_for_tests("USB\\VID_ZZZZ&PID_12", vid, pid));
+    CHECK(vid.empty());
+    CHECK(pid.empty());
+
+    // Repeated start + immediate stop exercises CM_Register_Notification / CM_Unregister_Notification without deadlock.
+    auto dm = win::make_device_monitor();
+    (void)dm->scan();
+    for (int i = 0; i < 5; ++i) {
+        REQUIRE(dm->start([](const DeviceInfo&) {}));
+        dm->stop();
+    }
+}
+
+TEST_CASE("Windows ProcessMonitor::kill walks full descendant tree with creation-time and kill_exempt guards (BUG-33)") {
+    const auto exempt = Policy::default_for(Mode::test).kill_exempt;
+    // Tree rooted at PID 100 (start_time = 1000):
+    //   100 (ollama, t=1000)
+    //    ├── 200 (llama-server, t=1050) -> child (KILL)
+    //    │    ├── 300 (worker.exe, t=1100) -> grandchild (KILL)
+    //    │    └── 301 (older-reused.exe, t=900) -> started BEFORE parent 200 (SKIP!)
+    //    ├── 201 (conhost.exe, t=1010) -> in kill_exempt (SKIP!)
+    //    │    └── 302 (child-of-exempt.exe, t=1020) -> under exempt process (SKIP!)
+    //    ├── 202 (reused-pid.exe, t=500) -> started BEFORE root 100 (SKIP!)
+    //    └── 203 (svchost.exe, t=1060) -> in kill_exempt (SKIP!)
+    //   Plus a cycle (400 <-> 401 under 300) that must not loop forever.
+    std::vector<win::ProcTreeNode> all = {
+        {200, 100, 1050, R"(C:\Tools\llama-server.exe)"},
+        {300, 200, 1100, "worker.exe"},
+        {301, 200, 900, "older-reused.exe"},
+        {201, 100, 1010, R"(C:\Windows\System32\conhost.exe)"},
+        {302, 201, 1020, "child-of-exempt.exe"},
+        {202, 100, 500, "reused-pid.exe"},
+        {203, 100, 1060, R"(C:\Windows\System32\svchost.exe)"},
+        {400, 300, 1200, "greatgrand.exe"},
+        {300, 400, 1100, "worker.exe"},  // synthetic cycle back-edge
+    };
+    const auto got = win::collect_kill_descendants_for_tests(100, 1000, all, exempt);
+    std::vector<DWORD> pids;
+    for (const auto& n : got) pids.push_back(n.pid);
+    CHECK(pids == std::vector<DWORD>{200, 300, 400});
+
+    // Live safety checks on ProcessMonitor::kill: system PID 4 and self PID must never be killed.
+    auto pm = win::make_process_monitor();
+    CHECK_FALSE(pm->kill(4, 0));
+    CHECK_FALSE(pm->kill(int64_t(GetCurrentProcessId()), 0));
+}
+
+TEST_CASE("Windows TrayUi uses hidden top-level window, retries NIM_ADD, handles TaskbarCreated, and caps instructor dialogs (BUG-25, BUG-36)") {
+    std::mutex mu;
+    std::condition_variable cv;
+    bool shell_ready = false;
+    int add_attempts = 0, add_ok = 0, set_ver_calls = 0, delete_calls = 0;
+    std::wstring last_added_tip;
+    std::vector<win::TrayIconSnapshot> modifies;
+
+    int dialog_calls = 0;
+    int active_dialogs = 0;
+    int max_concurrent_dialogs = 0;
+    bool hold_dialog = true;
+    bool cancel_called = false;
+    std::vector<std::wstring> dialog_bodies;
+
+    win::TrayTestHooks hooks;
+    hooks.retry_interval_ms = 25;
+    hooks.on_add = [&](const win::TrayIconSnapshot& s) {
+        std::lock_guard lk(mu);
+        ++add_attempts;
+        if (!shell_ready) return false;
+        ++add_ok;
+        last_added_tip = s.tip;
+        return true;
+    };
+    hooks.on_set_version = [&] {
+        std::lock_guard lk(mu);
+        ++set_ver_calls;
+    };
+    hooks.on_modify = [&](const win::TrayIconSnapshot& s) {
+        std::lock_guard lk(mu);
+        modifies.push_back(s);
+        return true;
+    };
+    hooks.on_delete = [&] {
+        std::lock_guard lk(mu);
+        ++delete_calls;
+    };
+    hooks.on_dialog = [&](const std::wstring&, const std::wstring& body, bool) {
+        std::unique_lock lk(mu);
+        ++dialog_calls;
+        ++active_dialogs;
+        max_concurrent_dialogs = (std::max)(max_concurrent_dialogs, active_dialogs);
+        dialog_bodies.push_back(body);
+        cv.notify_all();
+        cv.wait(lk, [&] { return !hold_dialog; });
+        --active_dialogs;
+        cv.notify_all();
+    };
+    hooks.on_cancel_dialog = [&] {
+        std::lock_guard lk(mu);
+        cancel_called = true;
+        hold_dialog = false;
+        cv.notify_all();
+    };
+
+    HWND hwnd = nullptr;
+    UINT taskbar_msg = 0;
+    {
+        auto ui = win::make_student_ui_for_tests(hooks, &hwnd, &taskbar_msg);
+        REQUIRE(hwnd != nullptr);
+        REQUIRE(taskbar_msg != 0);
+
+        // Must be a hidden top-level window (NOT HWND_MESSAGE) so broadcast TaskbarCreated arrives.
+        CHECK(GetParent(hwnd) == nullptr);
+        CHECK((GetWindowLongW(hwnd, GWL_STYLE) & WS_VISIBLE) == 0);
+        CHECK(FindWindowExW(HWND_MESSAGE, nullptr, L"XephyGuardTray", nullptr) != hwnd);
+
+        // Initial NIM_ADD failed (explorer.exe not ready yet). Update indicator before shell is ready.
+        CHECK(add_attempts == 1);
+        CHECK(add_ok == 0);
+        ui->set_indicator("Monitored · Test mode", "always_on");
+
+        // Once explorer.exe becomes ready, pump() retries NIM_ADD and applies the latest tooltip text.
+        {
+            std::lock_guard lk(mu);
+            shell_ready = true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        ui->pump(0);
+        CHECK(add_ok == 1);
+        CHECK(set_ver_calls == 1);
+        CHECK(last_added_tip == L"Monitored · Test mode");
+
+        // Broadcast TaskbarCreated (explorer.exe restarted) re-adds the icon with the current tooltip.
+        SendMessageW(hwnd, taskbar_msg, 0, 0);
+        CHECK(add_ok == 2);
+        CHECK(set_ver_calls == 2);
+        CHECK(last_added_tip == L"Monitored · Test mode");
+
+        // Routine rule warning (even urgent=true) shows tray balloon only — never spawns a modal dialog.
+        ui->notify("XephyGuard notice", "Ollama was closed", true);
+        CHECK(dialog_calls == 0);
+        REQUIRE_FALSE(modifies.empty());
+        CHECK((modifies.back().flags & NIF_INFO) != 0);
+        CHECK(modifies.back().info_body == L"Ollama was closed");
+
+        // Burst of direct instructor messages: at most 1 dialog open at a time, intermediate coalesced.
+        ui->notify_dialog("Instructor", "First message", false);
+        {
+            std::unique_lock lk(mu);
+            REQUIRE(cv.wait_for(lk, std::chrono::seconds(2), [&] { return dialog_calls == 1; }));
+        }
+        ui->notify_dialog("Instructor", "Skipped intermediate", false);
+        ui->notify_dialog("Instructor", "Latest message", true);
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        CHECK(max_concurrent_dialogs == 1);
+
+        // Release first dialog -> second (latest) dialog runs, then destructor cancels & joins cleanly.
+        {
+            std::lock_guard lk(mu);
+            hold_dialog = false;
+        }
+        cv.notify_all();
+        {
+            std::unique_lock lk(mu);
+            REQUIRE(cv.wait_for(lk, std::chrono::seconds(2), [&] { return dialog_calls == 2; }));
+        }
+        CHECK(dialog_bodies == std::vector<std::wstring>{L"First message", L"Latest message"});
+
+        // Block a third dialog open and destroy TrayUi -> must cancel and join without hanging.
+        {
+            std::lock_guard lk(mu);
+            hold_dialog = true;
+        }
+        ui->notify_dialog("Instructor", "Open at shutdown", false);
+        {
+            std::unique_lock lk(mu);
+            REQUIRE(cv.wait_for(lk, std::chrono::seconds(2), [&] { return dialog_calls == 3 && active_dialogs == 1; }));
+        }
+    }
+
+    CHECK(cancel_called);
+    CHECK(max_concurrent_dialogs == 1);
+    CHECK(delete_calls == 1);
+    CHECK_FALSE(IsWindow(hwnd));
+}
+
+TEST_CASE("Windows helper resolves %LOCALAPPDATA%\\XephyGuard\\helper.log and TrayUi exits cleanly on WM_ENDSESSION / WM_QUIT (BUG-26)") {
+    // 1. default_helper_log_path() uses %LOCALAPPDATA%\XephyGuard\helper.log and honours XG_HELPER_LOG.
+    SetEnvironmentVariableW(L"XG_HELPER_LOG", nullptr);
+    const std::string def_log = default_helper_log_path();
+    REQUIRE_FALSE(def_log.empty());
+    const std::filesystem::path def_p(def_log);
+    CHECK(def_p.filename() == "helper.log");
+    CHECK(def_p.parent_path().filename() == "XephyGuard");
+
+    SetEnvironmentVariableW(L"XG_HELPER_LOG", L"C:\\Custom\\my-helper.log");
+    CHECK(default_helper_log_path() == "C:\\Custom\\my-helper.log");
+    SetEnvironmentVariableW(L"XG_HELPER_LOG", nullptr);
+
+    // 2. WM_QUERYENDSESSION returns TRUE, WM_ENDSESSION(FALSE) does not quit, WM_ENDSESSION(TRUE) sets should_quit().
+    win::TrayTestHooks hooks;
+    hooks.on_add = [](const win::TrayIconSnapshot&) { return true; };
+    hooks.on_set_version = [] {};
+    hooks.on_delete = [] {};
+    HWND hwnd = nullptr;
+    {
+        auto ui = win::make_student_ui_for_tests(hooks, &hwnd);
+        REQUIRE(hwnd != nullptr);
+        CHECK_FALSE(ui->should_quit());
+        CHECK(SendMessageW(hwnd, WM_QUERYENDSESSION, 0, 0) == TRUE);
+        CHECK_FALSE(ui->should_quit());
+
+        SendMessageW(hwnd, WM_ENDSESSION, FALSE, 0);
+        CHECK_FALSE(ui->should_quit());
+
+        SendMessageW(hwnd, WM_ENDSESSION, TRUE, 0);
+        CHECK(ui->should_quit());
+
+        const auto t0 = std::chrono::steady_clock::now();
+        ui->pump(2000);
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                 std::chrono::steady_clock::now() - t0)
+                                 .count();
+        CHECK(elapsed < 250);
+    }
+
+    // 3. WM_QUIT posted to the helper UI thread exits pump() immediately and sets should_quit().
+    {
+        auto ui = win::make_student_ui_for_tests(hooks, &hwnd);
+        REQUIRE(hwnd != nullptr);
+        CHECK_FALSE(ui->should_quit());
+        PostThreadMessageW(GetCurrentThreadId(), WM_QUIT, 0, 0);
+        const auto t0 = std::chrono::steady_clock::now();
+        ui->pump(2000);
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                 std::chrono::steady_clock::now() - t0)
+                                 .count();
+        CHECK(ui->should_quit());
+        CHECK(elapsed < 250);
+    }
+}
+
+TEST_CASE("Windows SystemInfo retries GetAdaptersAddresses, resolves session profile via GetUserProfileDirectoryW, and keeps set_lab_dns no-op (BUG-27)") {
+    auto sys = win::make_system_info();
+    const auto macs = sys->mac_addresses();
+    for (const auto& m : macs) {
+        CHECK(m.size() == 17);
+        CHECK(m[2] == ':');
+        CHECK(m[5] == ':');
+    }
+
+    // Current session home path should match the real %USERPROFILE% directory (via GetUserProfileDirectoryW).
+    DWORD my_sid = 0;
+    REQUIRE(ProcessIdToSessionId(GetCurrentProcessId(), &my_sid));
+    const auto sessions = sys->sessions();
+    const DWORD need = GetEnvironmentVariableW(L"USERPROFILE", nullptr, 0);
+    if (need > 1) {
+        std::wstring up(need, L'\0');
+        const DWORD got = GetEnvironmentVariableW(L"USERPROFILE", up.data(), need);
+        up.resize(got);
+        const std::string expected_home = to_lower(win::to_utf8(up));
+        bool matched_self = false;
+        for (const auto& s : sessions) {
+            if (s.uid == my_sid) {
+                CHECK(to_lower(s.home) == expected_home);
+                matched_self = true;
+            }
+        }
+        if (my_sid != 0) CHECK(matched_self);
+    }
+
+    // set_lab_dns() is a documented no-op on Windows (Option A).
+    CHECK_NOTHROW(sys->set_lab_dns("192.168.10.2"));
+    CHECK_NOTHROW(sys->set_lab_dns(""));
+}
+
+TEST_CASE("Windows WH_KEYBOARD_LL filter ignores physical held-key auto-repeat and keeps injected keys (BUG-29)") {
+    uint8_t held[256] = {};
+    // Modifier keys are never counted.
+    CHECK_FALSE(win::filter_ll_key_for_tests(held, WM_KEYDOWN, VK_CONTROL, 0));
+    CHECK_FALSE(win::filter_ll_key_for_tests(held, WM_KEYDOWN, VK_LSHIFT, 0));
+
+    // Physical key press counts once; repeated WM_KEYDOWN while held is ignored until WM_KEYUP.
+    CHECK(win::filter_ll_key_for_tests(held, WM_KEYDOWN, 'A', 0));
+    CHECK_FALSE(win::filter_ll_key_for_tests(held, WM_KEYDOWN, 'A', 0));
+    CHECK_FALSE(win::filter_ll_key_for_tests(held, WM_KEYDOWN, 'A', 0));
+    CHECK_FALSE(win::filter_ll_key_for_tests(held, WM_KEYUP, 'A', 0));
+    CHECK(win::filter_ll_key_for_tests(held, WM_KEYDOWN, 'A', 0));
+
+    // Injected SendInput/auto-typer keydowns are always counted.
+    CHECK(win::filter_ll_key_for_tests(held, WM_KEYDOWN, 'B', LLKHF_INJECTED));
+    CHECK(win::filter_ll_key_for_tests(held, WM_KEYDOWN, 'B', LLKHF_INJECTED));
+}
+
+TEST_CASE("Windows NetworkIsolator carves IPv6 CCC addresses and verifies COM firewall rule properties (BUG-31)") {
+    const std::string remote = win::blocked_remote_for_tests({"203.0.113.5", "2001:db8::42"});
+    CHECK(remote.find("203.0.113.4") != std::string::npos);
+    CHECK(remote.find("203.0.113.6") != std::string::npos);
+    CHECK(remote.find("2000::-2001:db8::41") != std::string::npos);
+    CHECK(remote.find("2001:db8::43-3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff") != std::string::npos);
+
+    // Enforced full-block outbound rule passes; disabled, allow, inbound, or wrong-protocol rules fail.
+    CHECK(win::firewall_rule_enforced_for_tests(true, NET_FW_ACTION_BLOCK, NET_FW_RULE_DIR_OUT,
+                                                NET_FW_IP_PROTOCOL_ANY, L"*", false));
+    CHECK_FALSE(win::firewall_rule_enforced_for_tests(false, NET_FW_ACTION_BLOCK, NET_FW_RULE_DIR_OUT,
+                                                      NET_FW_IP_PROTOCOL_ANY, L"*", false));
+    CHECK_FALSE(win::firewall_rule_enforced_for_tests(true, NET_FW_ACTION_ALLOW, NET_FW_RULE_DIR_OUT,
+                                                      NET_FW_IP_PROTOCOL_ANY, L"*", false));
+    CHECK_FALSE(win::firewall_rule_enforced_for_tests(true, NET_FW_ACTION_BLOCK, NET_FW_RULE_DIR_IN,
+                                                      NET_FW_IP_PROTOCOL_ANY, L"*", false));
+    CHECK_FALSE(win::firewall_rule_enforced_for_tests(true, NET_FW_ACTION_BLOCK, NET_FW_RULE_DIR_OUT,
+                                                      NET_FW_IP_PROTOCOL_UDP, L"443", false));
+
+    // Observe-mode QUIC lock requires UDP + port 443.
+    CHECK(win::firewall_rule_enforced_for_tests(true, NET_FW_ACTION_BLOCK, NET_FW_RULE_DIR_OUT,
+                                                NET_FW_IP_PROTOCOL_UDP, L"443", true));
+    CHECK_FALSE(win::firewall_rule_enforced_for_tests(true, NET_FW_ACTION_BLOCK, NET_FW_RULE_DIR_OUT,
+                                                      NET_FW_IP_PROTOCOL_UDP, L"80", true));
+
+    // Live in-process COM check on Windows must complete quickly without spawning netsh.
+    auto iso = win::make_network_isolator();
+    const auto t0 = std::chrono::steady_clock::now();
+    (void)iso->active();
+    const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now() - t0)
+                                .count();
+    CHECK(elapsed_ms < 2000);
+}
+
+TEST_CASE("Windows AgentUpgrader validates staging dir, rejects reparse points, and builds silent NSIS launch (BUG-08.1)") {
+    namespace fs = std::filesystem;
+
+    // 1. Command-line construction quotes spaces and rejects embedded quotes/control chars.
+    CHECK(win::build_windows_upgrade_cmdline("C:\\ProgramData\\XephyGuard\\updates\\XephyGuard-Setup-0.2.0.exe") ==
+          L"\"C:\\ProgramData\\XephyGuard\\updates\\XephyGuard-Setup-0.2.0.exe\" /S");
+    CHECK(win::build_windows_upgrade_cmdline("C:\\With Space\\XephyGuard-Setup-0.2.0.exe") ==
+          L"\"C:\\With Space\\XephyGuard-Setup-0.2.0.exe\" /S");
+    CHECK(win::build_windows_upgrade_cmdline("C:\\evil\" /D=C:\\bad.exe").empty());
+    CHECK(win::build_windows_upgrade_cmdline("C:\\line\nbreak.exe").empty());
+    CHECK(win::build_windows_upgrade_cmdline("").empty());
+
+    // 2. ServicePlatform factory wires a live Windows upgrader.
+    auto plat = make_service_platform(Config::defaults());
+    CHECK(plat->upgrader != nullptr);
+
+    const fs::path root = fs::temp_directory_path() / ("xg-win-upg-" + std::to_string(now_ms()));
+    fs::create_directories(root);
+    struct Cleanup {
+        fs::path p;
+        ~Cleanup() {
+            std::error_code ec;
+            fs::remove_all(p, ec);
+        }
+    } cleanup{root};
+
+    std::wstring spawned_app, spawned_cmd, spawned_dir;
+    DWORD spawned_flags = 0;
+    int spawn_calls = 0;
+
+    auto upg = win::make_agent_upgrader_for_tests(
+        root.string(), false,
+        [&](const std::wstring& app, const std::wstring& cmdline, const std::wstring& work_dir, DWORD flags,
+            std::string&) {
+            ++spawn_calls;
+            spawned_app = app;
+            spawned_cmd = cmdline;
+            spawned_dir = work_dir;
+            spawned_flags = flags;
+            return true;
+        });
+
+    // 3. prepare_staging_dir creates updates/ and cleans stale files.
+    const fs::path updates = root / "updates";
+    fs::create_directories(updates);
+    {
+        std::ofstream stale(updates / "XephyGuard-Setup-0.1.0.exe", std::ios::binary);
+        stale << "old";
+    }
+    std::string dir_out, err;
+    REQUIRE(upg->prepare_staging_dir(dir_out, err));
+    CHECK(err.empty());
+    CHECK(fs::path(dir_out) == updates);
+    CHECK_FALSE(fs::exists(updates / "XephyGuard-Setup-0.1.0.exe"));
+
+    // 4. launch_upgrade rejects installers outside staging dir and launches valid staged installers detached.
+    const fs::path outside = root / "XephyGuard-Setup-0.2.0.exe";
+    {
+        std::ofstream f(outside, std::ios::binary);
+        f << "outside";
+    }
+    CHECK_FALSE(upg->launch_upgrade(outside.string(), "0.2.0", err));
+    CHECK(spawn_calls == 0);
+
+    const fs::path staged = updates / "XephyGuard-Setup-0.2.0.exe";
+    {
+        std::ofstream f(staged, std::ios::binary);
+        f << "MZ-test";
+    }
+    REQUIRE(upg->launch_upgrade(staged.string(), "0.2.0", err));
+    CHECK(spawn_calls == 1);
+    CHECK(spawned_app == win::to_wide(staged.string()));
+    CHECK(spawned_cmd == L"\"" + win::to_wide(staged.string()) + L"\" /S");
+    CHECK(spawned_dir == win::to_wide(updates.string()));
+    CHECK((spawned_flags & CREATE_BREAKAWAY_FROM_JOB) != 0);
+    CHECK((spawned_flags & DETACHED_PROCESS) != 0);
+    CHECK((spawned_flags & CREATE_NO_WINDOW) != 0);
+
+    // 5. Unexpected subdirectory inside staging_dir is rejected.
+    fs::create_directories(updates / "sub");
+    CHECK_FALSE(upg->prepare_staging_dir(dir_out, err));
+    fs::remove_all(updates / "sub");
+
+    // 6. NTFS junction (reparse point) at updates/ is rejected.
+    const fs::path decoy = root / "decoy";
+    fs::create_directories(decoy);
+    fs::remove_all(updates);
+    std::wstring mklink = L"cmd.exe /c mklink /J \"" + win::to_wide(updates.string()) + L"\" \"" +
+                          win::to_wide(decoy.string()) + L"\" >NUL 2>&1";
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    std::vector<wchar_t> cmdbuf(mklink.begin(), mklink.end());
+    cmdbuf.push_back(L'\0');
+    if (CreateProcessW(nullptr, cmdbuf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        WaitForSingleObject(pi.hProcess, 5000);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        const DWORD jattrs = GetFileAttributesW(win::to_wide(updates.string()).c_str());
+        if (jattrs != INVALID_FILE_ATTRIBUTES && (jattrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+            CHECK_FALSE(upg->prepare_staging_dir(dir_out, err));
+            CHECK(err.find("reparse point") != std::string::npos);
+            RemoveDirectoryW(win::to_wide(updates.string()).c_str());
+        }
+    }
 }
 
 #endif

@@ -1,8 +1,12 @@
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <thread>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include "fakes.hpp"
 #include "xg/agent.hpp"
@@ -1085,4 +1089,221 @@ TEST_CASE("resolve_windows_helper_path prefers sibling of self_exe even in custo
           (custom_dir / "xephyguard-helper.exe").string());
 
     fs::remove_all(base);
+}
+
+TEST_CASE("Agent::check_helpers reconciles screen_relay source on Fast User Switching and RDP reconnect (BUG-24)") {
+    const fs::path dir = fs::temp_directory_path() / ("xga-fsu-" + random_hex(4));
+    fs::create_directories(dir);
+    {
+        ServicePlatform plat;
+        plat.processes = std::make_unique<test::FakeProcesses>();
+        plat.network = std::make_unique<test::FakeNetwork>();
+        plat.isolator = std::make_unique<test::FakeIsolator>();
+        plat.extensions = std::make_unique<test::FakeExtensions>();
+        auto sys = std::make_unique<test::FakeSystem>();
+        auto* sys_ptr = sys.get();
+        plat.system = std::move(sys);
+        plat.ipc = std::make_unique<test::FakeIpc>();
+
+        Config cfg = Config::defaults();
+        cfg.data_dir = dir.string();
+        cfg.screen_enabled = true;
+        Agent a(cfg, (dir / "agent.toml").string(), plat);
+
+        const IIpcServer::Peer alice{10, 1000, 101, "alice"};
+        const IIpcServer::Peer bob{20, 1001, 202, "bob"};
+
+        // Both Alice (active) and Bob (inactive) are logged in with streaming-capable helpers.
+        sys_ptr->sess = {
+            {"alice", "/home/alice", 1000, "console", "console", true},
+            {"bob", "/home/bob", 1001, "rdp", "rdp", false},
+        };
+        a.post(msg::HelperConn{alice, true});
+        a.post(msg::HelperConn{bob, true});
+        a.drain();
+        a.on_helper_message(alice, R"({"t":"screen_caps","ipc_stream":true,"evidence":true})");
+        a.on_helper_message(bob, R"({"t":"screen_caps","ipc_stream":true,"evidence":true})");
+        CHECK(a.screen_source() == 10);
+
+        // Fast User Switching to Bob: neither helper reconnects, check_helpers() reconciles source to Bob.
+        sys_ptr->sess = {
+            {"alice", "/home/alice", 1000, "console", "console", false},
+            {"bob", "/home/bob", 1001, "rdp", "rdp", true},
+        };
+        a.check_helpers();
+        CHECK(a.screen_source() == 20);
+
+        // RDP disconnect (no active session): relay source clears to 0 so inactive desktop is not streamed.
+        sys_ptr->sess = {
+            {"alice", "/home/alice", 1000, "console", "console", false},
+            {"bob", "/home/bob", 1001, "rdp", "rdp", false},
+        };
+        a.check_helpers();
+        CHECK(a.screen_source() == 0);
+
+        // RDP reconnect back to Alice: check_helpers() restores Alice's already-connected helper as source.
+        sys_ptr->sess = {
+            {"alice", "/home/alice", 1000, "console", "console", true},
+            {"bob", "/home/bob", 1001, "rdp", "rdp", false},
+        };
+        a.check_helpers();
+        CHECK(a.screen_source() == 10);
+
+        // Switching to a user whose helper is not connected yet clears source to 0.
+        sys_ptr->sess = {
+            {"alice", "/home/alice", 1000, "console", "console", false},
+            {"carol", "/home/carol", 1002, "console", "console", true},
+        };
+        a.check_helpers();
+        CHECK(a.screen_source() == 0);
+    }
+    fs::remove_all(dir);
+}
+
+TEST_CASE("resolve_enroll_key prefers --key and falls back to XG_ENROLL_KEY env var (BUG-23)") {
+    auto set_env = [](const char* val) {
+#ifdef _WIN32
+        SetEnvironmentVariableA("XG_ENROLL_KEY", val);
+#else
+        if (val) ::setenv("XG_ENROLL_KEY", val, 1);
+        else ::unsetenv("XG_ENROLL_KEY");
+#endif
+    };
+    set_env(nullptr);
+    CHECK(resolve_enroll_key("").empty());
+    CHECK(resolve_enroll_key("cli-key-1").compare("cli-key-1") == 0);
+
+    set_env("env-secret-key");
+    CHECK(resolve_enroll_key("") == "env-secret-key");
+    CHECK(resolve_enroll_key("cli-wins") == "cli-wins");
+    set_env(nullptr);
+}
+
+TEST_CASE("enroll supports --token / XG_ENROLL_TOKEN and builds enroll_token payload cleanly (BUG-37)") {
+    auto set_env = [](const char* val) {
+#ifdef _WIN32
+        SetEnvironmentVariableA("XG_ENROLL_TOKEN", val);
+#else
+        if (val) ::setenv("XG_ENROLL_TOKEN", val, 1);
+        else ::unsetenv("XG_ENROLL_TOKEN");
+#endif
+    };
+    set_env(nullptr);
+    CHECK(resolve_enroll_token("").empty());
+    CHECK(resolve_enroll_token("cli-tok") == "cli-tok");
+    set_env("env-tok-123");
+    CHECK(resolve_enroll_token("") == "env-tok-123");
+    CHECK(resolve_enroll_token("cli-wins") == "cli-wins");
+    set_env(nullptr);
+
+    test::FakeSystem sys;
+    EnrollOptions tok_only;
+    tok_only.token = "one-time-token-abc";
+    const json tb = build_enroll_request_body(tok_only, sys, "0123456789abcdef0123456789abcdef", "-----BEGIN CERTIFICATE REQUEST-----");
+    CHECK(tb.value("enroll_token", "") == "one-time-token-abc");
+    CHECK_FALSE(tb.contains("enroll_key"));
+
+    EnrollOptions key_only;
+    key_only.key = "lab-key-xyz";
+    const json kb = build_enroll_request_body(key_only, sys, "0123456789abcdef0123456789abcdef", "-----BEGIN CERTIFICATE REQUEST-----");
+    CHECK(kb.value("enroll_key", "") == "lab-key-xyz");
+    CHECK_FALSE(kb.contains("enroll_token"));
+
+    // Both empty fails with exit code 2.
+    Config cfg = Config::defaults();
+    EnrollOptions empty_opts;
+    CHECK(enroll(cfg, "", empty_opts, sys) == 2);
+}
+
+TEST_CASE("Only direct instructor messages request modal notify dialog; routine warnings stay balloon-only (BUG-36)") {
+    Harness h;
+    h.agent->apply_policy(Policy::default_for(Mode::test));
+
+    // Automatic rule warning -> modal=false
+    h.procs->procs = {{42, 1, "/usr/local/bin/ollama", "ollama", "", "alice", 0, 2}};
+    h.agent->scan_processes();
+    // Direct instructor message -> modal=true
+    h.agent->handle_command({"c_msg", "message", {{"title", "Instructor"}, {"text", "Stop typing"}, {"urgent", true}}});
+    // Isolation notice -> modal=false
+    h.agent->handle_command({"c_iso", "isolate_notice", {{"isolated", true}}});
+
+    bool saw_warn_non_modal = false;
+    bool saw_msg_modal = false;
+    bool saw_iso_non_modal = false;
+    {
+        std::lock_guard lk(h.ipc->mu);
+        for (const auto& line : h.ipc->broadcasts) {
+            const auto j = json::parse(line, nullptr, false);
+            if (!j.is_object() || j.value("t", "") != "notify") continue;
+            if (j.value("title", "") == "XephyGuard notice") {
+                CHECK(j.value("modal", true) == false);
+                saw_warn_non_modal = true;
+            } else if (j.value("body", "") == "Stop typing") {
+                CHECK(j.value("modal", false) == true);
+                saw_msg_modal = true;
+            } else if (j.value("body", "").find("Internet access") != std::string::npos) {
+                CHECK(j.value("modal", true) == false);
+                saw_iso_non_modal = true;
+            }
+        }
+    }
+    CHECK(saw_warn_non_modal);
+    CHECK(saw_msg_modal);
+    CHECK(saw_iso_non_modal);
+}
+
+TEST_CASE("Heartbeat capabilities.keys reflects connected helper when service has no direct input monitor (BUG-28)") {
+    // Simulate Windows service: plat.input == nullptr (keys come from session helper).
+    const auto dir = fs::temp_directory_path() / ("xg-hb-keys-" + random_hex(4));
+    fs::create_directories(dir);
+    {
+        ServicePlatform plat;
+        plat.processes = std::make_unique<test::FakeProcesses>();
+        plat.network = std::make_unique<test::FakeNetwork>();
+        plat.isolator = std::make_unique<test::FakeIsolator>();
+        plat.extensions = std::make_unique<test::FakeExtensions>();
+        plat.system = std::make_unique<test::FakeSystem>();
+        plat.ipc = std::make_unique<test::FakeIpc>();
+        plat.input = nullptr;
+
+        Config cfg = Config::defaults();
+        cfg.data_dir = dir.string();
+        cfg.pc_id = "1";
+        cfg.token = "tok";
+        Agent a(cfg, (dir / "agent.toml").string(), plat);
+
+        CHECK(a.build_heartbeat()["capabilities"]["keys"] == false);
+
+        IIpcServer::Peer peer{10, 1, 500, "student"};
+        a.post(msg::HelperConn{peer, true});
+        a.drain();
+        a.on_helper_message(peer, R"({"t":"hello","v":1,"session":"win","display":"Console","caps":{"window":true,"clipboard":true,"keys":true}})");
+        CHECK(a.build_heartbeat()["capabilities"]["keys"] == true);
+
+        a.post(msg::HelperConn{peer, false});
+        a.drain();
+        CHECK(a.build_heartbeat()["capabilities"]["keys"] == false);
+    }
+    fs::remove_all(dir);
+}
+
+TEST_CASE("Agent startup ignores corrupt cached policy in queue.db instead of applying partial state (BUG-43)") {
+    const auto dir = fs::temp_directory_path() / ("xg-badpol-" + random_hex(4));
+    fs::create_directories(dir);
+    {
+        EventQueue q((dir / "queue.db").string());
+        // Corrupt screen.privacy_rules triggers Policy::from_json error output (must reject entire cached policy).
+        q.kv_set("policy", R"({"version":99,"mode":"test","screen":{"privacy_rules":"corrupt"}})");
+    }
+    {
+        ServicePlatform plat;
+        plat.system = std::make_unique<test::FakeSystem>();
+        Config cfg = Config::defaults();
+        cfg.data_dir = dir.string();
+        Agent a(cfg, (dir / "agent.toml").string(), plat);
+        const auto hb = a.build_heartbeat();
+        CHECK(hb["policy_version"] == 0);
+        CHECK(hb["mode"] == "always_on");
+    }
+    fs::remove_all(dir);
 }

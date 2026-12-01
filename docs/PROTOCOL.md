@@ -132,7 +132,7 @@ and a listed field with the wrong type, is dropped before storage; strings are c
 | `gpu_sample` | `util_pct, mem_used_mb, mem_total_mb, gpu` [128] (only spikes) |
 | `tamper` | `kind` [32] ∈ binary_hash_mismatch, binary_changed, helper_binary_missing, config_changed, ca_removed, ca_changed, clock_change, helper_missing, helper_terminated, signature_invalid, isolation_rule_removed, network_lock_removed; optional `detail` [256], `path` [512], `expected, actual` [128], `pinned, delta_ms, at, bundle_version` |
 | `helper_status` | `connected, pid, session, display, caps` (map), `helper_version` |
-| `command_result` | `command_id, status` [16], `detail` (`helpers, isolated, requested, pong, reason` [128], `processes[]` ≤ 64 × `pid, exe` [256], `killed`) |
+| `command_result` | `command_id, status` [16], `detail` (`helpers, isolated, requested, pong, reason` [128], `stage` [32], `version` [32], `processes[]` ≤ 64 × `pid, exe` [256], `killed`) |
 | `capabilities` | reserved (not sent by the current agent): `caps` (map) |
 
 ### Actions (policy per mode)
@@ -156,6 +156,7 @@ signs the agent's own channel. Event name `command`, data `{id, type, args}`:
 | `screen_lease` | `ttl_s` (1..3600, the agent's cap; the CCC sends the viewer lease, default 30) | the CCC has a live-view lease on this PC for `ttl_s` more seconds; sent with every screen token and every renewal. The agent captures the screen only while a lease is active (screen Step 15) |
 | `process_lease` | `ttl_s` (1..60, the agent's cap; values outside are ignored) | the dashboard's Programs tab is open on this PC: send `process_snapshot` every 2 s (instead of `intervals.snapshot_s`) for `ttl_s` more seconds and flush the queue after each. A new grant sends one snapshot at once; a renewal inside the lease only extends it. Same fields as the regular snapshot. Ignored (`ignored`) when the policy does not collect processes |
 | `evidence_snapshot` | `alert_id` (int ≥ 1), `nonce` (32 lowercase hex) | F123 (DECISIONS #32): a serious alert was raised on this PC; take one screenshot now and upload it with this `nonce`. The CCC sends it only when `policy.screen.auto_evidence` is true, at most once per PC per 30 s. The agent refuses a missing/non-integer `alert_id` or a nonce that is not 32 lowercase hex. Result `ok` `{requested:true}` once the active session's helper was asked, else `ignored` `{reason}`: `disabled` (policy flag off, or screen disabled in the agent config), `busy` (a request is open), `rate_limited` (agent also keeps 30 s between requests), `no_helper` (no helper of the active session advertised `evidence` in `screen_caps`). The nonce stays in the service (the helper gets only `{"t":"evidence_snap","max_width":1920,"quality":70,"max_bytes":4194304}`); the helper must answer within 10 s with one evidence JPEG IPC record (binary type `0x02`, ≤ 4 MiB), `{"t":"evidence_masked"}` (privacy mask before or after the capture, unknown window, secure desktop) or `{"t":"evidence_failed","reason":...}` (`screen_unavailable`, `capture_unavailable`, `capture_failed`, `scale_failed`, `encode_failed`, `too_large`, `send_failed`). The service accepts one reply from that helper only, checks JPEG SOI/EOI and size, then uploads once (below); a late, foreign or non-JPEG reply uploads nothing and the nonce expires. A policy that turns the flag off cancels an open request |
+| `upgrade` | `version` (`X.Y.Z`), `file` (allowlisted `.exe` / `.deb` basename), `sha256` (64 lowercase hex), `manifest` (raw `manifest.json`, ≤ 16 KiB), `manifest_sig` (base64 ECDSA-SHA256 over `manifest`) | BUG-08.1: admin-only CCC-triggered remote upgrade. The agent refuses while `mode == "test"` (`blocked_in_test_mode`), refuses equal or older versions (`downgrade_rejected`), refuses if no offline release-signing public key is configured (`no_signing_key`), verifies `manifest_sig` over exact `manifest` bytes (`bad_signature`), checks `manifest.version == version` and `manifest.files[file].sha256 == sha256` (`manifest_mismatch`), streams the installer from `GET /api/agent/v1/releases/{file}` over mTLS `:8443` (≤ 64 MiB) into a SYSTEM/root-only non-reparse staging directory while verifying SHA-256 (`download_failed` / `sha256_mismatch` / `unsafe_staging_dir`), reports `command_result` `ok` `{stage:"launching", version}`, and launches detached (`XephyGuard-Setup-<ver>.exe /S` on Windows preserving `agent.toml`/`agent.crt`, or `systemd-run --unit=xephyguard-upgrade dpkg -i` on Linux). Completion is observed when the PC reconnects with `heartbeat.agent_version == version` |
 
 Every command is acknowledged with a `command_result` event.
 The CCC checks the arguments of every type before storing or sending a command (`CommandBus`, S-30): arguments not
@@ -172,6 +173,13 @@ even a refused image). `?masked=1&nonce=…` with an empty body says the privacy
 Replies: `201 {"ok":true,"id":N}`, `200 {"ok":true,"masked":true}`, `403` unknown/expired nonce or another PC's,
 `409` nonce already used, `413` too big, `422` bad nonce format or not a JPEG. Stored like staff evidence (F46):
 `Crypt` blob + sha256, `evidence_captures.source_mode = auto` with `alert_id`/`command_id`; audit `pc.evidence.auto`.
+
+## Agent release download (agent → CCC, BUG-08.1)
+`GET /api/agent/v1/releases/{file}` with standard mTLS + bearer agent auth on `:8443`. `{file}` must match
+`^XephyGuard-Setup-[0-9]+\.[0-9]+\.[0-9]+\.exe$` or `^xephyguard-agent_[0-9]+\.[0-9]+\.[0-9]+_[a-z0-9]+\.deb$` (no path
+separators or traversal). Serves the staged installer from `storage/app/public/downloads/{file}` (`application/octet-stream`),
+or `404` when absent. Agents never trust transport alone: every downloaded file must match a manifest signed by the
+offline ECDSA P-256 release-signing key before execution.
 
 ## Screen relay (agent → CCC)
 `wss://<ccc>:8443/screen-gw/agent`, mTLS required (403 without a verified client cert). Opened by the

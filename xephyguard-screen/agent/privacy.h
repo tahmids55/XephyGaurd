@@ -43,7 +43,13 @@ public:
   bool is_masked() const;
 
 private:
-  std::vector<PrivacyRule> rules_;
+  struct CompiledRule {
+    PrivacyRule rule;
+    std::optional<std::regex> compiled_title_regex;
+    bool regex_invalid = false;
+  };
+
+  std::vector<CompiledRule> rules_;
   bool exam_mode_ = false;
   bool is_masked_ = false;
   uint64_t mask_start_ms_ = 0;
@@ -51,7 +57,7 @@ private:
   WindowProvider provider_;
   AuditCallback audit_cb_;
 
-  bool match_rule(const PrivacyRule& rule, const WindowInfo& win) const;
+  bool match_rule(const CompiledRule& rule, const WindowInfo& win) const;
 };
 
 }  // namespace xg

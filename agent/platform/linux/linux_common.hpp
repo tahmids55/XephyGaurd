@@ -100,6 +100,10 @@ std::unique_ptr<IHelperLauncher> make_helper_launcher();
 std::unique_ptr<IIpcServer> make_ipc_server(std::string allowed_exe);
 std::unique_ptr<IIpcClient> make_ipc_client();
 std::unique_ptr<ITrustStore> make_trust_store();
+std::unique_ptr<IAgentUpgrader> make_agent_upgrader();
+/// Builds the detached systemd-run dpkg argv for Linux remote agent upgrades (BUG-08.1).
+std::vector<std::string> build_linux_upgrade_argv(const std::string& systemd_run_path,
+                                                  const std::string& installer_path, const std::string& version);
 
 std::unique_ptr<IWindowMonitor> make_window_monitor();
 std::unique_ptr<IClipboardMonitor> make_clipboard_monitor();

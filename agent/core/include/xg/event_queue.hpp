@@ -35,17 +35,27 @@ public:
     /// Key/value persistence for small agent state (cached policy, boot counters ...).
     void kv_set(const std::string& key, const std::string& value);
     std::optional<std::string> kv_get(const std::string& key);
+    /// Runs PRAGMA wal_checkpoint(TRUNCATE) to bound queue.db-wal size (BUG-30).
+    bool checkpoint();
 
 private:
-    void exec(const char* sql);
+    bool open_locked(int attempts);
+    bool ensure_open_locked();
+    bool exec_locked(const char* sql);
+    std::optional<std::string> kv_get_locked(const std::string& key);
+    void maybe_checkpoint_locked(bool force = false);
     void enforce_cap();
+    std::string db_path_;
     sqlite3* db_ = nullptr;
-    std::mutex mu_;
+    mutable std::mutex mu_;
     int64_t next_seq_ = 1;
     size_t max_rows_;
     size_t max_bytes_;
     size_t pushes_since_cap_ = 0;
     size_t bytes_since_cap_ = 0;
+    size_t acks_since_ckpt_ = 0;
+    int64_t last_ckpt_ms_ = 0;
+    int64_t last_open_attempt_ms_ = 0;
 };
 
 /// In-memory sink for tests and the helper.

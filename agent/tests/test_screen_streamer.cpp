@@ -12,6 +12,7 @@
 
 #include "agent_state.h"
 #include "fake_capture.h"
+#include "privacy.h"
 #include "protocol.h"
 #include "screen_streamer.hpp"
 
@@ -371,4 +372,186 @@ TEST_CASE("evidence shot: secure desktop is masked, no capture or an oversized p
     const EvidenceShot ok = noisy.evidence_shot({});  // 4 MiB fits (q 70, or the q 30 retry)
     REQUIRE(ok.kind == EvidenceShot::Kind::jpeg);
     CHECK(ok.jpeg.size() <= 4u * 1024 * 1024);
+}
+
+TEST_CASE("streamer initializes capture lazily on view start, retries after failure, and releases on stop (BUG-24)",
+          "[screen]") {
+    struct CountingCapture : FakeCapture {
+        std::atomic<int>* init_calls;
+        std::atomic<int>* stop_calls;
+        std::atomic<int>* alive;
+        bool fail_init = false;
+        CountingCapture(std::atomic<int>* ic, std::atomic<int>* sc, std::atomic<int>* al, bool fail)
+            : FakeCapture(320, 240), init_calls(ic), stop_calls(sc), alive(al), fail_init(fail) {
+            ++(*alive);
+        }
+        ~CountingCapture() override { --(*alive); }
+        bool initialize() override {
+            ++(*init_calls);
+            return !fail_init && FakeCapture::initialize();
+        }
+        void stop() override {
+            ++(*stop_calls);
+            FakeCapture::stop();
+        }
+    };
+
+    std::atomic<int> factory_calls{0}, init_calls{0}, stop_calls{0}, alive{0};
+    std::atomic<bool> fail_first{true};
+    ScreenStreamer s([&] {
+        ++factory_calls;
+        return std::make_shared<CountingCapture>(&init_calls, &stop_calls, &alive, fail_first.exchange(false));
+    });
+    s.grant_lease(60);
+    s.set_window_source([] { return std::optional<ScreenWindow>{ScreenWindow{"editor", "main.cpp"}}; });
+
+    std::atomic<int> frames{0};
+    std::atomic<int> viewing{-1};
+    REQUIRE(s.start(77, [&](std::string_view) { ++frames; return true; },
+                    [&](bool v) { viewing = v ? 1 : 0; }));
+    // Armed but idle: no capture created or initialized yet.
+    CHECK(factory_calls.load() == 0);
+    CHECK(init_calls.load() == 0);
+    CHECK(alive.load() == 0);
+
+    // First view attempt fails initialize() (e.g. lock screen): must not stay stuck or mark viewing active.
+    s.on_gateway_message(control(MsgType::KeyframeReq, 0, 77));
+    CHECK_FALSE(s.is_capturing());
+    CHECK(viewing.load() != 1);
+    CHECK(factory_calls.load() == 1);
+    CHECK(init_calls.load() == 1);
+    CHECK(alive.load() == 0);
+
+    // Next viewer request retries fresh and succeeds with exactly one initialize() call.
+    s.on_gateway_message(control(MsgType::Status, 1, 77));
+    REQUIRE(Rig::eventually([&] { return frames.load() > 0; }));
+    CHECK(s.is_capturing());
+    CHECK(viewing.load() == 1);
+    CHECK(factory_calls.load() == 2);
+    CHECK(init_calls.load() == 2);
+    CHECK(alive.load() == 1);
+
+    // Stopping the view stops and destroys the capture backend immediately.
+    s.on_gateway_message(control(MsgType::Status, 0, 77));
+    CHECK_FALSE(s.is_capturing());
+    CHECK(viewing.load() == 0);
+    CHECK(stop_calls.load() >= 1);
+    CHECK(alive.load() == 0);
+}
+
+TEST_CASE("evidence shot calls initialize() once and does not conflict with an active live view (BUG-24)",
+          "[screen][evidence]") {
+    struct SingleInitCapture : FakeCapture {
+        std::atomic<int>* inits;
+        explicit SingleInitCapture(std::atomic<int>* c) : FakeCapture(320, 240), inits(c) {}
+        bool initialize() override {
+            ++(*inits);
+            return FakeCapture::initialize();
+        }
+    };
+
+    std::atomic<int> live_inits{0}, ev_inits{0}, frames{0};
+    ScreenStreamer s(
+        [&] { return std::make_shared<SingleInitCapture>(&live_inits); },
+        [&] { return std::make_shared<SingleInitCapture>(&ev_inits); });
+    s.grant_lease(60);
+    s.set_window_source([] { return std::optional<ScreenWindow>{ScreenWindow{"editor", "main.cpp"}}; });
+    REQUIRE(s.start(88, [&](std::string_view) { ++frames; return true; }));
+    s.on_gateway_message(control(MsgType::Status, 1, 88));
+    REQUIRE(Rig::eventually([&] { return frames.load() > 0; }));
+    CHECK(live_inits.load() == 1);
+
+    const EvidenceShot shot = s.evidence_shot({});
+    REQUIRE(shot.kind == EvidenceShot::Kind::jpeg);
+    CHECK(ev_inits.load() == 1);
+    CHECK(live_inits.load() == 1);  // live view was neither re-initialized nor interrupted
+    CHECK(s.is_capturing());
+    s.stop();
+}
+
+TEST_CASE("AgentStateMachine reinitializes capture with backoff on CaptureStatus::Error (BUG-24)", "[screen]") {
+    struct FlakyCapture : FakeCapture {
+        std::atomic<int> inits{0};
+        std::atomic<int> stops{0};
+        std::atomic<int> captures{0};
+        std::atomic<bool> permanent_error{false};
+        FlakyCapture() : FakeCapture(320, 240) {}
+        bool initialize() override {
+            const int n = ++inits;
+            if (permanent_error.load()) return false;
+            // First reinit (n == 2) fails so we exercise exponential backoff (100 ms -> 200 ms), then n == 3 succeeds.
+            if (n == 2) return false;
+            return FakeCapture::initialize();
+        }
+        void stop() override {
+            ++stops;
+            FakeCapture::stop();
+        }
+        CaptureStatus capture(Frame& out) override {
+            ++captures;
+            if (permanent_error.load()) return CaptureStatus::Error;
+            // Fail until reinit #3 succeeds.
+            if (inits.load() < 3) return CaptureStatus::Error;
+            return FakeCapture::capture(out);
+        }
+    };
+
+    auto cap = std::make_shared<FlakyCapture>();
+    std::atomic<int> frames{0};
+    AgentStateMachine sm(cap, EncoderConfig{}, [&](const std::vector<uint8_t>&) { ++frames; });
+
+    const auto t0 = std::chrono::steady_clock::now();
+    REQUIRE(sm.on_view_start(55, "live"));
+    REQUIRE(Rig::eventually([&] { return frames.load() > 0; }));
+    const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now() - t0)
+                                .count();
+
+    CHECK(cap->inits.load() >= 3);      // initial + failed reinit + recovered reinit
+    CHECK(cap->stops.load() >= 2);
+    CHECK(elapsed_ms >= 250);           // 100 ms + 200 ms backoff (not a 33 Hz spin)
+    CHECK(cap->captures.load() < 15);   // backed off instead of spinning 33 times/sec
+
+    // Even under permanent CaptureStatus::Error (longer backoff), on_view_stop wakes immediately.
+    cap->permanent_error.store(true);
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    const auto stop_t0 = std::chrono::steady_clock::now();
+    REQUIRE(sm.on_view_stop());
+    const auto stop_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now() - stop_t0)
+                             .count();
+    CHECK(stop_ms < 500);
+}
+
+TEST_CASE("PrivacyFilter precompiles regexes in set_rules and fails safe on invalid regex (BUG-35)", "[screen][privacy]") {
+    PrivacyFilter f;
+    PrivacyRule good;
+    good.title_regex = "personal\\s+banking";
+    PrivacyRule bad;
+    bad.process_name = "browser.exe";
+    bad.title_regex = "[unclosed";
+
+    REQUIRE_NOTHROW(f.set_rules({good, bad}));
+
+    WindowInfo win{"code.exe", "", "main.cpp"};
+    f.set_window_provider([&] { return win; });
+
+    CHECK_FALSE(f.check_masked(1000));
+
+    // Precompiled valid regex matches case-insensitively across repeated checks.
+    win.title = "My Personal Banking Portal";
+    CHECK(f.check_masked(1100));
+    CHECK(f.check_masked(1200));
+
+    // Unrelated window unmasks cleanly.
+    win.title = "main.cpp";
+    CHECK_FALSE(f.check_masked(1300));
+
+    // Matching process with invalid precompiled regex triggers fail-safe MASKED.
+    win.process_name = "BROWSER.EXE";
+    CHECK(f.check_masked(1400));
+
+    // Exam mode overrides masking.
+    f.set_exam_mode(true);
+    CHECK_FALSE(f.check_masked(1500));
 }

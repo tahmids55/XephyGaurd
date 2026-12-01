@@ -1,6 +1,7 @@
 #include "privacy.h"
 #include <algorithm>
 #include <cctype>
+#include <stdexcept>
 
 namespace xg {
 
@@ -18,7 +19,21 @@ static bool iequals(const std::string& a, const std::string& b) {
 PrivacyFilter::PrivacyFilter() = default;
 
 void PrivacyFilter::set_rules(std::vector<PrivacyRule> rules) {
-  rules_ = std::move(rules);
+  rules_.clear();
+  rules_.reserve(rules.size());
+  for (auto& r : rules) {
+    CompiledRule c;
+    c.rule = std::move(r);
+    if (c.rule.title_regex.has_value()) {
+      try {
+        c.compiled_title_regex.emplace(*c.rule.title_regex, std::regex_constants::icase);
+      } catch (...) {
+        // Keep fail-safe behavior in check_masked() without throwing out of set_rules().
+        c.regex_invalid = true;
+      }
+    }
+    rules_.push_back(std::move(c));
+  }
 }
 
 void PrivacyFilter::set_exam_mode(bool exam_mode) {
@@ -41,7 +56,8 @@ bool PrivacyFilter::is_masked() const {
   return is_masked_;
 }
 
-bool PrivacyFilter::match_rule(const PrivacyRule& rule, const WindowInfo& win) const {
+bool PrivacyFilter::match_rule(const CompiledRule& cr, const WindowInfo& win) const {
+  const auto& rule = cr.rule;
   bool has_criteria = false;
 
   if (rule.process_name.has_value()) {
@@ -60,14 +76,12 @@ bool PrivacyFilter::match_rule(const PrivacyRule& rule, const WindowInfo& win) c
 
   if (rule.title_regex.has_value()) {
     has_criteria = true;
-    try {
-      std::regex re(*rule.title_regex, std::regex_constants::icase);
-      if (!std::regex_search(win.title, re)) {
-        return false;
-      }
-    } catch (...) {
-      // Invalid regex pattern is treated as an error -> trigger mask
-      throw;
+    if (cr.regex_invalid) {
+      // Invalid regex pattern is treated as an error -> trigger fail-safe mask
+      throw std::runtime_error("invalid privacy title_regex");
+    }
+    if (!std::regex_search(win.title, *cr.compiled_title_regex)) {
+      return false;
     }
   }
 

@@ -1,12 +1,11 @@
 // Windows network monitor: GetAdaptersAddresses, GetExtendedTcpTable, NotifyIpInterfaceChange,
-// plus Live OS DNS Cache (CNAME-aware) + TLS ClientHello SNI + Per-Socket Kernel TCP EStats.
+// plus per-5-tuple TLS ClientHello SNI and Per-Socket Kernel TCP EStats (BUG-19 Option A).
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <iphlpapi.h>
 #include <netioapi.h>
 #include <tcpestats.h>
 #include <tcpmib.h>
-#include <windns.h>
 #include <mstcpip.h>
 #include <psapi.h>
 
@@ -25,17 +24,57 @@
 #include "xg/util.hpp"
 
 namespace xg::win {
+
+std::string SniFlowTable::make_key(uint16_t local_port, const std::string& remote_ip, uint16_t remote_port) {
+    return "4:" + std::to_string(local_port) + "->" + remote_ip + ":" + std::to_string(remote_port);
+}
+
+void SniFlowTable::observe(const std::string& key, const std::string& sni, bool is_ai_domain, int64_t now_ms) {
+    if (!is_ai_domain) {
+        // Ephemeral port reused for a non-AI domain on the same CDN IP: drop any prior AI tag immediately.
+        entries_.erase(key);
+        return;
+    }
+    if (entries_.size() >= kMaxEntries && !entries_.contains(key)) {
+        // First purge expired entries; if still at cap, evict the oldest entry.
+        for (auto it = entries_.begin(); it != entries_.end();) {
+            if (now_ms - it->second.seen_ms > kTtlMs) it = entries_.erase(it);
+            else ++it;
+        }
+        if (entries_.size() >= kMaxEntries) {
+            auto oldest = entries_.begin();
+            for (auto it = entries_.begin(); it != entries_.end(); ++it) {
+                if (it->second.seen_ms < oldest->second.seen_ms) oldest = it;
+            }
+            if (oldest != entries_.end()) entries_.erase(oldest);
+        }
+    }
+    entries_[key] = Entry{sni, now_ms};
+}
+
+std::string SniFlowTable::match_live(const std::string& key, int64_t now_ms) {
+    auto it = entries_.find(key);
+    if (it == entries_.end()) return {};
+    if (now_ms - it->second.seen_ms > kTtlMs) {
+        entries_.erase(it);
+        return {};
+    }
+    it->second.seen_ms = now_ms;  // keep active long-lived connections alive
+    return it->second.domain;
+}
+
+void SniFlowTable::prune(const std::set<std::string>& live_keys, int64_t now_ms) {
+    for (auto it = entries_.begin(); it != entries_.end();) {
+        const int64_t age = now_ms - it->second.seen_ms;
+        if (age > kTtlMs || (!live_keys.contains(it->first) && age > kClosedGraceMs)) {
+            it = entries_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
 namespace {
-
-typedef struct _DNS_CACHE_ENTRY {
-    struct _DNS_CACHE_ENTRY* pNext;
-    PWSTR pszName;
-    WORD wType;
-    WORD wDataLength;
-    DWORD dwFlags;
-} DNS_CACHE_ENTRY, *PDNS_CACHE_ENTRY;
-
-typedef BOOL(WINAPI* DnsGetCacheDataTableFn)(PDNS_CACHE_ENTRY* ppEntry);
 
 std::string addr_str(const SOCKADDR* sa) {
     char buf[INET6_ADDRSTRLEN] = {0};
@@ -94,17 +133,16 @@ class NetworkMonitor final : public INetworkMonitor {
 public:
     NetworkMonitor() {
         ensure_browser_os_dns();
-        dns_lib_ = LoadLibraryW(L"dnsapi.dll");
-        if (dns_lib_) {
-            dns_cache_fn_ = reinterpret_cast<DnsGetCacheDataTableFn>(
-                reinterpret_cast<void*>(GetProcAddress(dns_lib_, "DnsGetCacheDataTable")));
-        }
+        sni_stop_ev_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         start_sni_sniffer();
     }
 
     ~NetworkMonitor() override {
         stop();
-        if (dns_lib_) FreeLibrary(dns_lib_);
+        if (sni_stop_ev_) {
+            CloseHandle(sni_stop_ev_);
+            sni_stop_ev_ = nullptr;
+        }
     }
 
     void set_ai_domains(std::vector<std::string> domains) override {
@@ -278,10 +316,11 @@ public:
     }
 
     std::vector<OutboundAiFlow> active_ai_flows() override {
-        refresh_dns_cache();
+        const int64_t now = steady_ms();
 
         struct SocketTraffic {
             int64_t pid = 0;
+            std::string key;
             std::string remote_ip;
             uint16_t remote_port = 0;
             uint64_t sent = 0;
@@ -307,7 +346,7 @@ public:
                         continue;
 
                     const uint16_t lport = ntohs(u_short(r.dwLocalPort));
-                    const std::string key = "4:" + std::to_string(lport) + "->" + rip + ":" + std::to_string(rport);
+                    const std::string key = SniFlowTable::make_key(lport, rip, rport);
                     live_keys.insert(key);
 
                     MIB_TCPROW row{};
@@ -341,7 +380,7 @@ public:
                                     prev.out = rod.DataBytesOut;
                                     prev.in = rod.DataBytesIn;
                                     if ((d_out > 0 || d_in > 0) && d_out < 500ull * 1024 * 1024 && d_in < 500ull * 1024 * 1024) {
-                                        active_sockets.push_back({int64_t(r.dwOwningPid), rip, rport, d_out, d_in});
+                                        active_sockets.push_back({int64_t(r.dwOwningPid), key, rip, rport, d_out, d_in});
                                     }
                                 }
                             }
@@ -403,7 +442,7 @@ public:
                                     prev.out = rod.DataBytesOut;
                                     prev.in = rod.DataBytesIn;
                                     if ((d_out > 0 || d_in > 0) && d_out < 500ull * 1024 * 1024 && d_in < 500ull * 1024 * 1024) {
-                                        active_sockets.push_back({int64_t(r.dwOwningPid), rip, rport, d_out, d_in});
+                                        active_sockets.push_back({int64_t(r.dwOwningPid), key, rip, rport, d_out, d_in});
                                     }
                                 }
                             }
@@ -413,37 +452,38 @@ public:
             }
         }
 
-        // Prune closed sockets from conn_bytes_
+        // Prune closed sockets from conn_bytes_ and expired/closed entries from sni_flows_
         if (conn_bytes_.size() > 2048) {
             for (auto it = conn_bytes_.begin(); it != conn_bytes_.end();) {
                 if (!live_keys.contains(it->first)) it = conn_bytes_.erase(it);
                 else ++it;
             }
         }
+        {
+            std::lock_guard lk(sni_mu_);
+            sni_flows_.prune(live_keys, now);
+        }
 
-        // Aggregate per (pid, domain) and filter out 28-byte idle keep-alive pings
+        // Aggregate per (pid, domain) and filter out tiny TCP/HTTP2 keep-alive pings.
+        // Option A (BUG-19): require exact 5-tuple SNI match (eliminates shared-CDN IP false positives)
+        // plus dedicated AI process fallback for desktop apps whose sockets opened before agent start.
         std::map<std::pair<int64_t, std::string>, OutboundAiFlow> grouped;
         for (const auto& s : active_sockets) {
-            // Ignore tiny TCP/HTTP2 keep-alive pings (typically 24-90 bytes)
             if (s.sent < 350 && s.recv < 600) continue;
 
             const std::string proc = normalize_exe(process_image(DWORD(s.pid)));
             std::string matched_domain;
             {
-                std::lock_guard lk(dns_mu_);
-                if (auto it = ip_to_domains_.find(s.remote_ip); it != ip_to_domains_.end()) {
-                    for (const auto& d : it->second) {
-                        if (is_ai_prompt_domain(d)) {
-                            matched_domain = d;
-                            break;
-                        }
-                    }
-                }
+                std::lock_guard lk(sni_mu_);
+                matched_domain = sni_flows_.match_live(s.key, now);
+            }
+            if (!matched_domain.empty() && !is_ai_prompt_domain(matched_domain)) {
+                matched_domain.clear();
             }
             // Fallback for dedicated AI binaries whose keep-alive socket opened before agent start
             if (matched_domain.empty()) {
                 std::lock_guard lk(domains_mu_);
-                if (auto it = hints_.process_domains.find(normalize_exe(proc)); it != hints_.process_domains.end())
+                if (auto it = hints_.process_domains.find(proc); it != hints_.process_domains.end())
                     matched_domain = it->second;
             }
             if (matched_domain.empty()) continue;
@@ -475,14 +515,9 @@ public:
     }
 
     void stop() override {
-        sni_stop_ = true;
-        {
-            std::lock_guard lk(sni_sock_mu_);
-            if (sni_sock_ != INVALID_SOCKET) {
-                closesocket(sni_sock_);
-                sni_sock_ = INVALID_SOCKET;
-            }
-        }
+        sni_stop_.store(true);
+        if (sni_stop_ev_) SetEvent(sni_stop_ev_);
+        // Never close sni_thread_'s raw socket from outside: sni_thread_ owns and closes it cleanly on exit (BUG-19).
         if (sni_thread_.joinable()) sni_thread_.join();
         if (iface_handle_) CancelMibChangeNotify2(iface_handle_);
         if (route_handle_) CancelMibChangeNotify2(route_handle_);
@@ -496,44 +531,6 @@ private:
         bool initialized = false;
     };
 
-    void refresh_dns_cache() {
-        if (!dns_cache_fn_) return;
-        const int64_t now = steady_ms();
-        PDNS_CACHE_ENTRY head = nullptr;
-        if (!dns_cache_fn_(&head) || !head) return;
-
-        PDNS_CACHE_ENTRY cur = head;
-        while (cur) {
-            if (cur->pszName && (cur->wType == DNS_TYPE_A || cur->wType == DNS_TYPE_AAAA || cur->wType == DNS_TYPE_CNAME)) {
-                const std::string domain = to_lower(to_utf8(cur->pszName));
-                if (is_ai_prompt_domain(domain)) {
-                    auto it = last_dns_query_.find(domain + ":" + std::to_string(cur->wType));
-                    if (it == last_dns_query_.end() || (now - it->second) > 15000) {
-                        last_dns_query_[domain + ":" + std::to_string(cur->wType)] = now;
-                        PDNS_RECORDW rec = nullptr;
-                        if (DnsQuery_W(cur->pszName, cur->wType, DNS_QUERY_STANDARD, nullptr,
-                                       reinterpret_cast<PDNS_RECORD*>(&rec), nullptr) == 0 && rec) {
-                            std::lock_guard lk(dns_mu_);
-                            for (PDNS_RECORDW r = rec; r; r = r->pNext) {
-                                if (r->wType == DNS_TYPE_A) {
-                                    ip_to_domains_[ipv4_str(r->Data.A.IpAddress)].insert(domain);
-                                } else if (r->wType == DNS_TYPE_AAAA) {
-                                    ip_to_domains_[ipv6_str(r->Data.AAAA.Ip6Address.IP6Byte)].insert(domain);
-                                }
-                            }
-                            DnsRecordListFree(reinterpret_cast<PDNS_RECORD>(rec), DnsFreeRecordList);
-                        }
-                    }
-                }
-            }
-            PDNS_CACHE_ENTRY next = cur->pNext;
-            LocalFree(cur->pszName);
-            LocalFree(cur);
-            cur = next;
-        }
-        if (last_dns_query_.size() > 2048) last_dns_query_.clear();
-    }
-
     std::string find_primary_ipv4() {
         for (const auto& a : adapters()) {
             if (!a.up || !a.is_default_route) continue;
@@ -544,19 +541,6 @@ private:
             }
         }
         return {};
-    }
-
-    bool has_sni_socket() {
-        std::lock_guard lk(sni_sock_mu_);
-        return sni_sock_ != INVALID_SOCKET;
-    }
-
-    void close_sni_socket() {
-        std::lock_guard lk(sni_sock_mu_);
-        if (sni_sock_ != INVALID_SOCKET) {
-            closesocket(sni_sock_);
-            sni_sock_ = INVALID_SOCKET;
-        }
     }
 
     SOCKET open_sni_socket(const std::string& bind_ip) {
@@ -580,69 +564,70 @@ private:
                 return INVALID_SOCKET;
             }
         }
-        DWORD tv = 500;
+        DWORD tv = 200;
         setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
-        std::lock_guard lk(sni_sock_mu_);
-        if (sni_stop_) {
-            closesocket(s);
-            return INVALID_SOCKET;
-        }
-        sni_sock_ = s;
         return s;
     }
 
     void start_sni_sniffer() {
-        sni_stop_ = false;
+        sni_stop_.store(false);
         sni_thread_ = std::thread([this] {
             std::vector<uint8_t> buf(65535);
             std::string bound_ip;
+            SOCKET sock = INVALID_SOCKET;
             int64_t last_ip_check_ms = 0;
+            auto close_local = [&] {
+                if (sock != INVALID_SOCKET) {
+                    closesocket(sock);
+                    sock = INVALID_SOCKET;
+                }
+            };
 
-            while (!sni_stop_) {
+            while (!sni_stop_.load()) {
                 const int64_t now = steady_ms();
-                if (bound_ip.empty() || now - last_ip_check_ms >= 5000) {
+                if (sock == INVALID_SOCKET || now - last_ip_check_ms >= 5000) {
                     last_ip_check_ms = now;
                     const std::string cur_ip = find_primary_ipv4();
-                    if (cur_ip != bound_ip || !has_sni_socket()) {
-                        close_sni_socket();
+                    if (cur_ip != bound_ip || sock == INVALID_SOCKET) {
+                        close_local();
                         bound_ip.clear();
-                        if (!cur_ip.empty() && open_sni_socket(cur_ip) != INVALID_SOCKET) {
-                            bound_ip = cur_ip;
+                        if (!cur_ip.empty()) {
+                            sock = open_sni_socket(cur_ip);
+                            if (sock != INVALID_SOCKET) bound_ip = cur_ip;
                         }
                     }
                 }
-                if (bound_ip.empty()) {
-                    for (int k = 0; k < 10 && !sni_stop_; ++k) Sleep(200);
+                if (sock == INVALID_SOCKET) {
+                    if (sni_stop_ev_) WaitForSingleObject(sni_stop_ev_, 2000);
+                    else Sleep(200);
                     continue;
                 }
 
-                SOCKET s = INVALID_SOCKET;
-                {
-                    std::lock_guard lk(sni_sock_mu_);
-                    s = sni_sock_;
-                }
-                if (s == INVALID_SOCKET) continue;
-
-                int n = recv(s, reinterpret_cast<char*>(buf.data()), int(buf.size()), 0);
+                int n = recv(sock, reinterpret_cast<char*>(buf.data()), int(buf.size()), 0);
                 if (n < 60) continue;
+                if ((buf[0] >> 4) != 4) continue;  // IPv4 only
                 size_t ihl = (buf[0] & 0x0F) * 4;
-                if (buf[9] != IPPROTO_TCP || ihl + 20 > size_t(n)) continue;
+                if (ihl < 20 || buf[9] != IPPROTO_TCP || ihl + 20 > size_t(n)) continue;
+                uint16_t src_port = (uint16_t(buf[ihl]) << 8) | buf[ihl + 1];
                 uint16_t dst_port = (uint16_t(buf[ihl + 2]) << 8) | buf[ihl + 3];
                 if (dst_port != 443) continue;
                 size_t tcp_hdr_len = ((buf[ihl + 12] >> 4) & 0x0F) * 4;
+                if (tcp_hdr_len < 20) continue;
                 size_t offset = ihl + tcp_hdr_len;
                 if (offset + 43 >= size_t(n)) continue;
 
                 std::string sni = parse_tls_sni(buf.data() + offset, size_t(n) - offset);
-                if (!sni.empty() && is_ai_prompt_domain(sni)) {
+                if (!sni.empty()) {
+                    sni = to_lower(sni);
                     DWORD dst_ip_raw = 0;
                     std::memcpy(&dst_ip_raw, buf.data() + 16, 4);
-                    std::string dst_ip = ipv4_str(dst_ip_raw);
-                    std::lock_guard lk(dns_mu_);
-                    ip_to_domains_[dst_ip].insert(sni);
+                    const std::string key = SniFlowTable::make_key(src_port, ipv4_str(dst_ip_raw), dst_port);
+                    const bool is_ai = is_ai_prompt_domain(sni);
+                    std::lock_guard lk(sni_mu_);
+                    sni_flows_.observe(key, sni, is_ai, steady_ms());
                 }
             }
-            close_sni_socket();
+            close_local();
         });
     }
 
@@ -658,18 +643,14 @@ private:
     std::function<void()> cb_;
     HANDLE iface_handle_ = nullptr;
     HANDLE route_handle_ = nullptr;
-    HMODULE dns_lib_ = nullptr;
-    DnsGetCacheDataTableFn dns_cache_fn_ = nullptr;
     mutable std::mutex domains_mu_;
     std::vector<std::string> ai_domains_;
     WebHints hints_;  // guarded by domains_mu_
-    std::mutex dns_mu_;
-    std::map<std::string, std::set<std::string>> ip_to_domains_;
-    std::map<std::string, int64_t> last_dns_query_;
+    std::mutex sni_mu_;
+    SniFlowTable sni_flows_;
     std::map<std::string, ConnCounter> conn_bytes_;
     std::atomic<bool> sni_stop_{false};
-    std::mutex sni_sock_mu_;
-    SOCKET sni_sock_ = INVALID_SOCKET;
+    HANDLE sni_stop_ev_ = nullptr;
     std::thread sni_thread_;
 };
 

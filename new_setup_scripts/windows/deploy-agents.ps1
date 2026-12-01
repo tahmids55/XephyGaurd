@@ -1,6 +1,8 @@
 # ==============================================================================
 # XephyGuard Lab Mass Deployment Script (Windows Student PCs via WinRM)
 # Auto-discovers student PCs on the network and installs the Agent in parallel.
+# Prerequisites on target student PCs: WinRM enabled and allowed through the
+# Windows Firewall (`winrm quickconfig` / `Enable-PSRemoting -Force`, or via GPO).
 # ==============================================================================
 
 [CmdletBinding()]
@@ -10,6 +12,7 @@ param(
     [string]$TeacherIP = "",
     [string]$SetupFile = "",
     [string]$SetupUrl = "",
+    [string]$EnrollToken = "",
     [int]$HttpsPort = 443
 )
 
@@ -112,15 +115,29 @@ $caB64 = ((Get-Content $caPath -Raw) -replace '-----.*?-----|\r|\n', '').Trim()
 $httpsBase = if ($HttpsPort -eq 443) { "https://$TeacherIP" } else { "https://${TeacherIP}:$HttpsPort" }
 
 $KEY = ""
-try {
-    $phpExe = Find-XephyPhp -RepoRoot $RepoRoot
-    if ($phpExe) {
-        $KEY = (& $phpExe "$ServerDir\artisan" xephyguard:enroll-key 2>$null).Trim()
-    }
-} catch {}
+if (-not $EnrollToken) {
+    try {
+        $phpExe = Find-XephyPhp -RepoRoot $RepoRoot
+        if ($phpExe) {
+            $KEY = (& $phpExe "$ServerDir\artisan" xephyguard:enroll-key 2>$null).Trim()
+        }
+    } catch {}
 
-if (-not $KEY) {
-    $KEY = Read-Host "Enter Lab Enrollment Key (from Downloads page)"
+    if (-not $KEY) {
+        $KEY = Read-Host "Enter Lab Enrollment Key (from Downloads page)"
+    }
+}
+
+foreach ($pair in @(
+    @{ Name = "TeacherIP";   Value = $TeacherIP },
+    @{ Name = "CAFP";        Value = $CAFP },
+    @{ Name = "EnrollKey";   Value = $KEY },
+    @{ Name = "EnrollToken"; Value = $EnrollToken }
+)) {
+    if ($pair.Value -and $pair.Value -match '["''`\\\r\n]') {
+        Write-Error "Invalid character (quote, backslash, or newline) in $($pair.Name)."
+        exit 2
+    }
 }
 
 $resolvedSetupUrl = $SetupUrl
@@ -164,7 +181,18 @@ $Cred = Get-Credential
 Write-Host "`n[*] Deploying XephyGuard Agent to $($Targets.Count) PC(s)..." -ForegroundColor Cyan
 
 $scriptBlock = {
-    param($serverIp, $key, $cafp, $setupUrl, $caB64, $tlsSource)
+    param($serverIp, $key, $enrollToken, $cafp, $setupUrl, $caB64, $tlsSource)
+
+    foreach ($pair in @(
+        @{ Name = "CCC";         Value = $serverIp },
+        @{ Name = "CAFP";        Value = $cafp },
+        @{ Name = "ENROLLKEY";   Value = $key },
+        @{ Name = "ENROLLTOKEN"; Value = $enrollToken }
+    )) {
+        if ($pair.Value -and $pair.Value -match '["''`\\\r\n]') {
+            throw "Invalid character in installer argument $($pair.Name)"
+        }
+    }
 
     # Same check as on the teacher PC: the CCC certificate must chain to the lab CA (Enable-XephyLabCaTls).
     if (-not ('XephyLabCaTls' -as [type])) { Add-Type -TypeDefinition $tlsSource }
@@ -172,9 +200,16 @@ $scriptBlock = {
 
     $tempExe = Join-Path $env:TEMP "XephyGuard-Setup.exe"
     Invoke-WebRequest -Uri $setupUrl -OutFile $tempExe -UseBasicParsing
+    Unblock-File -LiteralPath $tempExe -ErrorAction SilentlyContinue
 
-    $installArgs = "/S /ENROLLKEY=$key /CCC=$serverIp"
-    if ($cafp) { $installArgs += " /CAFP=$cafp" }
+    # NSIS GetOptions expects /NAME="value" (switch unquoted, value quoted) so spaces/slashes cannot split args (BUG-44).
+    $argParts = [System.Collections.Generic.List[string]]::new()
+    $argParts.Add('/S')
+    if ($enrollToken) { $argParts.Add('/ENROLLTOKEN="' + $enrollToken + '"') }
+    elseif ($key)     { $argParts.Add('/ENROLLKEY="' + $key + '"') }
+    $argParts.Add('/CCC="' + $serverIp + '"')
+    if ($cafp)        { $argParts.Add('/CAFP="' + $cafp + '"') }
+    $installArgs = $argParts -join ' '
     $p = Start-Process -FilePath $tempExe -ArgumentList $installArgs -Wait -PassThru
 
     Remove-Item $tempExe -Force -ErrorAction SilentlyContinue
@@ -196,7 +231,7 @@ try {
     }
 } catch {}
 
-$results = Invoke-Command -ComputerName $Targets -Credential $Cred -ScriptBlock $scriptBlock -ArgumentList $TeacherIP, $KEY, $CAFP, $resolvedSetupUrl, $caB64, $XephyLabCaTlsSource -ErrorVariable failedRemotes -ErrorAction SilentlyContinue
+$results = Invoke-Command -ComputerName $Targets -Credential $Cred -ScriptBlock $scriptBlock -ArgumentList $TeacherIP, $KEY, $EnrollToken, $CAFP, $resolvedSetupUrl, $caB64, $XephyLabCaTlsSource -ErrorVariable failedRemotes -ErrorAction SilentlyContinue
 
 Write-Host "`n==================== DEPLOYMENT SUMMARY ====================" -ForegroundColor Cyan
 foreach ($r in $results) {

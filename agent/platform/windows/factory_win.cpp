@@ -17,6 +17,7 @@ std::unique_ptr<ServicePlatform> make_service_platform(const Config& cfg) {
     p->helper_launcher = win::make_helper_launcher(cfg.helper_path);
     p->ipc = win::make_ipc_server(cfg.helper_path);
     p->trust = win::make_trust_store();
+    p->upgrader = win::make_agent_upgrader();
     return p;
 }
 

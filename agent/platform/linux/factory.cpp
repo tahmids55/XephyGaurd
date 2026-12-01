@@ -21,6 +21,7 @@ std::unique_ptr<ServicePlatform> make_service_platform(const Config& cfg) {
     p->helper_launcher = lnx::make_helper_launcher();
     p->ipc = lnx::make_ipc_server(cfg.helper_path);
     p->trust = lnx::make_trust_store();
+    p->upgrader = lnx::make_agent_upgrader();
     return p;
 }
 

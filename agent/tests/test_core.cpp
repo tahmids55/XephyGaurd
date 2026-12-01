@@ -1,8 +1,12 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <sqlite3.h>
+#include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <thread>
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -14,6 +18,7 @@
 #include "xg/isolation.hpp"
 #include "xg/json_read.hpp"
 #include "xg/keystats.hpp"
+#include "xg/log.hpp"
 #include "xg/paste.hpp"
 #include "xg/policy.hpp"
 #include "xg/process_tracker.hpp"
@@ -662,4 +667,257 @@ TEST_CASE("clipboard manager re-owning the last copy is not a new copy") {
     pi.source_app = "gpaste-daemon";
     pi.chars = 121;                                      // different content
     CHECK_FALSE(is_clipboard_reown(pi, last, 10'300));
+}
+
+TEST_CASE("EventQueue handles busy lock, corrupted seq_high_water, NULL text, WAL checkpoint, and open error (BUG-30)") {
+    const fs::path dir = fs::temp_directory_path() / ("xg-eq30-" + random_hex(4));
+    fs::create_directories(dir);
+    const std::string db_path = (dir / "queue.db").string();
+
+    // 1. Seed a DB with events, corrupted seq_high_water, and a table allowing NULL text to test null safety.
+    {
+        sqlite3* raw = nullptr;
+        REQUIRE(sqlite3_open(db_path.c_str(), &raw) == SQLITE_OK);
+        REQUIRE(sqlite3_exec(raw, "CREATE TABLE events(seq INTEGER PRIMARY KEY, ts INTEGER, type TEXT, data TEXT)",
+                             nullptr, nullptr, nullptr) == SQLITE_OK);
+        REQUIRE(sqlite3_exec(raw, "CREATE TABLE kv(k TEXT PRIMARY KEY, v TEXT)", nullptr, nullptr, nullptr) ==
+                SQLITE_OK);
+        REQUIRE(sqlite3_exec(raw, "INSERT INTO events(seq,ts,type,data) VALUES(5, 1000, NULL, NULL)", nullptr, nullptr,
+                             nullptr) == SQLITE_OK);
+        REQUIRE(sqlite3_exec(raw, "INSERT INTO kv(k,v) VALUES('seq_high_water','not-a-number')", nullptr, nullptr,
+                             nullptr) == SQLITE_OK);
+        REQUIRE(sqlite3_exec(raw, "INSERT INTO kv(k,v) VALUES('null_val', NULL)", nullptr, nullptr, nullptr) ==
+                SQLITE_OK);
+        sqlite3_close(raw);
+    }
+
+    // Reopening must not throw on corrupted seq_high_water, must resume at MAX(seq)+1, and handle NULL columns safely.
+    {
+        EventQueue q(db_path);
+        REQUIRE(q.ok());
+        CHECK(q.last_seq() == 5);
+        auto rows = q.peek(10);
+        REQUIRE(rows.size() == 1);
+        CHECK(rows[0].seq == 5);
+        CHECK(rows[0].type.empty());
+        CHECK(rows[0].data.is_object());
+        CHECK_FALSE(q.kv_get("null_val").has_value());
+
+        // 2. Concurrent write lock held for 120 ms must be waited out by sqlite3_busy_timeout(5000).
+        sqlite3* locker = nullptr;
+        REQUIRE(sqlite3_open(db_path.c_str(), &locker) == SQLITE_OK);
+        REQUIRE(sqlite3_exec(locker, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) == SQLITE_OK);
+        std::thread unlocker([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(120));
+            sqlite3_exec(locker, "COMMIT", nullptr, nullptr, nullptr);
+            sqlite3_close(locker);
+        });
+        const int64_t seq = q.push("test.busy", {{"ok", true}}, 2000);
+        unlocker.join();
+        CHECK(seq == 6);
+
+        // 3. Ack + WAL checkpoint truncates queue.db-wal cleanly.
+        q.ack(6);
+        CHECK(q.checkpoint());
+        const fs::path wal = db_path + "-wal";
+        if (fs::exists(wal)) CHECK(fs::file_size(wal) == 0);
+    }
+
+    // 4. Unopenable path (directory path used as DB file) reports ok() == false cleanly without crashing.
+    {
+        EventQueue bad(dir.string());
+        CHECK_FALSE(bad.ok());
+        CHECK(bad.push("x", {{"a", 1}}, 1) == 0);
+        CHECK(bad.peek(5).empty());
+        CHECK(bad.size() == 0);
+    }
+
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
+TEST_CASE("Policy::default_for kill_exempt protects critical Windows system executables (BUG-33)") {
+    const Policy p = Policy::default_for(Mode::test);
+    for (const char* name : {"svchost", "sihost", "taskhostw", "conhost", "ctfmon", "fontdrvhost",
+                             "csrss", "lsass", "winlogon", "explorer", "xephyguard-agent", "xephyguard-helper"}) {
+        CHECK(p.kill_exempt.contains(name));
+    }
+}
+
+TEST_CASE("scan_artifacts deduplicates canonical paths, skips step-1 junctions/symlinks, and gates Windows drives (BUG-35)") {
+    CHECK(is_windows_drive_root("D:\\"));
+    CHECK(is_windows_drive_root("E:/"));
+    CHECK(is_windows_drive_root("f:"));
+    CHECK_FALSE(is_windows_drive_root("C:\\Users\\student"));
+    CHECK_FALSE(is_windows_drive_root("/mnt"));
+    CHECK_FALSE(is_windows_drive_root(""));
+
+    const fs::path base = fs::temp_directory_path() / ("xg-art35-" + random_hex(4));
+    const fs::path home = base / "home";
+    const fs::path target_outside = base / "outside";
+    fs::create_directories(home / ".ollama/models");
+    fs::create_directories(home / "work");
+    fs::create_directories(target_outside);
+    write_file_atomic((home / ".ollama/models/blob1").string(), "12345");
+    write_file_atomic((home / "work/local.gguf").string(), "weights");
+    write_file_atomic((target_outside / "huge.bin").string(), std::string(4096, 'z'));
+
+    // Try creating a nested junction/symlink inside the model store AND a junction/symlink as a store root.
+    const fs::path nested_link = home / ".ollama/models/escape_link";
+    const fs::path root_link = home / ".lmstudio/models";
+    fs::create_directories(home / ".lmstudio");
+    bool links_created = false;
+#ifdef _WIN32
+    {
+        const std::string c1 = "cmd /c mklink /J \"" + nested_link.string() + "\" \"" + target_outside.string() + "\" >nul 2>&1";
+        const std::string c2 = "cmd /c mklink /J \"" + root_link.string() + "\" \"" + target_outside.string() + "\" >nul 2>&1";
+        links_created = (std::system(c1.c_str()) == 0) && (std::system(c2.c_str()) == 0);
+    }
+#else
+    {
+        std::error_code ec1, ec2;
+        fs::create_directory_symlink(target_outside, nested_link, ec1);
+        fs::create_directory_symlink(target_outside, root_link, ec2);
+        links_created = !ec1 && !ec2;
+    }
+#endif
+
+    json sig = test::sample_signatures();
+    sig["artifacts"]["rules"].push_back(
+        {{"id", "store.ollama"},
+         {"severity", "high"},
+         {"dirs", {"~/.ollama/models", "%USERPROFILE%\\.ollama\\models", "~/.ollama/./models/"}}});
+    sig["artifacts"]["rules"].push_back(
+        {{"id", "store.lmstudio"}, {"severity", "high"}, {"dirs", {"~/.lmstudio/models"}}});
+    sig["artifacts"]["scan"] = {
+        {"roots", {"~", "%USERPROFILE%", "D:\\", "E:\\", "F:\\"}},
+        {"max_depth", 4},
+        {"max_files", 200},
+        {"skip_dirs", json::array()},
+    };
+
+    std::vector<std::string> queried_drives;
+    RuleEngine re(SignatureSet::from_json(sig));
+    std::atomic<bool> stop{false};
+    const auto res = scan_artifacts(re, {home.string()}, stop, [&](const std::string& drv) {
+        queried_drives.push_back(drv);
+        return false;  // simulate fixed partitions
+    });
+
+    // D:\, E:\, F:\ were checked via the removability predicate and skipped.
+    CHECK(queried_drives == std::vector<std::string>{"D:\\", "E:\\", "F:\\"});
+
+    int ollama_hits = 0, lmstudio_hits = 0, gguf_hits = 0;
+    uint64_t ollama_bytes = 0;
+    for (const auto& a : res.found) {
+        if (a.rule_id == "store.ollama") {
+            ++ollama_hits;
+            ollama_bytes = a.size_bytes;
+        }
+        if (a.rule_id == "store.lmstudio") ++lmstudio_hits;
+        if (a.rule_id == "file.gguf") ++gguf_hits;
+    }
+    // Canonical dedup across "~" and "%USERPROFILE%" produces exactly one store hit and one gguf hit.
+    CHECK(ollama_hits == 1);
+    CHECK(gguf_hits == 1);
+    if (links_created) {
+        // Junction/symlink root was skipped completely, and nested junction/symlink was not followed into target_outside.
+        CHECK(lmstudio_hits == 0);
+        CHECK(ollama_bytes == 5);
+    }
+
+#ifdef _WIN32
+    // Default Windows GetDriveTypeW must skip fixed system drive C:\ cleanly with zero files visited.
+    json fixed_sig = test::sample_signatures();
+    fixed_sig["artifacts"]["rules"] = json::array();
+    fixed_sig["artifacts"]["scan"] = {{"roots", {"C:\\"}}, {"max_depth", 2}, {"max_files", 10}, {"skip_dirs", json::array()}};
+    RuleEngine fixed_re(SignatureSet::from_json(fixed_sig));
+    const auto fixed_res = scan_artifacts(fixed_re, {}, stop);
+    CHECK(fixed_res.files_visited == 0);
+    CHECK_FALSE(fixed_res.truncated);
+#endif
+
+    std::error_code ec;
+    fs::remove(nested_link, ec);
+    fs::remove(root_link, ec);
+    fs::remove_all(base, ec);
+}
+
+TEST_CASE("KeyStatsAggregator uses monotonic steady timestamps for IKI and includes paste_chords in the same window (BUG-29)") {
+    KeyStatsAggregator agg(5);
+    // Steady clock advances monotonically while wall clock jumps backwards mid-window (NTP step).
+    const int64_t s0 = 100'000;
+    const int64_t wall_initial = 1'700'000'000'000LL;
+    for (int i = 0; i < 10; ++i) {
+        const int64_t wall = (i < 5) ? (wall_initial + i * 100) : (wall_initial - 3'600'000 + i * 100);
+        agg.on_key(s0 + i * 100, i == 3, wall);
+    }
+    agg.on_paste_chord(s0 + 1200, wall_initial - 3'600'000);
+    agg.on_paste_chord(s0 + 2200, wall_initial - 3'600'000);
+
+    CHECK_FALSE(agg.flush(s0 + 4000, false, wall_initial));
+    const auto w = agg.flush(s0 + 6000, false, wall_initial);
+    REQUIRE(w);
+    CHECK(w->keys == 10);
+    CHECK(w->backspaces == 1);
+    CHECK(w->paste_chords == 2);
+    CHECK(w->iki_mean_ms == Catch::Approx(100.0));
+    CHECK(w->bursts == 1);
+    CHECK(w->window_start_ms == wall_initial);  // wall clock start preserved
+    const json j = w->to_json();
+    CHECK(j["paste_chords"] == 2);
+    CHECK(keystats_from_helper(j)["paste_chords"] == 2);
+
+    // Paste-chord-only window still flushes with keys=0, paste_chords=1 (no separate service row needed).
+    agg.on_paste_chord(s0 + 10'500, wall_initial + 10'500);
+    const auto w2 = agg.flush(s0 + 16'000, false, wall_initial + 16'000);
+    REQUIRE(w2);
+    CHECK(w2->keys == 0);
+    CHECK(w2->paste_chords == 1);
+}
+
+TEST_CASE("isolation::blocked_ipv6_ranges carves public IPv6 CCC addresses out of 2000::/3 (BUG-31)") {
+    CHECK(isolation::blocked_ipv6_ranges({}) == std::vector<std::string>{"2000::/3"});
+    CHECK(isolation::blocked_ipv6_ranges({"192.168.1.10", "fe80::1", "fd00::1", "::1"}) ==
+          std::vector<std::string>{"2000::/3"});
+
+    const auto carved = isolation::blocked_ipv6_ranges({"2001:db8::10"});
+    REQUIRE(carved.size() == 2);
+    CHECK(carved[0] == "2000::-2001:db8::f");
+    CHECK(carved[1] == "2001:db8::11-3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff");
+
+    // Edge of global unicast space (2000::) produces a single remaining range.
+    const auto edge = isolation::blocked_ipv6_ranges({"2000::"});
+    REQUIRE(edge.size() == 1);
+    CHECK(edge[0] == "2000::1-3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff");
+}
+
+TEST_CASE("log rotation backs off after a failed rename instead of thrashing every write (BUG-41)") {
+    const fs::path dir = fs::temp_directory_path() / ("xg-log41-" + random_hex(4));
+    fs::create_directories(dir);
+    const fs::path log_file = dir / "agent.log";
+    const fs::path blocker_dir = dir / "agent.log.1";
+    // Making agent.log.1 a non-empty directory forces filesystem::rename(file, dir) to fail on Windows & POSIX.
+    fs::create_directories(blocker_dir);
+    write_file_atomic((blocker_dir / "keep").string(), "x");
+
+    log::set_rotation_for_tests(64, 150);
+    log::init(log_file.string(), log::Level::info, false);
+
+    // 20 lines well past 64 bytes: only ONE rename attempt occurs during the 150 ms backoff window.
+    for (int i = 0; i < 20; ++i) log::info("line {}", std::string(40, 'a'));
+    CHECK(log::rotate_attempts_for_tests() == 1);
+
+    // Clear the blocker, wait past backoff, write one more line -> rotation succeeds cleanly.
+    std::error_code ec;
+    fs::remove_all(blocker_dir, ec);
+    std::this_thread::sleep_for(std::chrono::milliseconds(180));
+    log::info("trigger rotation {}", std::string(40, 'b'));
+    CHECK(log::rotate_attempts_for_tests() == 2);
+    CHECK(fs::is_regular_file(blocker_dir, ec));
+
+    // Restore default logger settings before removing temp files.
+    log::init("", log::Level::info, true);
+    log::set_rotation_for_tests(0, 0);
+    fs::remove_all(dir, ec);
 }
