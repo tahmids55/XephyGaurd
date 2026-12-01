@@ -108,6 +108,21 @@ def test_blocked_attempts_go_to_the_user_active_on_the_pc(lab, db):
     assert f.loc["cy", "blocked_attempts"] == 2
 
 
+def test_allowlist_refusals_are_not_blocked_attempts(lab, db):
+    """F135 Step 9: hosts refused only by an allowlist (incl. the PC's background traffic) never add to the score;
+    blocklist hits (any other category, or none) still do."""
+    lab.session(21, "test")
+    pc = lab.pc(21, "L1")
+    lab.typing(21, pc, "dee", 1, 30)
+    for m in (2, 3, 4, 5, 6):
+        lab.blocked(21, pc, m, host=f"telemetry{m}.example", category="allowlist")
+    lab.blocked(21, pc, 7)                                  # chatgpt.com, category ai
+    lab.blocked(21, pc, 8, host="vpn.example", category=None)
+    lab.db.conn.commit()
+    f = compute(load_session(db, 21)).set_index("user")
+    assert f.loc["dee", "blocked_attempts"] == 2
+
+
 def test_unused_columns_are_neither_loaded_nor_computed(lab, db):
     honest_and_suspicious(lab)
     sd = load_session(db, 10)

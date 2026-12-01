@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Http\Controllers\Web\AdminController;
 use App\Http\Controllers\Web\AlertController;
+use App\Http\Controllers\Web\AllowlistController;
 use App\Http\Controllers\Web\AuthController;
 use App\Http\Controllers\Web\DashboardController;
 use App\Http\Controllers\Web\EnrollmentController;
@@ -193,6 +194,17 @@ Route::group([], function () {
             Route::post('/rules/{rule}/toggle', [SignatureController::class, 'toggleRule'])->name('rules.toggle');
             Route::post('/signatures/publish', [SignatureController::class, 'publish'])->name('signatures.publish');
             Route::post('/signatures/{version}/activate', [SignatureController::class, 'activate'])->name('signatures.activate');
+
+            // allowlist templates (F135, docs/plan/allowlist.md Steps 2-4); in the state document, not enforced by the proxy yet
+            Route::get('/allowlists', [AllowlistController::class, 'index'])->name('allowlists.index');
+            Route::post('/allowlists', [AllowlistController::class, 'store'])->name('allowlists.store');
+            Route::get('/allowlists/{template:slug}', [AllowlistController::class, 'show'])->name('allowlists.show');
+            Route::post('/allowlists/{template:slug}', [AllowlistController::class, 'update'])->name('allowlists.update');
+            Route::delete('/allowlists/{template:slug}', [AllowlistController::class, 'destroy'])->name('allowlists.destroy');
+            Route::post('/allowlists/{template:slug}/entries', [AllowlistController::class, 'addEntry'])->name('allowlists.add');
+            Route::post('/allowlists/{template:slug}/import', [AllowlistController::class, 'import'])->name('allowlists.import');
+            Route::post('/allowlist-entries/{entry}/toggle', [AllowlistController::class, 'toggleEntry'])->whereNumber('entry')->name('allowlists.toggle');
+            Route::delete('/allowlist-entries/{entry}', [AllowlistController::class, 'deleteEntry'])->whereNumber('entry')->name('allowlists.delete');
 
             Route::post('/enroll/rotate-key', [EnrollmentController::class, 'rotateKey'])->name('enroll.rotate');
             Route::post('/pcs/{pc}/retire', [EnrollmentController::class, 'retire'])->name('pcs.retire');

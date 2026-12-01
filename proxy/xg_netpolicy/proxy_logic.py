@@ -22,6 +22,18 @@ from typing import Any
 from .domains import DomainSet, InspectHosts, PathRules, never_inspect
 from .state import GROUPS, State
 
+# Groups whose PCs get selective inspection, path rules and the udm14 rewrite, and (RESTRICTED_NO_SNI)
+# have TLS without SNI refused. allowlist PCs (F135) get what Test PCs get, and on top of it (allowlist
+# Step 7) every host that is not on their allowed set is refused (PolicyCache.allowlist_refusal).
+RESTRICTED = ("test", "block_ai", "allowlist")
+RESTRICTED_NO_SNI = ("test", "allowlist")
+# TlsDecision.category of a host refused only because it is not on the PC's allowlist (F135). The hooks
+# ship it as a `blocked` event with this category, the host and the layer, never a path (owner 2026-12-01,
+# option (c) of the allowlist plan's Step 7 note, built in Step 9): only for a PC in a session, at most
+# once per (PC, host) per ALLOWLIST_DEDUP_S and ALLOWLIST_MAX_PER_MIN per PC (EventShipper.should_emit_refused).
+# An allowlist refuses far more hosts than a blocklist, incl. the PC's background traffic (ETHICS.md).
+ALLOWLIST_REFUSED = "allowlist"
+
 log = logging.getLogger("xg-proxy")
 
 # AI-endpoint signatures (I-PROXY-21). They live in data/network/proxy.yaml (google_search_hosts,
@@ -103,6 +115,21 @@ def upstream_refusal(addresses: list[str], port: int, own: set[IPAddr] | frozens
 
 
 UPSTREAM_PORTS = frozenset({80, 443})
+
+
+def _host_name(host: str | None) -> str:
+    """A host as the allowlist compares it: lower case, no brackets, zone id or trailing dot."""
+    return (host or "").strip().strip("[]").split("%", 1)[0].rstrip(".").lower()
+
+
+def _ip_literal(h: str) -> IPAddr | None:
+    try:
+        ip = ipaddress.ip_address(h)
+    except ValueError:
+        return None
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        return ip.ipv4_mapped
+    return ip
 
 
 def refused_destination(host: str, port: int, own_ips: tuple[str, ...] = ()) -> str | None:
@@ -319,13 +346,16 @@ class PolicyCache:
         if group == "isolated":
             return TlsDecision("block", "isolated", sni, "PC is isolated")
         if not sni:
-            if group == "test":
+            if group in RESTRICTED_NO_SNI:
                 return TlsDecision("block", "no_sni", None, "TLS without SNI is not allowed in Test mode")
             return TlsDecision("pass")
         hit = self.blocked(group).matches(sni)
         if hit:
             return TlsDecision("block", self.state.category_of(hit), hit, "domain blocklist")
-        restricted = group in ("test", "block_ai")
+        # after the blocklist (a blocked host keeps its category and event), before any inspection
+        if refused := self.allowlist_refusal(client_ip, sni):
+            return refused
+        restricted = group in RESTRICTED
         if (
             restricted or (self.wants_google_rewrite(client_ip) and self.search_ai.is_search_host(sni))
         ) and self._inspect.matches(sni):
@@ -349,7 +379,62 @@ class PolicyCache:
             return TlsDecision("block", self.state.category_of(hit), hit, "domain blocklist")
         if m := self.state.path_rule_match(group, host, path):
             return TlsDecision("block", m[1], m[0], "path rule")  # category of the matched rule (I-PROXY-24)
+        if refused := self.allowlist_refusal(client_ip, host):
+            return refused
         return TlsDecision("pass")
+
+    # -- allowlist mode (F135, allowlist Step 7) -------------------------------------------------
+    # Only the host names are checked (SNI, Host header, CONNECT authority): no new decryption. An
+    # allowed host keeps exactly the inspection a Test PC gets (decide_tls); one that is not allowed is
+    # refused before any. The upstream of an allowlist PC is always the checked name, resolved by the
+    # CCC (allowlist_upstream): never the address the client chose, so an allowed SNI sent to another
+    # server (hosts file, curl --resolve, a CONNECT to an IP) reaches the allowed host or nothing.
+
+    def allowlist_refusal(self, client_ip: str | None, host: str | None) -> TlsDecision | None:
+        """For an allowlist PC: a block when `host` is neither on its allowed set (subdomains match)
+        nor one of the CCC's own addresses; None when it may go on to the other checks, and for every
+        PC that is not an allowlist PC. An empty set (fail closed) allows only the CCC. Blocklisted
+        hosts are refused before this (decide_tls / decide_http), with their category."""
+        allowed = self.state.allowlist_for(client_ip)
+        if allowed is None:
+            return None
+        h = _host_name(host)
+        if not h:
+            return TlsDecision("block", ALLOWLIST_REFUSED, None, "no host name; this PC may reach only its allowlist")
+        ip = _ip_literal(h)
+        if ip is not None:
+            if ip in self.own_addresses():
+                return None
+            return TlsDecision("block", ALLOWLIST_REFUSED, None, "IP address; this PC may reach only its allowlist")
+        if allowed.matches(h):
+            return None
+        return TlsDecision("block", ALLOWLIST_REFUSED, None, "not on this PC's allowlist")
+
+    def decide_connect(self, client_ip: str | None, host: str | None) -> TlsDecision:
+        """The authority of a CONNECT (regular proxy mode, the proxy_only PAC path). Refused only for an
+        allowlist PC whose list does not hold it; every other PC, and a blocklisted host (refused at the
+        ClientHello or request with its category), is decided later exactly as before."""
+        self.reload()
+        if self.state.allowlist_for(client_ip) is None or self.blocked("allowlist").matches(_host_name(host)):
+            return TlsDecision("pass")
+        return self.allowlist_refusal(client_ip, host) or TlsDecision("pass")
+
+    def allowlist_upstream(self, client_ip: str | None, sni: str | None,
+                           address_host: str | None) -> tuple[str | None, str | None]:
+        """(name to connect to, refusal) for the upstream connection of an allowlist PC; (None, None)
+        for every other PC (unchanged). The name is the TLS SNI when there is one (what decide_tls
+        checked), else the address the proxy was asked for (a CONNECT authority, or the Host a request
+        was rebound to); an IP literal there (a raw non-TLS connection in transparent mode) is refused
+        unless it is the CCC. The caller resolves the name itself, so the client's own idea of the
+        address is never used."""
+        if self.state.allowlist_for(client_ip) is None:
+            return None, None
+        name = _host_name(sni) or _host_name(address_host)
+        if self.blocked("allowlist").matches(name):
+            return None, "domain blocklist"
+        if refused := self.allowlist_refusal(client_ip, name):
+            return None, refused.reason
+        return name, None
 
     def recheck_live(self, live: dict[str, tuple[str | None, str | None, str]]) -> list[str]:
         """Ids of live TLS connections ({id: (client_ip, sni, action at ClientHello)}) whose decision
@@ -368,6 +453,12 @@ class PolicyCache:
         session (I-PROXY-10, ETHICS.md "Visited hosts/paths of allowed sites")."""
         return bool(self.state.log_urls.get("enabled")) and self.state.in_session(client_ip)
 
+    def records_refused(self, client_ip: str | None) -> bool:
+        """Allowlist refusals (category `allowlist`) are shipped only for a PC in a running session
+        (ETHICS.md "Blocked website attempts"); unlike `allowed` they do not need `log_urls`. An
+        allowlist PC is always a session PC, so this guards a stale or half-written document."""
+        return self.state.in_session(client_ip)
+
     def records_allowed(self, client_ip: str | None) -> bool:
         """`allowed` visit events (`log_urls`) follow the same rule as `observed`: only with `log_urls`
         on and for a PC in a running session, never outside class (ETHICS.md "Visited hosts/paths of
@@ -384,8 +475,8 @@ class PolicyCache:
         if "udm14_clients" in self.state.google and isinstance(self.state.google.get("udm14_clients"), list):
             if ip in self.state.google["udm14_clients"]:
                 return True
-            return group in ("test", "block_ai") and bool(self.state.google.get("force_udm14", False))
-        return group in ("test", "block_ai") and bool(self.state.google.get("force_udm14", True))
+            return group in RESTRICTED and bool(self.state.google.get("force_udm14", False))
+        return group in RESTRICTED and bool(self.state.google.get("force_udm14", True))
 
 
 def loggable_path(path: str, limit: int = 512) -> str:
@@ -582,6 +673,11 @@ REJECTED_STATUS = frozenset({400, 413, 422})
 
 ALLOWED_DEDUP_S = 60.0   # one `allowed` SNI event per (client, host) per minute (I-PROXY-30)
 OBSERVED_DEDUP_S = 30.0
+# Allowlist refusals (F135 Step 9): one `blocked` event per (client, host) per 5 minutes, and at most
+# ALLOWLIST_MAX_PER_MIN per client per minute whatever the hosts (a PC walking many names, e.g. sharded
+# CDN or random subdomains, would defeat the per-host dedup). Suppressed ones are only counted.
+ALLOWLIST_DEDUP_S = 300.0
+ALLOWLIST_MAX_PER_MIN = 30
 DEDUP_MAX_KEYS = 8192    # per dedup table; older keys are pruned beyond this
 STATS_INTERVAL_S = 60.0  # proxy-stats.json next to the spill file is rewritten this often
 
@@ -623,14 +719,19 @@ class EventShipper:
         self._seen_lock = threading.Lock()
         self._seen_observed: dict[tuple[str | None, str], float] = {}
         self._seen_allowed: dict[tuple[str | None, str], float] = {}
+        self._seen_refused: dict[tuple[str | None, str], float] = {}
+        self._refused_minute: dict[str | None, tuple[float, int]] = {}   # client -> (window start, events)
         self._stop = threading.Event()
         self._warned_token = False
         # spilled: kept for replay; replayed: delivered later; rejected: refused by the CCC as
         # invalid and dropped; purged: past retention; spill_lost: could not be kept;
-        # queue_full: dropped by emit because the queue was full; deduped_allowed/_observed:
-        # suppressed as repeats within the dedup window. Written to proxy-stats.json (stats_path).
+        # queue_full: dropped by emit because the queue was full; deduped_allowed/_observed/_allowlist:
+        # suppressed as repeats within the dedup window; capped_allowlist: allowlist refusals over a
+        # PC's per-minute cap; quiet_allowlist: allowlist refusals of known background hosts (allowlist_quiet).
+        # Written to proxy-stats.json (stats_path).
         self.stats: dict[str, int] = {"spilled": 0, "replayed": 0, "rejected": 0, "purged": 0, "spill_lost": 0,
-                                      "queue_full": 0, "deduped_allowed": 0, "deduped_observed": 0}
+                                      "queue_full": 0, "deduped_allowed": 0, "deduped_observed": 0,
+                                      "deduped_allowlist": 0, "capped_allowlist": 0, "quiet_allowlist": 0}
         self._logged_queue_full = 0
         self._t = threading.Thread(target=self._run, daemon=True)
         self._t.start()
@@ -655,15 +756,21 @@ class EventShipper:
             if last is not None and now - last < window_s:
                 self.stats[counter] += 1
                 return False
-            if len(seen) >= DEDUP_MAX_KEYS:
-                cutoff = now - window_s
-                for k in [k for k, v in seen.items() if v <= cutoff]:
-                    del seen[k]
-                if len(seen) >= DEDUP_MAX_KEYS:  # all still inside the window: keep the newest half
-                    for k, _ in sorted(seen.items(), key=lambda kv: kv[1])[:len(seen) // 2]:
-                        del seen[k]
-            seen[key] = now
+            self._remember(seen, key, now, window_s)
             return True
+
+    @staticmethod
+    def _remember(seen: dict[tuple[str | None, str], float], key: tuple[str | None, str], now: float,
+                  window_s: float) -> None:
+        """Records key at now, pruning the table beyond DEDUP_MAX_KEYS (caller holds _seen_lock)."""
+        if len(seen) >= DEDUP_MAX_KEYS:
+            cutoff = now - window_s
+            for k in [k for k, v in seen.items() if v <= cutoff]:
+                del seen[k]
+            if len(seen) >= DEDUP_MAX_KEYS:  # all still inside the window: keep the newest half
+                for k, _ in sorted(seen.items(), key=lambda kv: kv[1])[:len(seen) // 2]:
+                    del seen[k]
+        seen[key] = now
 
     def should_emit_observed(self, client_ip: str | None, matched: str, window_s: float = OBSERVED_DEDUP_S) -> bool:
         """Deduplicates observed AI/IDE events per (client_ip, matched_domain) within window_s."""
@@ -674,6 +781,38 @@ class EventShipper:
         browser opens many TLS connections per site, each would be one event (I-PROXY-30)."""
         name = (host or "").strip().rstrip(".").lower()
         return self._first_in_window(self._seen_allowed, "deduped_allowed", client_ip, name, window_s)
+
+    def should_emit_refused(self, client_ip: str | None, host: str | None, window_s: float = ALLOWLIST_DEDUP_S,
+                            per_min: int = ALLOWLIST_MAX_PER_MIN) -> bool:
+        """For an allowlist refusal (F135 Step 9): True for the first (client_ip, host) within window_s,
+        unless the client already had per_min refusal events in the current minute. A repeat counts
+        in deduped_allowlist; a capped one in capped_allowlist and is not remembered, so the host is
+        logged once the minute is over and it is tried again. A known background host (State
+        allowlist_quiet, Step 10) is never shipped, only counted in quiet_allowlist, and uses no cap."""
+        ip = client_ip.removeprefix("::ffff:") if client_ip else None
+        key = (ip, _host_name(host))
+        quiet = bool(key[1]) and self.cache.state.is_allowlist_quiet(key[1])
+        now = time.monotonic()
+        with self._seen_lock:
+            if quiet:
+                self.stats["quiet_allowlist"] += 1
+                return False
+            last = self._seen_refused.get(key)
+            if last is not None and now - last < window_s:
+                self.stats["deduped_allowlist"] += 1
+                return False
+            start, n = self._refused_minute.get(ip, (now, 0))
+            if now - start >= 60.0:
+                start, n = now, 0
+            if n >= per_min:
+                self.stats["capped_allowlist"] += 1
+                return False
+            if ip not in self._refused_minute and len(self._refused_minute) >= DEDUP_MAX_KEYS:
+                for k in [k for k, (t, _) in self._refused_minute.items() if now - t >= 60.0]:
+                    del self._refused_minute[k]
+            self._refused_minute[ip] = (start, n + 1)
+            self._remember(self._seen_refused, key, now, window_s)
+            return True
 
     def emit(self, **ev: Any) -> None:
         if isinstance(ev.get("client_ip"), str):

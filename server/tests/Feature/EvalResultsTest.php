@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Models\Lab;
+use App\Models\NetEvent;
 use App\Models\Pc;
+use App\Models\Setting;
 use App\Services\SessionManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
@@ -39,6 +41,36 @@ class EvalResultsTest extends TestCase
 
         app(SessionManager::class)->stop($s);
         $this->results('192.168.10.21')->assertJsonPath('effective_mode', 'always_on')->assertJsonPath('session', null);
+    }
+
+    /** allowlist Step 10 (F135): the allowlist red team's preflight and the live run's refusal count read these. */
+    public function test_reports_the_allowlist_network_mode_and_filters_by_category(): void
+    {
+        Queue::fake();
+        $lab = $this->bootLab();
+        [$pc] = $this->enrolledPc('192.168.10.21', 'PC-01');
+        $this->results('192.168.10.21')->assertJsonPath('allowlist', null)->assertJsonPath('network_mode', 'gateway');
+
+        $profile = $this->profile('Practice: AI blocked');
+        $profile->update(['network' => [...($profile->network ?? []), 'allowlist' => ['templates' => ['python-docs', 'redteam']]]]);
+        $this->results('192.168.10.21')->assertJsonPath('allowlist', null);            // no session: no allowlist
+        $s = app(SessionManager::class)->start($lab, $profile->refresh(), 'CS101');
+        Setting::put('network_mode', 'proxy_only');
+        $this->results('192.168.10.21')->assertJsonPath('effective_mode', 'practice')
+            ->assertJsonPath('allowlist', ['python-docs', 'redteam'])->assertJsonPath('network_mode', 'proxy_only');
+
+        $at = now()->subSecond();
+        foreach (['allowlist', 'allowlist', 'ai'] as $i => $cat) {
+            NetEvent::create(['pc_id' => $pc->id, 'lab_session_id' => $s->id, 'client_ip' => '192.168.10.21',
+                'host' => "h$i.example", 'layer' => 'connect', 'action' => 'blocked', 'category' => $cat, 'occurred_at' => $at]);
+        }
+        $q = '/api/internal/eval/results?pc_ip=192.168.10.21&since_ms='.$at->subMinute()->getTimestampMs();
+        $this->withToken('test-internal-token')->getJson($q)->assertOk()->assertJsonCount(3, 'net_events');
+        $this->withToken('test-internal-token')->getJson($q.'&category=allowlist')->assertOk()
+            ->assertJsonCount(2, 'net_events')->assertJsonPath('net_events.1.host', 'h1.example');
+
+        app(SessionManager::class)->stop($s);
+        $this->results('192.168.10.21')->assertJsonPath('allowlist', null);
     }
 
     public function test_unknown_or_unenrolled_pc(): void

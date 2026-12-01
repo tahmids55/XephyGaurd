@@ -1,0 +1,103 @@
+# Hosts an allowlist PC tries on its own (F135, allowlist Step 10): OS and browser services, telemetry, site
+# analytics and general CDNs. eval/harness/allowlist_tally.py sorts the refused hosts of a live run with this
+# list: an entry matches the host and its subdomains. Anything not listed and not under an allowed site's own
+# domain is reported as "check by hand". This is a sorting aid for the live run, not a policy: nothing here is
+# allowed or blocked by it. Edit freely when a live run finds more.
+#
+# class:
+#   os        OS service (time, updates, captive-portal / connectivity checks, push, certificate revocation)
+#   browser   browser service (updates, safe browsing, sync, push, experiments, new-tab content)
+#   telemetry OS / app telemetry and crash reports
+#   analytics a site's own page counters and trackers (leave out of templates: the page works without them)
+#   cdn       general-purpose CDNs that serve any file (decision 5: add only when the site cannot work without)
+#   tool      IDE / editor services (updates, extensions, accounts)
+entries:
+  # -------------------------------------------------------------- Windows
+  - { host: msftconnecttest.com, class: os, what: "Windows captive-portal check (NCSI)" }
+  - { host: msftncsi.com, class: os, what: "Windows captive-portal check (NCSI, older)" }
+  - { host: time.windows.com, class: os, what: "Windows time sync (NTP is UDP 123: name lookup only reaches the CCC)" }
+  - { host: windowsupdate.com, class: os, what: "Windows Update, certificate trust lists (ctldl.)" }
+  - { host: update.microsoft.com, class: os, what: "Windows Update" }
+  - { host: delivery.mp.microsoft.com, class: os, what: "Windows Update / Store delivery" }
+  - { host: wns.windows.com, class: os, what: "Windows push notifications" }
+  - { host: notify.windows.com, class: os, what: "Windows push notifications" }
+  - { host: smartscreen.microsoft.com, class: os, what: "SmartScreen" }
+  - { host: smartscreen-prod.microsoft.com, class: os, what: "SmartScreen" }
+  - { host: checkappexec.microsoft.com, class: os, what: "SmartScreen app check" }
+  - { host: wd.microsoft.com, class: os, what: "Defender cloud protection" }
+  - { host: wdcp.microsoft.com, class: os, what: "Defender cloud protection" }
+  - { host: definitionupdates.microsoft.com, class: os, what: "Defender signatures" }
+  - { host: login.live.com, class: os, what: "Microsoft account" }
+  - { host: login.microsoftonline.com, class: os, what: "Microsoft account / Entra ID" }
+  - { host: events.data.microsoft.com, class: telemetry, what: "Windows / Office / VS Code telemetry" }
+  - { host: settings-win.data.microsoft.com, class: telemetry, what: "Windows settings / telemetry config" }
+  - { host: msn.com, class: browser, what: "Edge new tab / widgets" }
+  - { host: bing.com, class: browser, what: "Edge / Windows search suggestions" }
+  - { host: edge.microsoft.com, class: browser, what: "Edge services" }
+  - { host: msedge.net, class: browser, what: "Edge / Microsoft CDN" }
+  - { host: config.edge.skype.com, class: browser, what: "Edge / Office experiments" }
+  # -------------------------------------------------------------- certificate revocation (port 80, any OS)
+  - { host: ocsp.digicert.com, class: os, what: "OCSP" }
+  - { host: crl3.digicert.com, class: os, what: "CRL" }
+  - { host: crl4.digicert.com, class: os, what: "CRL" }
+  - { host: ocsp.pki.goog, class: os, what: "OCSP (Google Trust Services)" }
+  - { host: lencr.org, class: os, what: "OCSP / CRL (Let's Encrypt)" }
+  - { host: ocsp.sectigo.com, class: os, what: "OCSP" }
+  - { host: ocsp.globalsign.com, class: os, what: "OCSP" }
+  # -------------------------------------------------------------- Ubuntu / Linux desktop
+  - { host: connectivity-check.ubuntu.com, class: os, what: "NetworkManager connectivity check" }
+  - { host: nmcheck.gnome.org, class: os, what: "NetworkManager connectivity check (GNOME)" }
+  - { host: ntp.ubuntu.com, class: os, what: "time sync (NTP is UDP 123)" }
+  - { host: archive.ubuntu.com, class: os, what: "apt" }
+  - { host: security.ubuntu.com, class: os, what: "apt security updates" }
+  - { host: changelogs.ubuntu.com, class: os, what: "release upgrade check" }
+  - { host: motd.ubuntu.com, class: os, what: "message of the day" }
+  - { host: esm.ubuntu.com, class: os, what: "Ubuntu Pro / ESM" }
+  - { host: api.snapcraft.io, class: os, what: "snap refresh" }
+  - { host: daisy.ubuntu.com, class: telemetry, what: "crash reports (whoopsie)" }
+  - { host: popcon.ubuntu.com, class: telemetry, what: "package popularity contest" }
+  - { host: odrs.gnome.org, class: os, what: "GNOME Software reviews" }
+  - { host: cdn.fwupd.org, class: os, what: "firmware updates (fwupd)" }
+  # -------------------------------------------------------------- Firefox
+  - { host: detectportal.firefox.com, class: browser, what: "Firefox captive-portal check" }
+  - { host: push.services.mozilla.com, class: browser, what: "Firefox push" }
+  - { host: firefox.settings.services.mozilla.com, class: browser, what: "Firefox remote settings" }
+  - { host: firefox-settings-attachments.cdn.mozilla.net, class: browser, what: "Firefox remote settings" }
+  - { host: content-signature-2.cdn.mozilla.net, class: browser, what: "Firefox remote settings signatures" }
+  - { host: aus5.mozilla.org, class: browser, what: "Firefox updates" }
+  - { host: shavar.services.mozilla.com, class: browser, what: "Firefox tracking protection lists" }
+  - { host: tracking-protection.cdn.mozilla.net, class: browser, what: "Firefox tracking protection lists" }
+  - { host: normandy.cdn.mozilla.net, class: browser, what: "Firefox experiments" }
+  - { host: contile.services.mozilla.com, class: browser, what: "Firefox new-tab tiles" }
+  - { host: incoming.telemetry.mozilla.org, class: telemetry, what: "Firefox telemetry" }
+  - { host: location.services.mozilla.com, class: browser, what: "Firefox geolocation" }
+  # -------------------------------------------------------------- Chrome / Chromium / Google services
+  - { host: clients1.google.com, class: browser, what: "Chrome services" }
+  - { host: clients2.google.com, class: browser, what: "Chrome updates / services" }
+  - { host: clientservices.googleapis.com, class: browser, what: "Chrome services" }
+  - { host: update.googleapis.com, class: browser, what: "Chrome / component updates" }
+  - { host: safebrowsing.googleapis.com, class: browser, what: "Safe Browsing (Chrome, Firefox)" }
+  - { host: optimizationguide-pa.googleapis.com, class: browser, what: "Chrome optimization hints" }
+  - { host: content-autofill.googleapis.com, class: browser, what: "Chrome autofill" }
+  - { host: accounts.google.com, class: browser, what: "Chrome / Google sign-in" }
+  - { host: android.clients.google.com, class: browser, what: "Chrome sync" }
+  - { host: gvt1.com, class: browser, what: "Chrome component downloads" }
+  # -------------------------------------------------------------- IDEs and editors
+  - { host: update.code.visualstudio.com, class: tool, what: "VS Code updates" }
+  - { host: vscode.download.prss.microsoft.com, class: tool, what: "VS Code downloads" }
+  - { host: default.exp-tas.com, class: tool, what: "VS Code experiments" }
+  - { host: jetbrains.com, class: tool, what: "JetBrains updates / plugins / accounts" }
+  # -------------------------------------------------------------- analytics in pages (leave out of templates)
+  - { host: google-analytics.com, class: analytics, what: "Google Analytics" }
+  - { host: googletagmanager.com, class: analytics, what: "Google Tag Manager" }
+  - { host: doubleclick.net, class: analytics, what: "ads / analytics" }
+  - { host: plausible.io, class: analytics, what: "Plausible analytics" }
+  - { host: analytics.python.org, class: analytics, what: "docs.python.org page counter (python-docs leaves it out)" }
+  # -------------------------------------------------------------- general CDNs (decision 5)
+  - { host: cdn.jsdelivr.net, class: cdn, what: "serves any npm / GitHub file" }
+  - { host: unpkg.com, class: cdn, what: "serves any npm file" }
+  - { host: cdnjs.cloudflare.com, class: cdn, what: "serves many libraries" }
+  - { host: ajax.googleapis.com, class: cdn, what: "Google hosted libraries" }
+  - { host: fonts.googleapis.com, class: cdn, what: "Google Fonts CSS" }
+  - { host: fonts.gstatic.com, class: cdn, what: "Google Fonts files" }
+  - { host: code.jquery.com, class: cdn, what: "jQuery CDN" }

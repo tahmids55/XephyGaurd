@@ -20,7 +20,7 @@ passes `--trust-on-first-use`, from the first download. Every later TLS connecti
 
 The CSR key is EC P-256, generated on the PC (private key 0600, never leaves the PC). The CCC signs a
 client certificate (`extendedKeyUsage=clientAuth`, 825 days) and issues a 64-character bearer token
-(stored hashed, bound to the cert fingerprint). Token and certificate are handed out **once**. `machine_uid` (32 hex) is required. Re-enrolling with a known `machine_uid`
+(stored hashed, bound to the cert fingerprint). Token and certificate remain re-fetchable with the same `poll_token` for 60 s after the first poll until the agent completes its first authenticated mTLS call, at which point `issued_token` is cleared and further polls return `collected`. `machine_uid` (32 hex) is required. Re-enrolling with a known `machine_uid`
 keeps the PC's history and revokes the old credentials. A PC that only shares the hostname or a MAC is
 flagged on the request (`conflict_pc_id`) and never merged; staff may adopt it explicitly if it has no uid.
 
@@ -77,7 +77,8 @@ admin set it on the Settings page (`Setting` `screen.cpu_budget_pct`, integer 1.
 `policy.network_lock` (`off` | `observe` | `strict`, default `off`, DECISIONS #23) is applied only when
 `proxy_mode` is `proxy_only` and the mode is not `always_on`. `observe` drops QUIC (UDP 443) to public
 addresses; `strict` drops every public destination except the CCC. If the local rules disappear the agent
-re-applies them and reports `tamper/network_lock_removed`.
+re-applies them and reports `tamper/network_lock_removed`. A PC whose effective profile picks allowlist
+templates (F135) always gets `strict` in a session, whatever the session chose (allowlist Step 8).
 
 ### `POST /api/agent/v1/events`
 ```json
@@ -131,7 +132,7 @@ and a listed field with the wrong type, is dropped before storage; strings are c
 | `gpu_sample` | `util_pct, mem_used_mb, mem_total_mb, gpu` [128] (only spikes) |
 | `tamper` | `kind` [32] ∈ binary_hash_mismatch, binary_changed, helper_binary_missing, config_changed, ca_removed, ca_changed, clock_change, helper_missing, helper_terminated, signature_invalid, isolation_rule_removed, network_lock_removed; optional `detail` [256], `path` [512], `expected, actual` [128], `pinned, delta_ms, at, bundle_version` |
 | `helper_status` | `connected, pid, session, display, caps` (map), `helper_version` |
-| `command_result` | `command_id, status` [16], `detail` (map ≤ 32 entries) |
+| `command_result` | `command_id, status` [16], `detail` (`helpers, isolated, requested, pong, reason` [128], `processes[]` ≤ 64 × `pid, exe` [256], `killed`) |
 | `capabilities` | reserved (not sent by the current agent): `caps` (map) |
 
 ### Actions (policy per mode)
@@ -279,7 +280,7 @@ no network connection for the screen.
 
 ## Proxy → CCC (internal)
 `POST http://127.0.0.1:8000/api/internal/net-events` with `Authorization: Bearer $XG_INTERNAL_TOKEN`,
-`{events:[{client_ip, host, path?, layer: sni|http|path|search-ai, action: blocked|allowed|rewritten|observed, category?, matched?, reason?, ts}]}`.
+`{events:[{client_ip, host, path?, layer: sni|http|path|search-ai|connect, action: blocked|allowed|rewritten|observed, category?, matched?, reason?, ts}]}`.
 The proxy sends (a test keeps this list, the addon and `NetEventsController` equal):
 
 | action | layer | when |
@@ -287,6 +288,7 @@ The proxy sends (a test keeps this list, the addon and `NetEventsController` equ
 | `blocked` | `sni` | TLS ClientHello to a blocked host (no decryption); `category`, `matched`, `reason` |
 | `blocked` | `http` / `path` | plain-HTTP request to a blocked host, or an inspected HTTPS request matching a path rule (403); `category`, `matched`, `reason` |
 | `blocked` | `search-ai` | Google AI path (`google_ai_paths`, answered 204); `category: search_ai` |
+| `blocked` | `sni` / `http` / `connect` | allowlist PC (F135): a host not on its allowlist, refused at the ClientHello (SNI), at a plain or inspected request (Host) or at a CONNECT (authority, proxy_only, 403); `category: allowlist`, `host`, `reason`; **no `path`, no `matched`**; only for a PC in a session; at most once per (PC, host) per 5 min and 30 per PC per minute (see below) |
 | `rewritten` | `search-ai` | Google search forced to `udm=14`; `path: /search`, `category: search_ai` |
 | `observed` | `sni` / `http` / `path` | only with `log_urls.enabled` and for a PC in a session; `path` is the first segment only; see below |
 | `allowed` | `sni` / `http` | only with `log_urls.enabled` and for a PC in a session (like `observed`), not for AI/IDE hosts; `path` without query string or fragment (the CCC strips them again on arrival, for every action) |
@@ -301,6 +303,18 @@ arrives, so a replayed spill event from an earlier session stays there; an event
 (`/search/<query-slug>` is sent as `/search`), at most once per (client IP, matched domain) per 30 s. For a known
 PC the CCC raises a `proxy.ai_observed` / `proxy.ide_ai_observed` alert (high, at most one unreviewed per PC, session and title
 per 30 min); other categories and unknown IPs are only stored in `net_events`.
+
+Allowlist refusals (`category: allowlist`, allowlist Step 9, owner 2026-12-01): a blocklisted host of an allowlist PC
+keeps its own category and event; every other host the allowlist refuses is shipped as above. Dedup key = PC and host
+(lower case, no trailing dot), whatever the layer, so a CONNECT, its ClientHello and a request for the same host give one
+event per 5 minutes (`deduped_allowlist` in `proxy-stats.json`). Beyond 30 refusal events of one PC in a minute the rest
+are only counted (`capped_allowlist`, no host) and a capped host is logged when it is tried again after that minute.
+They include the PC's background traffic (OS and browser services that reach the proxy), except the known service hosts
+in state.json `allowlist_quiet` (`data/network/proxy.yaml` `allowlist_quiet_hosts`, allowlist Step 10, owner
+2026-12-01): those are refused and only counted (`quiet_allowlist`), before the dedup and the cap. A `no_sni` refusal of
+an allowlist PC (TLS without SNI) is shipped as `blocked` / `sni` / `category: no_sni` with an empty host under the same
+rules (session only, one per PC per 5 minutes, inside the cap); for other PCs every `no_sni` refusal is shipped. The CCC stores them like other
+`blocked` events (no alert); the integrity score does not count them (analysis `blocked_attempts` excludes them).
 
 ## LMS exam editor (browser → CCC, F128–F134)
 Not agent traffic: the student's browser talks to the CCC web app (`https://<ccc>/lms/…`, Laravel session cookie

@@ -161,6 +161,12 @@ TEST_CASE("discovery reply parsing") {
     CHECK(w->api_port == 8443);
 }
 
+TEST_CASE("resolve_host_ips resolves IPv4 and bracketed IPv6 literals") {
+    CHECK(net::resolve_host_ips("127.0.0.1") == std::vector<std::string>{"127.0.0.1"});
+    CHECK(net::resolve_host_ips("[::1]") == std::vector<std::string>{"::1"});
+    CHECK(net::resolve_host_ips("").empty());
+}
+
 #ifndef _WIN32
 namespace {
 // Local TCP server on 127.0.0.1 that runs `serve(fd)` for one connection.

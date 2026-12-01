@@ -44,7 +44,7 @@ class ReportModelTest extends TestCase
 
         $m = ReportModel::build($s);
 
-        $this->assertSame(['session', 'scores', 'alerts', 'blocked', 'pastes', 'evidence', 'report'], array_keys($m));
+        $this->assertSame(['session', 'scores', 'alerts', 'blocked', 'refused', 'pastes', 'evidence', 'report'], array_keys($m));
         $this->assertSame(['b', 'a'], $m['scores']->pluck('user')->all());
         $this->assertSame([300], $m['pastes']->pluck('chars')->all());
         $this->assertSame(2, (int) $m['blocked']->first()->n);

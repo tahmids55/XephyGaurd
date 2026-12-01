@@ -46,7 +46,7 @@ final class EventSchema
         'tamper' => ['kind' => 'str:32', 'detail' => 'str:256', 'path' => 'str:512', 'expected' => 'str:128',
             'actual' => 'str:128', 'pinned' => 'bool', 'delta_ms' => 'int', 'at' => 'int', 'bundle_version' => 'str:64'],
         'capabilities' => ['caps' => 'map2:64'],
-        'command_result' => ['command_id' => 'str:64', 'status' => 'str:16', 'detail' => 'map2:32'],
+        'command_result' => ['command_id' => 'str:64', 'status' => 'str:16', 'detail' => '@cmd_detail'],
         'helper_status' => ['connected' => 'bool', 'pid' => 'int', 'session' => 'str:64', 'display' => 'str:64',
             'caps' => 'map2:64', 'helper_version' => 'int'],
     ];
@@ -69,6 +69,10 @@ final class EventSchema
             'rule_id' => 'str:64'],
         'result' => ['kill' => '@kill'],
         'kill' => ['pid' => 'int', 'killed' => 'bool', 'reason' => 'str:32'],
+        'cmd_kill' => ['pid' => 'int', 'exe' => 'str:256', 'killed' => 'bool'],
+        // Union of detail payloads the agent sends with command_result (agent.cpp handle_command).
+        'cmd_detail' => ['helpers' => 'int', 'processes' => '@cmd_kill[]:64', 'isolated' => 'bool',
+            'reason' => 'str:128', 'requested' => 'bool', 'pong' => 'int'],
         // Union of the contexts the agent sends with a rule_hit (agent.cpp handle_rule_hit callers).
         'context' => ['exe' => 'scalar:256', 'pid' => 'int', 'user' => 'str:64', 'port' => 'int', 'adapter' => 'str:128',
             'driver' => 'str:64', 'initial' => 'bool', 'default_routes' => 'int', 'class' => 'str:32', 'vendor' => 'str:16',

@@ -7,10 +7,11 @@ namespace App\Services;
 use App\Models\Lab;
 use App\Models\Profile;
 
-/** Idempotent first-install data: lab row, built-in profiles, seed blocklists and rules. */
+/** Idempotent first-install data: lab row, built-in profiles, seed blocklists, allowlist templates and rules. */
 class Bootstrap
 {
-    public function __construct(private readonly BlocklistService $blocklists, private readonly SignatureCompiler $signatures) {}
+    public function __construct(private readonly BlocklistService $blocklists, private readonly SignatureCompiler $signatures,
+        private readonly AllowlistService $allowlists) {}
 
     /**
      * ETHICS.md "What is collected": what each mode never collects. Built-in profiles are created this way
@@ -60,6 +61,11 @@ class Bootstrap
             }
         }
         $out[] = 'blocklist entries added: '.$this->blocklists->importSeed();
+        $allow = $this->allowlists->importSeed();
+        $out[] = "allowlist templates added: {$allow['templates']}, domains added: {$allow['entries']}, removed: {$allow['removed']}";
+        foreach ($allow['skipped'] as $why) {
+            $out[] = "allowlist seed skipped: $why";
+        }
         $out[] = 'rules added: '.$this->signatures->importSeed();
         if (CertificateAuthority::fromConfig()->exists()) {
             try {

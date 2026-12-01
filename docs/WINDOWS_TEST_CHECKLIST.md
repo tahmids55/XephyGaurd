@@ -40,7 +40,8 @@ installer, and the dashboard open on the live view.
 - [ ] Dashboard "Isolate" → PC loses network except the CCC; notification shown; restore works.
 
 ## Tamper
-- [ ] As `student`: `sc stop XephyGuardAgent` → access denied.
+- [ ] Verify `student` is a standard (non-admin) account (`whoami /groups` does not contain `BUILTIN\Administrators`).
+- [ ] As `student`: `sc stop XephyGuardAgent`, `sc config XephyGuardAgent start= disabled`, and `taskkill /F /IM xephyguard-agent.exe` (or Task Manager → End Task) all fail with Access Denied.
 - [ ] As admin: stop the service during a session → `tamper.agent_stopped` alert; service restarted by SCM if killed via Task Manager (`taskkill /F`) → `machine_silent` and `unclean_restart` alerts.
 - [ ] As admin: change system time by 1 h → `tamper.clock_change`.
 - [ ] As admin: edit `agent.toml` → `tamper.config_changed`.

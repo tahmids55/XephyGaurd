@@ -16,13 +16,14 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Symfony\Component\Yaml\Yaml;
+use Tests\Concerns\AssertsFileMode;
 use Tests\Concerns\BuildsLab;
 use Tests\TestCase;
 
 /** S-24: the state writer resolves every PC with a fixed query count and writes the file atomically, 0640. */
 class NetworkPolicyWriterTest extends TestCase
 {
-    use BuildsLab, RefreshDatabase;
+    use AssertsFileMode, BuildsLab, RefreshDatabase;
 
     private function pcs(int $from, int $count): void
     {
@@ -67,6 +68,23 @@ class NetworkPolicyWriterTest extends TestCase
         $this->assertSame(['192.168.10.22'], $state['groups']['exempt']);
         $this->assertCount(8, $state['groups']['test']);
         $this->assertSame(['192.168.10.23'], $state['groups']['block_ai']);
+
+        // allowlist Step 4 (F135): allowlist PCs cost one query for all templates, not one per PC or profile
+        $sm->stop($session);
+        $test = $this->profile('Test: AI blocked');
+        $test->update(['network' => array_merge($test->network, ['allowlist' => ['templates' => ['cpp-reference', 'python-docs']]])]);
+        $practice = $this->profile('Practice: AI blocked');
+        $practice->update(['network' => array_merge($practice->network, ['allowlist' => ['templates' => ['java-docs']]])]);
+        $session = $sm->start($lab, $test, 'CS101');
+        $sm->setOverride($session, Pc::where('name', 'PC-22')->firstOrFail(), $practice, 'seat');
+        $sm->setOverride($session, Pc::where('name', 'PC-23')->firstOrFail(), $this->profile('Practice: AI allowed, logged'), 'accommodation');
+        // pcs, sessions, session profiles, links, override profiles, blocklist, allowlist entries
+        $this->assertLessThanOrEqual(7, $this->buildQueries());
+        $state = app(NetworkPolicyWriter::class)->build();
+        $this->assertCount(9, $state['groups']['allowlist']);
+        $this->assertSame([], $state['groups']['test']);
+        $this->assertSame(['192.168.10.23'], $state['groups']['exempt']);
+        $this->assertCount(2, $state['allowlists']);
     }
 
     /** Proxy Step 27 (I-PROXY-10): session_clients lists every session PC, also one whose profile blocks nothing. */
@@ -173,11 +191,11 @@ class NetworkPolicyWriterTest extends TestCase
         $this->bootLab();
         $path = config('xephyguard.net_state_path');
         $state = app(NetworkPolicyWriter::class)->write();
-        $this->assertSame(0640, fileperms($path) & 0777);
+        $this->assertFileMode('0640', $path);
         $this->assertSame($state['version'], json_decode((string) file_get_contents($path), true)['version']);
         $this->assertSame(['state.json'], array_values(array_diff(scandir(dirname($path)), ['.', '..'])));
         app(NetworkPolicyWriter::class)->write();   // overwrite keeps the mode, leaves no temp file
-        $this->assertSame(0640, fileperms($path) & 0777);
+        $this->assertFileMode('0640', $path);
         $this->assertSame(['state.json'], array_values(array_diff(scandir(dirname($path)), ['.', '..'])));
     }
 }

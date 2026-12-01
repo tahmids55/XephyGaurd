@@ -33,7 +33,7 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 8. [Screen viewing and evidence](#8-screen-viewing-and-evidence) — F43–F47, F123
 9. [Scoring, reports and research](#9-scoring-reports-and-research) — F48–F53
 10. [Roster and consent](#10-roster-and-consent) — F54–F57
-11. [Signatures and blocklists](#11-signatures-and-blocklists) — F58–F63
+11. [Signatures and blocklists](#11-signatures-and-blocklists) — F58–F63, F135
 12. [Network enforcement (gateway, DNS, proxy)](#12-network-enforcement-gateway-dns-proxy) — F64–F71
 13. [Agent: monitoring on lab PCs](#13-agent-monitoring-on-lab-pcs) — F72–F86
 14. [Agent: enforcement on lab PCs](#14-agent-enforcement-on-lab-pcs) — F87–F92
@@ -64,13 +64,14 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 - **Test:** 1. Fresh DB, open `/setup`. 2. Fill the form. 3. You are sent to `/login` and can log in.
 
 ### F2. Bootstrap command
-- **What:** seeds the lab, the 5 built-in profiles, blocklists and rules from `data/`, publishes
+- **What:** seeds the lab, the 5 built-in profiles, blocklists, allowlist templates and rules from `data/`, publishes
   signatures and writes network state.
 - **Trigger:** `php artisan xephyguard:bootstrap`.
 - **Code:** `S/Console/Commands/BootstrapCommand.php`, `S/Services/Bootstrap.php::run`,
-  `BlocklistService::importSeed`, `SignatureCompiler::importSeed/publish`.
-- **In/out/side effects:** reads `data/blocklists/*.txt`, `data/signatures/*.yaml`; writes `labs`,
-  `profiles`, `blocklist_entries`, `rules`, `signature_versions`; writes `state.json`.
+  `BlocklistService::importSeed`, `AllowlistService::importSeed`, `SignatureCompiler::importSeed/publish`.
+- **In/out/side effects:** reads `data/blocklists/*.txt`, `data/allowlists/*.yaml`, `data/signatures/*.yaml`;
+  writes `labs`, `profiles`, `blocklist_entries`, `allowlist_templates`, `allowlist_entries`, `rules`,
+  `signature_versions`; writes `state.json`. Allowlist seeds never change a template staff edited.
 - **Status:** working (`bootstrap_publishes_bundle_with_ai_and_ide_domains`). Seed import inserts missing
   rules and updates the others from the YAML, except rules saved in the dashboard (`rules.edited`), which
   it never overwrites (S-49, `SignatureSeedImportTest`).
@@ -118,9 +119,9 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 
 ### F5. Network state writer
 - **What:** regenerates the JSON state the DNS, nftables and proxy containers read (groups, PC
-  IPs, blocklists, inspect hosts, proxy mode).
+  IPs, blocklists, inspect hosts, proxy mode; allowlist fields while an allowlist PC exists, F135).
 - **Trigger:** `php artisan xephyguard:net:write`; automatically after saving settings, profiles,
-  blocklists, retiring a PC, setup.
+  blocklists, allowlist templates, retiring a PC, setup.
 - **Code:** `S/Console/Commands/NetWrite.php`, `S/Services/NetworkPolicyWriter.php` (`build`, `write`).
 - **In/out/side effects:** writes `XG_NET_STATE` (default `storage/app/net/state.json`).
   `inspect_hosts` and `google.hide_selectors` come from `data/network/proxy.yaml` unless an admin saved a
@@ -315,18 +316,23 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
   (polls `GET /lab/feed` every 5 s; skips heartbeats, window titles, process stops).
   Needs attention items show the plain-language line and "Detected by" chip; clicking an item opens the alert details popup of
   the newest alert in the group (same as F24); buttons Open PC and Mark reviewed.
+  Allowlist (F135 Step 9): the header shows "allowlist: <template names>" for a session whose profile picks templates
+  and "N PCs on an allowlist by override"; a seat whose override differs from the session shows "allowlist: …" or
+  "no allowlist"; the inspector head shows the PC's own allowlist (tiles carry `allowlist`, `allowlist_override`,
+  also in `/lab/feed`; `AllowlistLabels::forSession`). A refusal sets the tile line to "Not on allowlist: <host>".
 - **Trigger:** `GET /` (+ `/index.html`), `GET /lab/feed`. Assistant and up. Events `PcUpdated`, `AlertRaised`,
   `SessionChanged` on `lab.{id}`.
 - **Code:** `S/Http/Controllers/Web/DashboardController.php::index`, `resources/views/dashboard/live.blade.php`,
   `resources/js/app.js`, `S/Events/*`.
 - **Status:** working (`feed_returns_tiles_alerts_and_events_for_all_pcs`, `dashboard_includes_all_52_unacknowledged_alerts_including_retired_pcs`,
+  `AllowlistVisibilityTest::test_lab_map_shows_the_allowlist_for_the_session_and_override_pcs`,
   `dashboard_reconciles_stale_live_score_when_no_open_alerts_exist`, `alerts_page_and_needs_attention_carry_category_and_details_popup`).
 - **Test:** 1. Open `/` with one PC online. 2. Stop the agent: the seat goes offline within ~15 s.
 
 ### F24. PC inspector (13 tabs, popup)
 - **What:** centered popup opened by clicking a seat; per-PC detail: overview (props + counts), processes, extensions/installed AI, network (adapters + ports), DNS log (gateway DNS & proxy log), USB devices (each its own tab),
   copy/paste, Traffic (AI traffic, plus All traffic: every proxy net_event this session grouped by host + result
-  Allowed / Blocked / AI with request count and last/first seen, host names only; allowed hosts only exist while
+  Allowed / Blocked / Not on allowlist (F135 category `allowlist`) / AI with request count and last/first seen, host names only; allowed hosts only exist while
   `privacy.log_urls` is on, otherwise a note or a "Site logging is off" empty state), Browser tabs (focused browser windows only, per `browsers` in web.yaml; one row
   per browser + title with last/first seen and count; "Active" = the PC's latest focus and the PC is online), events timeline, screen, alerts. Opening the popup on an online X11 PC starts Live
   (audited; the student sees the viewing indicator) so Overview and Screen show the live screen first; a PC without
@@ -373,7 +379,13 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
   (`start`, `stop`, `switchProfile`), `PolicyService`.
 - **In/out/side effects:** writes `lab_sessions`, `session_pcs`; sends `policy_updated` to PCs;
   writes net state; stopping queues scoring (F48).
-- **Status:** working (`test_session_blocks_and_ending_relaxes`, `practice_block_profile_uses_block_ai_group`).
+- **Allowlist (F135 Step 9):** the running session shows "allowlist: <template names>" when its profile picks
+  templates, "N PCs on an allowlist by override", and per override row "allowlist: …" or "no allowlist (override)".
+  In proxy_only it says such PCs are always on network lock `strict` and the lock control (and the start dialog) says
+  it does not loosen them; setting `off` / `observe` reports "PCs on an allowlist stay on strict." Past sessions show
+  no allowlist (a profile's picks may have changed since).
+- **Status:** working (`test_session_blocks_and_ending_relaxes`, `practice_block_profile_uses_block_ai_group`,
+  `AllowlistVisibilityTest`).
 - **Test:** 1. Start "Test: AI blocked". 2. On a lab PC `chatgpt.com` is blocked. 3. Stop: it loads again.
 
 ### F28. Per-PC profile override
@@ -385,13 +397,16 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 
 ### F29. Profiles
 - **What:** list of profiles; admin creates, edits and deletes them (mode, collectors, intervals,
-  actions, title capture, proxy options, notice text).
+  actions, title capture, proxy options, notice text). Test and Practice profiles can pick allowlist templates
+  (`network.allowlist.templates`, F135; written to the network state document and enforced by the CCC; agents get
+  only the resulting `network_lock: strict` in proxy_only mode, not the slugs).
 - **Trigger:** `GET /profiles` (+ `.html`, instructor and up); `POST /profiles/{profile?}`,
   `DELETE /profiles/{profile}` (admin).
 - **Code:** `S/Http/Controllers/Web/ProfileController.php`, `S/Models/Profile.php`, `PolicyService`.
-- **In/out/side effects:** writes `profiles`; rewrites net state; audit.
-- **Status:** partly working (saving tested by the udm14 test; 5 built-ins exist; the `google_udm14`
-  default flipped to off, `docs/HISTORY.md` batch 5).
+- **In/out/side effects:** writes `profiles`; rewrites net state; audit (`profile.save` carries
+  `allowlist_templates`).
+- **Status:** partly working (saving tested by the udm14 test and `ProfileAllowlistTest`; 5 built-ins exist; the
+  `google_udm14` default flipped to off, `docs/HISTORY.md` batch 5).
 - **Test:** 1. Edit a profile's scan interval. 2. A PC in that profile gets the new interval (agent log).
 
 ### F30. Built-in profiles
@@ -400,8 +415,9 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 - **Code:** `S/Services/Bootstrap.php:15-27`.
 - **Status:** working; matches ETHICS.md since S-21: Always-on has window/clipboard/keys/files off and
   titles off; Practice has files off and titles `app_only`; Test `app_only`, Exam `full` (capped by the
-  Test title setting). Bootstrap clamps existing built-in rows to this (only switches off). Tests:
-  `BootstrapProfilesTest`.
+  Test title setting). Bootstrap clamps existing built-in rows to this (only switches off). No built-in profile
+  picks an allowlist template; Bootstrap never adds or removes one (F135). Tests: `BootstrapProfilesTest`,
+  `ProfileAllowlistTest`.
 - **Test:** 1. `/profiles`: 5 profiles. 2. Open Always-on and check which collectors are on.
 
 ### F31. Timetable
@@ -423,7 +439,10 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 - **Test:** 1. Change the session profile. 2. The agent logs "policy applied" within seconds.
 
 ### F33. Student notice in policy
-- **What:** the notice text (from settings/profile) is sent to PCs and shown to students.
+- **What:** the notice text (from settings/profile) is sent to PCs and shown to students. An allowlist PC in a
+  session (F135) gets a generated sentence on top: the template names it may reach and that each refused website
+  name is recorded, also for background traffic (`NoticeText::allowlistSentence`); renaming a template re-resolves
+  the cached policies (`AllowlistTemplate` invalidates them).
 - **Code:** `PolicyService` (`notice_text`), helper (F94).
 - **Status:** partly working. ⚠PRIV the notice was cut down and now says screens are never
   recorded, which HEAD contradicts (`docs/HISTORY.md` batch 5).
@@ -632,6 +651,10 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 - **Status:** working (`report_show_and_pdf_render_when_blocked_net_events_exist`, `ReportRenderTest`).
   Score and reasons come from `ReportModel::scoreRows`, as stored (no inversion, no default points),
   with signal IDs and a not-observable column. Review comments are still not shown.
+  Blocked connections lists blocklist hits; hosts refused only by an allowlist (F135, category `allowlist`) have their
+  own table "Not on the allowlist" with a note that they include background traffic and never count in a score
+  (`ReportModel` `blocked` / `refused`; the summary's `blocked_attempts` excludes them, `allowlist_refusals` counts
+  them; analysis `blocked_attempts` excludes them too).
 - **Test:** 1. Open a report. 2. A student's score, reasons and not-observable text match the PDF and CSV (F51).
 
 ### F50. Student report
@@ -743,6 +766,111 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 - **Status:** working (run today: 72 rules).
 - **Test:** 1. Run it with `--out /tmp/s.json`. 2. It prints the rule count.
 
+### F135. Allowlist templates (partly working)
+- **What:** a second network mode: in a session whose profile picks allowlist templates, the PC reaches only the CCC
+  and the templates' domains (and their subdomains); everything else is refused; the blocklist still wins. Templates are
+  named domain sets, seeded from `data/allowlists/*.yaml` (exam-lms-only, cpp-reference, python-docs, java-docs,
+  web-dev-mdn). Plan and state-document contract: `docs/plan/allowlist.md`; DECISIONS #40 (approved 2026-12-01).
+- **Trigger (Step 2):** admin pages `GET /allowlists` (list, create), `GET /allowlists/{slug}` (rename, add, import,
+  toggle, remove); `POST /allowlists`, `POST /allowlists/{slug}`, `POST /allowlists/{slug}/entries`,
+  `POST /allowlists/{slug}/import`, `POST /allowlist-entries/{id}/toggle`, `DELETE /allowlist-entries/{id}`.
+  Menu Plan → Allowlists, rail, command palette. Every change writes an audit row (`allowlist.create`, `.update`,
+  `.add`, `.import`, `.toggle`, `.delete`) in the same transaction and marks the template `edited`.
+  At most 1000 domains per template.
+- **Trigger (Step 3):** Profiles page, "Allowlist" group (Test and Practice profiles): tick templates, saved with
+  `POST /profiles/{profile?}` as `network.allowlist.templates` (sorted, de-duplicated; none ticked = field absent =
+  no allowlist). Unknown slugs and ticks on an Always-on profile are refused. `DELETE /allowlists/{slug}` (admin,
+  audit `allowlist.template_delete` with the domains) deletes a staff-made template; refused for built-in templates
+  and while a profile picks it (the refusal names the profiles; the template page shows "Used by").
+- **State document (Step 4):** `NetworkPolicyWriter` puts every PC of a running Test / Practice session whose
+  effective profile (also a per-PC override) picks a template into `groups.allowlist` (never also in test, block_ai or
+  exempt; isolated and exempt PCs stay there), with `allowlists {"p<profile id>": [domains]}` (union of the enabled
+  entries, normalized, sorted, de-duplicated), `allowlist_clients {"p<profile id>": [ips]}` and
+  `group_categories.allowlist` (the block categories of those profiles; `always_block` applies to every group). A
+  profile whose templates are gone or have no enabled entry gets `[]` (CCC only). The new keys are written only while
+  an allowlist PC exists. Every template change (create, rename, add, import, toggle, remove, template delete) and
+  every profile save rewrites the state.
+- **Proxy (Step 5):** `xg_netpolicy.state` reads the fields: precedence exempt, isolated, allowlist, test, block_ai;
+  `State.allowlist_for(ip)` gives the allowed domains (empty = CCC only); anything missing or broken for an allowlist
+  PC fails closed to CCC only (warning in `skipped`), bad entries inside a list are skipped; a document without the
+  fields reads as before.
+- **DNS (Step 6):** Unbound gives each distinct allowed set its own view `xg_allow_<12 hex of SHA-256 of the set>`
+  (never the opaque key): `"."` REFUSED, each allowed domain and its subdomains resolved normally, NXDOMAIN for DoH
+  (`always_block`) and for blocked domains inside or above an allowed one (the blocklist wins: `google.com` allowed,
+  `gemini.google.com` NXDOMAIN; an allowed name under a blocked domain stays blocked). A PC with an empty or broken
+  set gets the refuse-everything view. The CCC needs no name: lab PCs reach it by `ccc_ip` (dashboard, LMS, PAC,
+  agent). A lab without an allowlist PC keeps a byte-identical Unbound file.
+- **Proxy (Step 7):** an allowlist PC reaches through the proxy only the hosts on its set (subdomains match) and
+  the CCC's own addresses. Checked without decryption on the TLS SNI (none = refused), the plain-HTTP Host, the
+  Host of an inspected request and the CONNECT authority (proxy_only, 403); an IP literal is refused unless it is
+  the CCC. The blocklist is checked first (its refusals keep their category and `blocked` event); a host off the
+  list is refused before any inspection; an allowed host gets exactly a Test PC's inspection, path rules and udm14.
+  The upstream is always the checked name, resolved by the CCC (the SNI, else the CONNECT authority or the request's
+  Host), never the address the client chose, so an allowed SNI sent to another server (hosts file, `--resolve`)
+  reaches the allowed host or nothing; a non-TLS connection to a bare IP is refused. A live connection the new
+  policy refuses is closed. Other PCs decide exactly as before.
+- **Visibility and logging (Step 9, owner 2026-12-01 option (c)):** a host refused by the allowlist ships a `blocked`
+  event with `category: allowlist`, the host (SNI, Host or CONNECT authority) and the layer (`sni` / `http` /
+  `connect`), never a path or query, only for a PC in a session (`PolicyCache.records_refused`), at most once per
+  (PC, host) per 5 min and 30 per PC per minute (`EventShipper.should_emit_refused`; the rest is counted in
+  `proxy-stats.json` `deduped_allowlist` / `capped_allowlist`, shown by the health check). Blocklist hits keep their
+  category and event. The CCC stores them like other blocked events (no alert; tile line "Not on allowlist: host"),
+  the PC inspector lists them as "Not on allowlist", the session report in its own table, and they never count in
+  a score. Sessions page and lab map show "allowlist: <template names>" (F27, F23), in proxy_only with the
+  `strict` note; the agent notice names the templates and the logging (F33); `/notice` lists the domains (F98).
+- **Egress (Step 8):** gateway: allowlist PCs are in their own nft set `allowlist_clients` (not `test_clients`)
+  with Test's egress: DNS DNAT to the CCC, TCP 80/443 to the proxy, nothing forwarded (QUIC, DoT, other ports and
+  IP literals on other ports go nowhere; an IP literal on 80/443 is refused by the proxy). Their flows are flushed
+  from conntrack when they join and when a PC moves between test / isolated / allowlist. A table installed before
+  Step 8 has no such set: netpolicy reads the live table and keeps them in `test_clients` (same rules, log warning)
+  until `xephyguard-ccc update` reloads the ruleset (`doctor` reports it). A lab without an allowlist PC gets a
+  byte-identical `sets.nft`. proxy_only: the agent policy carries `network_lock: strict` for an allowlist PC in a
+  session, whatever the session chose (public destinations except the CCC dropped on the PC, LAN stays reachable),
+  and the PAC has no `DIRECT` fallback for it, also in Practice (`Profile::picksAllowlist`, the test
+  `NetworkPolicyWriter` uses).
+- **Code:** `S/Services/AllowlistService.php` (normalize: IPs and paths refused with a reason; seed import; staff
+  create / rename / add / import / toggle / remove), `S/Http/Controllers/Web/AllowlistController.php`,
+  `resources/views/allowlists/`, `S/Models/AllowlistTemplate.php`,
+  `S/Models/AllowlistEntry.php`, migration `2026_12_01_000400_create_allowlist_tables.php`; imported by
+  `Bootstrap::run`. Profile pick: `ProfileController::saveProfile`, `Profile::allowlistTemplates()`,
+  `resources/views/profiles/index.blade.php`. State document: `NetworkPolicyWriter::allowlists()`. Proxy:
+  `proxy/xg_netpolicy/state.py` (`allowlist_for`, `_allowlist_*`), `generate.py` (`allowlist_views`,
+  `has_allowlist_set`, `restricted_groups`), `proxy/nftables/xephyguard.nft` (`allowlist_clients`),
+  `ccc-deploy/bin/xephyguard-ccc` (`nft_update`), `Profile::picksAllowlist`, `PolicyService::resolve`
+  (`network_lock`), `PublicController::proxyPac`,
+  `proxy_logic.py` (`RESTRICTED`, `allowlist_refusal`, `decide_connect`, `allowlist_upstream`), addon hooks
+  `http_connect` / `request` (`hooks_http.py`) and `server_connect` (`hooks_tls.py`). Step 9:
+  `EventShipper.should_emit_refused`, `PolicyCache.records_refused`, `S/Services/AllowlistLabels.php`,
+  `NoticeText::allowlistSentence`, `ReportModel` (`refused`), views `sessions/index`, `dashboard/live`,
+  `public/notice`, `reports/session`.
+- **Status:** partly working. Steps 1-9 of 10 done, Step 10 partly: tables, seed templates, seed import (`AllowlistTest`), the admin
+  pages (`AllowlistUiTest`), the profile picker with template delete (`ProfileAllowlistTest`), the state-document
+  fields (`AllowlistNetStateTest`), the proxy parsing (`proxy/tests/test_allowlist_state.py`), the Unbound views
+  (`proxy/tests/test_allowlist_unbound.py`, also run against a real Unbound 1.19.2 in WSL) and the proxy check
+  (`proxy/tests/test_allowlist_proxy.py`, also run through a real mitmproxy 12.3.1 in regular mode on Windows)
+  and the egress (`proxy/tests/test_allowlist_nft.py`, `nft -c` of ruleset + sets with nftables 1.0.9 in WSL;
+  `AllowlistNetworkLockTest`); pages rendered in tests, not looked at in a browser; never run on a gateway
+  (transparent mode and the nft rules untested outside unit tests and `nft -c`), the agent's `strict` lock not
+  run on a lab PC for an allowlist session. Step 9: refusal events, sessions page, lab map, notice and report
+  (`proxy/tests/test_allowlist_proxy.py`, `AllowlistVisibilityTest`, analysis `test_allowlist_refusals_are_not_blocked_attempts`),
+  pages rendered in tests only, no live run. Step 10 (partly): 21 red-team cases (`eval/scenarios/allowlist.yaml`)
+  checked at unit level (`proxy/tests/test_allowlist_redteam.py`, DNS cases also against the real Unbound) and the
+  proxy-path cases through a real mitmproxy: all stopped where expected, except domain fronting through a
+  passed-through allowed host on Fastly (python-docs, web-dev-mdn: another Fastly customer's site, e.g.
+  raw.githubusercontent.com, is reachable with a tool that sets the Host header; accepted by the owner 2026-12-01 and
+  noted on both templates) and a relay on another LAN host; no case run on a lab PC or gateway and no live run of
+  the seed templates yet (procedures in `docs/plan/allowlist-redteam.md`). Owner decisions 2026-12-01: OS services
+  stay refused; known OS / browser service hosts (`data/network/proxy.yaml` `allowlist_quiet_hosts`, state.json
+  `allowlist_quiet` while an allowlist PC exists) are refused and only counted (`quiet_allowlist`, health check
+  "background refusals not logged"); an allowlist PC's `no_sni` refusals are logged once per PC per 5 minutes, in
+  a session, inside the cap (`proxy/tests/test_allowlist_proxy.py`, `AllowlistNetStateTest`, `HealthChecksTest`).
+  The template slugs are not sent to agents (only
+  `network_lock: strict` and, since Step 9, the template names in the notice text).
+- **Test:** 1. `php artisan test --filter=Allowlist`. 2. As admin open Plan → Allowlists, open "Python documentation",
+  add `peps.python.org`, then try `10.0.0.1`: refused with the reason; the audit log shows `allowlist.add`.
+  3. Profiles → "Test: AI blocked": tick "Python documentation", save; the audit log's `profile.save` row lists
+  `python-docs`; the template page says "Used by: Test: AI blocked" and refuses a delete of a staff template in use.
+
 ---
 
 ## 12. Network enforcement (gateway, DNS, proxy)
@@ -767,17 +895,23 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 
 ### F65. DNS sinkhole with per-PC views (Unbound)
 - **What:** PCs in a blocking session get NXDOMAIN/sinkhole for blocklisted domains; others resolve
-  normally.
+  normally. Allowlist PCs (F135) get one view per allowed set (`xg_allow_<hash>`, allowlist Step 6): only their
+  allowed names and subdomains resolve, every other name is REFUSED, DoH and blocked names inside an allowed domain
+  are NXDOMAIN.
 - **Trigger:** Docker service `netpolicy`; reads net state.
 - **Code:** `proxy/xg_netpolicy/` (`generate.py`, `domains.py`, `state.py`), `proxy/dns/unbound.conf`,
   `ccc-deploy/docker/netpolicy-run.sh`.
-- **Status:** working (`generate_outputs`, `state_groups`, `domain_suffix_matching`).
+- **Status:** working (`generate_outputs`, `state_groups`, `domain_suffix_matching`). Allowlist views
+  (`allowlist_views`): tested with generated files and a real Unbound 1.19.2 in WSL (queries from the PCs' addresses
+  on loopback, `test_allowlist_unbound.py`), not yet on a lab gateway.
 - **Remote control:** `unbound-control` only over the unix socket `/run/unbound.ctl` inside the netpolicy
   container (0660); no TCP control port (`unbound_remote_control_is_unix_socket_only`, I-PROXY-2).
-- **Test:** 1. Start a Test session. 2. On the PC `nslookup chatgpt.com <ccc-ip>` is blocked.
+- **Test:** 1. Start a Test session. 2. On the PC `nslookup chatgpt.com <ccc-ip>` is blocked. 3. In a session whose
+  profile picks "Python documentation": `nslookup docs.python.org <ccc-ip>` answers, `nslookup python.org <ccc-ip>`
+  is refused, `nslookup dns.google <ccc-ip>` is NXDOMAIN.
 
 ### F66. nftables gateway rules
-- **What:** forwards lab traffic, redirects HTTP(S) to the proxy, blocks DoH/DoT IPs and QUIC, gives Test-mode PCs no forwarded egress, and drops VPN/tunnel ports (`vpn_ports` in `data/network/proxy.yaml`) for block_ai PCs only.
+- **What:** forwards lab traffic, redirects HTTP(S) to the proxy, blocks DoH/DoT IPs and QUIC, gives Test-mode PCs and allowlist PCs (F135, own set `allowlist_clients` with the same rules since allowlist Step 8; a table from before falls back to `test_clients`, `xephyguard-ccc update` reloads it) no forwarded egress, and drops VPN/tunnel ports (`vpn_ports` in `data/network/proxy.yaml`) for block_ai PCs only.
   In `forward`, before the established accept, so an earlier tunnel stops too (`forward_drops_vpn_ports_for_block_ai_before_established`); `exempt_clients` is filled but no rule reads it. VPNs on 443/80 are not covered.
 - **Code:** `proxy/nftables/xephyguard.nft`, `xg_netpolicy` (`apply_skips_nft_in_proxy_only_or_without_table`).
 - **Status:** partly working (ruleset syntax checked in CI; never run on a real gateway).
@@ -788,7 +922,9 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 - **Code:** `proxy/addons/xephyguard_addon.py::tls_clienthello`.
 - **Status:** working (`tls_clienthello_blocks_without_decryption`). For every client the proxy
   also refuses upstream ports other than 80/443 and loopback, link-local and CCC-own addresses
-  (`server_connect`, `upstream_refusal`; names are resolved, checked and pinned).
+  (`server_connect`, `upstream_refusal`; names are resolved, checked and pinned). Allowlist PCs (F135, allowlist
+  Step 7): every SNI, Host and CONNECT authority off the PC's list is refused too (no event), and their upstream is
+  the checked name resolved by the CCC, never the client's address (`test_allowlist_proxy.py`).
 - **Test:** 1. In a Test session, `curl https://chatgpt.com` via the proxy fails at TLS.
   2. From any PC, `curl -p -x http://<ccc>:8080 http://127.0.0.1:8953/` is refused.
 
@@ -827,8 +963,9 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
   or foreign-host URL (`trusted_pac_url`).
 - **Status:** working (`proxy_pac_reflects_network_mode_and_policy_carries_pac_url`,
   `proxy_pac_has_no_direct_fallback_for_pcs_in_a_test_session`, `proxy_pac_is_refused_over_plain_http_and_linked_as_https`,
-  `agent pushes proxy_pac_url to helper in proxy_only mode`). Since S-52 plain HTTP gets 404 (nginx :80 redirects to
-  :443); a PC in a Test session or isolated gets no `DIRECT` fallback; other PCs keep `; DIRECT`.
+  `agent pushes proxy_pac_url to helper in proxy_only mode`, `AllowlistNetworkLockTest`). Since S-52 plain HTTP gets
+  404 (nginx :80 redirects to :443); a PC in a Test session, an allowlist PC in a session (F135, also Practice) or an
+  isolated PC gets no `DIRECT` fallback; other PCs keep `; DIRECT`.
 - **Test:** 1. `curl --cacert ca.crt https://<ccc>/proxy.pac`. 2. `curl http://<ccc>/proxy.pac` → 301 to HTTPS.
 
 ---
@@ -1051,6 +1188,10 @@ No login needed for any of these.
 ### F98. Student notice
 - **Trigger:** `GET /notice` (+ `.html`).
 - **Code:** `PublicController::notice`, `resources/views/public/notice.blade.php`.
+- **Allowlist section (F135 Step 9):** while a session runs whose profile (or a per-PC override) picks allowlist
+  templates, "Allowed websites in this session" names them with their enabled domains (up to
+  `AllowlistLabels::NOTICE_MAX_DOMAINS` = 40 per template, else the count) and says that refused website names are
+  recorded, including background traffic; the table row on blocked websites says so in every case.
 - **Exams section:** the LMS student notice (what the exam editor records, with this lab's retention days;
   `App\Lms\LmsNotice`, also on `/lms/login`, F128); the "never collected" list names the exam editor exception.
 - **Status:** partly working (see F33).
@@ -1143,6 +1284,9 @@ No login needed for any of these.
   Besides `pc`, `alerts`, `net_events` and `server_time_ms` it returns `enrolled` (the PC has an unrevoked
   agent), `effective_mode` (the mode the agent is given now, from `PolicyService::effective`) and `session`
   (`id`, `title`, `mode`, `started_at`, or null), which the harness preflight checks (eval Step 3, I-EVAL-6).
+  Allowlist Step 10 (F135): also `allowlist` (the template slugs of the PC's effective profile while it is on an
+  allowlist in a session, else null) and `network_mode`; an optional `category` filters `net_events` and raises
+  the limit from 500 to 20000 (the live-run tally reads a session's `allowlist` refusals).
 - **Status:** working (`EvalResultsTest`, and `SessionNetworkTest::test_proxy_net_events_need_internal_token`).
 - **Test:** 1. `curl -H "Authorization: Bearer $XG_INTERNAL_TOKEN" localhost:8000/api/internal/eval/results`.
 
@@ -1455,8 +1599,14 @@ Defined in `server/routes/console.php`.
   either way `<out>/preflight.json` records what the CCC said (eval Step 3, I-EVAL-6).
   `record` with an unknown scenario id (a typo) or no `results.csv` exits 1 and changes nothing; `results.csv`
   always has the full header, so an empty run loads back empty (eval Step 7, I-EVAL-17).
-- **Status:** working (`eval/tests/test_harness.py`, 27 tests: scenario files, matching, tables, `record`, and `run`
-  with a fake SSH and fake CCC answers, also over HTTP against a local fake CCC).
+  Allowlist red team (F135 Step 10, `eval/scenarios/allowlist.yaml`): a scenario may differ per network mode
+  (`modes.proxy_only` overrides `run` / `blocked_if` / `expect` / ...; `--net-mode`, default the mode the CCC
+  reports, recorded in `preflight.json`), `@PROXY@` is filled from `--proxy HOST:PORT` (skipped without it), and a
+  file with `session: allowlist` makes the preflight want a Test or Practice session in which the CCC reports the
+  PC on an allowlist. `eval/harness/allowlist_tally.py` counts a live run's refusals (docs/plan/allowlist-redteam.md).
+- **Status:** working (`eval/tests/test_harness.py`, 34 tests: scenario files, matching, tables, `record`, and `run`
+  with a fake SSH and fake CCC answers, also over HTTP against a local fake CCC; the allowlist cases, per-mode runs
+  and the allowlist preflight; `eval/tests/test_allowlist_tally.py`, 19 tests). Not run on a lab PC for allowlists.
 - **Test:** 1. `python3 -m pytest -q eval/tests`.
 
 ### F120. Load simulator (fake agents)
@@ -1701,6 +1851,8 @@ agent IPC); reads `DISPLAY`, `XDG_SESSION_TYPE`, `DBUS_SESSION_BUS_ADDRESS`, `NO
 - Proxy/browser: `proxy_mode`, `proxy_pac_url`, `suppress_ai_overview`, `google_search_url`,
   `google_udm14`.
 - Other: `work_dirs`, `notice_text`, `session_id`, `signatures_version`, screen config.
+- Not sent to agents (CCC network layers only): `network.allowlist.templates` (F135, allowlist template slugs;
+  Test and Practice profiles only); a profile that picks one makes `network_lock` `strict` (proxy_only, in a session).
 
 ### CCC settings (`settings` table, edited on `/settings`)
 `lab_name`, `network_mode`, `ccc_ip`, `retention_days_raw`, `retention_days_reports`, `notice_text`,
@@ -1770,6 +1922,7 @@ From `server/database/migrations/`.
 | `timetable_entries` | scheduled sessions |
 | `rules` | detection rules |
 | `blocklist_entries` | blocked domains/paths by group |
+| `allowlist_templates`, `allowlist_entries` | allowlist templates and their allowed domains (F135, planned; not purged) |
 | `signature_versions` | signed bundles and which is active |
 | `events` | raw agent events (purged after `retention_days_raw`) |
 | `alerts` | alerts with severity, reasons, acknowledgement |

@@ -17,6 +17,8 @@ use InvalidArgumentException;
 /** "Approve, don't configure": agents register as Pending; staff approve with one click, or a one-time token approves. */
 class EnrollmentService
 {
+    public const COLLECT_WINDOW_SECONDS = 60;
+
     public function __construct(private readonly CertificateAuthority $ca) {}
 
     /** @return array{enrollment: Enrollment, poll_token: string} */
@@ -134,8 +136,10 @@ class EnrollmentService
                 $pending->where('machine_uid', $uid)->update(['status' => 'superseded', 'decided_at' => now()]);
             }
 
-            // 6. Revoke existing agent tokens for this PC and issue the new one
+            // 6. Revoke existing agent tokens for this PC and clear any uncollected tokens from older enrollments
             Agent::query()->where('pc_id', $pc->id)->whereNull('revoked_at')->update(['revoked_at' => now()]);
+            Enrollment::query()->where('pc_id', $pc->id)->where('id', '!=', $e->id)->whereNotNull('issued_token')
+                ->update(['issued_token' => null]);
             Agent::create([
                 'pc_id' => $pc->id,
                 'token_hash' => Agent::tokenHash($token, $signed['fingerprint']),
@@ -161,7 +165,11 @@ class EnrollmentService
         Audit::log('enrollment.reject', $e, ['hostname' => $e->hostname]);
     }
 
-    /** What the polling agent sees. The token is handed out exactly once. */
+    /**
+     * What the polling agent sees. Credentials remain re-fetchable with the same poll_token for
+     * COLLECT_WINDOW_SECONDS (60 s) until the agent completes its first authenticated mTLS call,
+     * so a dropped HTTP response or concurrent enroll + service poll never strands a PC (BUG-22).
+     */
     public function poll(Enrollment $e, string $pollToken): ?array
     {
         if (! hash_equals($e->poll_token_hash, hash('sha256', $pollToken))) {
@@ -171,9 +179,20 @@ class EnrollmentService
             return ['status' => $e->status];
         }
         if ($e->issued_token === null) {
-            return ['status' => 'collected'];   // already delivered; re-enroll to get new credentials
+            return ['status' => 'collected'];   // already confirmed or window expired; re-enroll to get new credentials
         }
-        $out = [
+        $now = now();
+        if ($e->collected_at !== null && $now->greaterThanOrEqualTo($e->collected_at->copy()->addSeconds(self::COLLECT_WINDOW_SECONDS))) {
+            $e->forceFill(['issued_token' => null])->save();
+
+            return ['status' => 'collected'];
+        }
+        if ($e->collected_at === null) {
+            Enrollment::query()->whereKey($e->id)->whereNull('collected_at')->update(['collected_at' => $now]);
+            $e->collected_at = $now;
+        }
+
+        return [
             'status' => 'approved',
             'pc_id' => $e->pc_id,
             'name' => $e->pc?->name,
@@ -181,9 +200,6 @@ class EnrollmentService
             'cert_pem' => $e->cert_pem,
             'ca_pem' => $this->ca->certPem(),
         ];
-        $e->forceFill(['issued_token' => null])->save();
-
-        return $out;
     }
 
     /** An active PC that looks like this machine (hostname or MAC) but is not identified by its uid. */

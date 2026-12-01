@@ -231,7 +231,8 @@ bool write_file_atomic(const std::string& path, const std::string& content, File
 #endif
 }
 
-bool trusted_pac_url(const std::string& url, const std::string& ccc_host) {
+bool trusted_pac_url(const std::string& url, const std::string& ccc_host,
+                     const std::vector<std::string>& extra_hosts) {
     constexpr std::string_view kScheme = "https://";
     if (ccc_host.empty() || url.size() > 2048 || !istarts_with(url, kScheme)) return false;
     for (unsigned char c : url)
@@ -252,9 +253,17 @@ bool trusted_pac_url(const std::string& url, const std::string& ccc_host) {
         const std::string port = authority.substr(colon + 1);
         if (port.empty() || port.size() > 5 || port.find_first_not_of("0123456789") != std::string::npos) return false;
     }
-    std::string want = ccc_host;
-    if (want.size() > 2 && want.front() == '[' && want.back() == ']') want = want.substr(1, want.size() - 2);
-    return to_lower(host) == to_lower(want);
+    auto normalize_host = [](std::string s) {
+        if (s.size() > 2 && s.front() == '[' && s.back() == ']') s = s.substr(1, s.size() - 2);
+        return to_lower(std::move(s));
+    };
+    const std::string got = to_lower(host);
+    if (got == normalize_host(ccc_host)) return true;
+    for (const auto& extra : extra_hosts) {
+        const std::string want = normalize_host(extra);
+        if (!want.empty() && got == want) return true;
+    }
+    return false;
 }
 
 std::string make_private_temp_dir(const std::string& prefix) {

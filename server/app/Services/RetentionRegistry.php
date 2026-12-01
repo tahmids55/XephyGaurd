@@ -66,7 +66,7 @@ final class RetentionRegistry
 
     /** Tables that are deliberately never purged here (config, people, audit trail, framework). */
     public const KEPT = [
-        'agents', 'alert_reviews', 'audit_log', 'blocklist_entries', 'cache', 'cache_locks', 'consents',
+        'agents', 'alert_reviews', 'allowlist_entries', 'allowlist_templates', 'audit_log', 'blocklist_entries', 'cache', 'cache_locks', 'consents',
         'enrollment_tokens', 'enrollments', 'failed_jobs', 'job_batches', 'jobs', 'lab_sessions', 'labs',
         'lms_exams', 'lms_options', 'lms_questions', 'lms_test_cases', 'migrations', 'password_reset_tokens', 'pcs', 'policy_generation', 'profiles', 'resolved_policies', 'rules', 'seats',
         'session_pcs', 'sessions', 'settings', 'signature_versions', 'students', 'timetable_entries', 'users',

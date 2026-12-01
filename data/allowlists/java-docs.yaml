@@ -1,0 +1,9 @@
+# The Java SE API pages (javadoc) on docs.oracle.com load only from docs.oracle.com. The entry also opens
+# the rest of Oracle's documentation on that host. Not included: dev.java (its pages also need the
+# general-purpose CDN cdn.jsdelivr.net, which serves any npm or GitHub file).
+slug: java-docs
+name: Java SE documentation
+description: >-
+  The Java SE API documentation (javadoc) and guides at docs.oracle.com.
+domains:
+  - docs.oracle.com

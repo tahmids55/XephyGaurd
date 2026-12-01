@@ -53,11 +53,16 @@ std::string upper(std::string s) {
 }
 
 struct FakeTrust final : ITrustStore {
-    std::vector<std::string> installed, removed;
+    std::vector<std::string> installed, installed_lab, removed;
     bool fail_install = false;
     bool install(const std::string& /*pem*/, const std::string& sha) override {
         if (fail_install) return false;
         installed.push_back(sha);
+        return true;
+    }
+    bool install_lab_ca(const std::string& /*pem*/, const std::string& sha) override {
+        if (fail_install) return false;
+        installed_lab.push_back(sha);
         return true;
     }
     bool remove(const std::string& sha) override {
@@ -131,5 +136,88 @@ TEST_CASE("agent installs, replaces and removes the interception CA") {
         CHECK_FALSE(fs::exists(file));
         CHECK(read_file(cfg.ca_file) == lab);   // the lab CA is never touched
     }
+    fs::remove_all(dir);
+}
+
+TEST_CASE("lab CA is installed into system trust store on enrollment and approval (BUG-09)") {
+    const fs::path dir = fs::temp_directory_path() / ("xglab-" + random_hex(4));
+    fs::create_directories(dir);
+    const std::string lab1 = make_cert("Lab CA 1", true);
+    const std::string lab2 = make_cert("Lab CA 2", true);
+    const std::string leaf = make_cert("Agent Leaf", false);
+    const std::string sha1 = *crypto::cert_fingerprint(lab1);
+    const std::string sha2 = *crypto::cert_fingerprint(lab2);
+
+    // 1. Agent::on_enroll_approved writes valid ca_pem and installs it via plat_.trust->install_lab_ca.
+    {
+        ServicePlatform plat;
+        plat.system = std::make_unique<test::FakeSystem>();
+        auto trust = std::make_unique<FakeTrust>();
+        FakeTrust* t = trust.get();
+        plat.trust = std::move(trust);
+        Config cfg = Config::defaults();
+        cfg.data_dir = dir.string();
+        cfg.ca_file = (dir / "ca.crt").string();
+        cfg.cert_file = (dir / "agent.crt").string();
+        REQUIRE(write_file_atomic(cfg.ca_file, lab1));
+
+        Agent agent(cfg, (dir / "agent.toml").string(), plat);
+        agent.post(msg::EnrollApproved{leaf, lab2, "tok-1", 42});
+        agent.drain();
+        CHECK(read_file(cfg.ca_file) == lab2);
+        CHECK(t->installed_lab == std::vector<std::string>{sha2});
+        CHECK(t->installed.empty());
+    }
+
+    // 2. Agent::on_enroll_approved ignores invalid ca_pem (does not overwrite ca.crt or touch trust store).
+    {
+        const fs::path dir2 = dir / "invalid";
+        fs::create_directories(dir2);
+        ServicePlatform plat;
+        plat.system = std::make_unique<test::FakeSystem>();
+        auto trust = std::make_unique<FakeTrust>();
+        FakeTrust* t = trust.get();
+        plat.trust = std::move(trust);
+        Config cfg = Config::defaults();
+        cfg.data_dir = dir2.string();
+        cfg.ca_file = (dir2 / "ca.crt").string();
+        cfg.cert_file = (dir2 / "agent.crt").string();
+        REQUIRE(write_file_atomic(cfg.ca_file, lab1));
+
+        Agent agent(cfg, (dir2 / "agent.toml").string(), plat);
+        agent.post(msg::EnrollApproved{leaf, "not-a-valid-pem", "tok-2", 43});
+        agent.drain();
+        CHECK(read_file(cfg.ca_file) == lab1);
+        CHECK(t->installed_lab.empty());
+    }
+
+    // 3. CLI enroll() installs lab CA after fingerprint verification, and never on fingerprint mismatch.
+    {
+        const fs::path dir3 = dir / "cli";
+        fs::create_directories(dir3);
+        Config cfg = Config::defaults();
+        cfg.ccc_host = "127.0.0.1";
+        cfg.data_dir = dir3.string();
+        cfg.ca_file = (dir3 / "ca.crt").string();
+        // Unwritable/missing parent dir makes Step 3 (generate_key_and_csr) fail immediately with exit 6
+        // after Step 2 (CA verification + trust store install) completes, with no network I/O.
+        cfg.key_file = (dir3 / "nonexistent_dir" / "agent.key").string();
+        REQUIRE(write_file_atomic(cfg.ca_file, lab1));
+
+        test::FakeSystem sys;
+        FakeTrust trust;
+        EnrollOptions o;
+        o.key = "XG-TEST";
+        o.wait = false;
+
+        o.ca_fingerprint = std::string(64, '0');  // mismatch
+        CHECK(enroll(cfg, (dir3 / "agent.toml").string(), o, sys, &trust) == 5);
+        CHECK(trust.installed_lab.empty());
+
+        o.ca_fingerprint = sha1;  // match
+        CHECK(enroll(cfg, (dir3 / "agent.toml").string(), o, sys, &trust) == 6);
+        CHECK(trust.installed_lab == std::vector<std::string>{sha1});
+    }
+
     fs::remove_all(dir);
 }

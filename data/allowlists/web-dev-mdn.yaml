@@ -1,0 +1,16 @@
+# MDN serves its pages and assets from developer.mozilla.org (browser-compat data from
+# bcd.developer.mozilla.org, covered as a subdomain). The interactive examples and the Playground run in
+# frames on mdnplay.dev (PLAYGROUND_BASE_HOST in MDN's client script), so it is listed too.
+# Domain fronting (allowlist Step 10, accepted by the owner 2026-12-01): developer.mozilla.org and mdnplay.dev are on
+# Fastly, which answers a request with their SNI and another Host with that other Fastly customer's site (checked
+# 2026-12-01: pypi.org, reddit.com; no AI chat site tried is on Fastly). A browser cannot set Host; curl or a
+# script can. The proxy does not decrypt these hosts, so it cannot see it.
+slug: web-dev-mdn
+name: Web development (MDN)
+description: >-
+  MDN Web Docs (HTML, CSS, JavaScript, Web APIs), with its interactive examples.
+  Its hosts are on the Fastly CDN, which serves other Fastly sites (e.g. pypi.org, reddit.com)
+  to a tool that sets its own Host header; the CCC cannot see that (docs/plan/allowlist-redteam.md).
+domains:
+  - developer.mozilla.org
+  - mdnplay.dev

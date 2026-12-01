@@ -220,7 +220,7 @@ public:
     virtual void pump(int ms) = 0;
 };
 
-/// OS and browser trust for the web proxy's interception CA (server S-75). Never the agent's own TLS trust.
+/// OS and browser trust for CAs managed by the agent (interception CA and lab CA). Never the agent's own TLS trust.
 class ITrustStore {
 public:
     virtual ~ITrustStore() = default;
@@ -228,6 +228,11 @@ public:
     virtual bool install(const std::string& pem, const std::string& sha) = 0;
     /// Removes the root this agent installed with SHA-256 `sha`; nothing else. True if it is gone.
     virtual bool remove(const std::string& sha) = 0;
+    /// Installs the lab CA (`ca.crt`) as a trusted root. Defaults to `install()` on stores that key certs
+    /// independently (Windows LocalMachine\Root); Linux overrides this to keep the lab CA file separate.
+    virtual bool install_lab_ca(const std::string& pem, const std::string& sha) {
+        return install(pem, sha);
+    }
 };
 
 /// Everything the service process needs from the OS.
@@ -281,5 +286,8 @@ std::string default_log_dir();
 std::string default_config_dir();
 /// Installed path of the session helper binary.
 std::string default_helper_path();
+/// Resolves Windows helper path relative to `self_exe` first, then `config_dir` / `program_files` (BUG-04).
+std::string resolve_windows_helper_path(const std::string& self_exe, const std::string& config_dir,
+                                        const std::string& program_files);
 
 }  // namespace xg

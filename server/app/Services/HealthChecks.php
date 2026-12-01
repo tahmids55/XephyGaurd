@@ -154,7 +154,14 @@ class HealthChecks
             $waiting = max(0, $n('spilled') - $n('replayed') - $n('purged'));
             $age = is_int($s['updated_at'] ?? null) ? now()->getTimestamp() - $s['updated_at'] : null;
             $detail = sprintf('%d queued, %d waiting for replay, %d replayed, %d refused, %d lost, %d repeats skipped',
-                $n('queued'), $waiting, $n('replayed'), $n('rejected'), $lost, $n('deduped_allowed') + $n('deduped_observed'));
+                $n('queued'), $waiting, $n('replayed'), $n('rejected'), $lost,
+                $n('deduped_allowed') + $n('deduped_observed') + $n('deduped_allowlist'));
+            if ($n('capped_allowlist') > 0) {   // allowlist refusals over a PC's per-minute cap (F135 Step 9): counted only
+                $detail .= sprintf(', %d allowlist refusals over the per-PC cap', $n('capped_allowlist'));
+            }
+            if ($n('quiet_allowlist') > 0) {   // allowlist refusals of known background hosts (F135 Step 10): counted only
+                $detail .= sprintf(', %d background refusals not logged', $n('quiet_allowlist'));
+            }
             if ($age === null || $age > 300) {
                 return [false, 'Proxy counters not updated for '.($age === null ? 'an unknown time' : intdiv($age, 60).' minutes').": $detail"];
             }

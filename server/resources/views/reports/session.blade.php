@@ -89,6 +89,20 @@
     @endforeach
   </tbody></table>
   @endif
+  @if(!empty($refused) && $refused->count())
+  <h2>Not on the allowlist ({{ $refused->count() }})</h2>
+  <p class="muted">Hosts the session's allowlist refused (host names only). They include websites a PC contacts by itself in the background (updates, browser and system services), so a row here is not a sign of misconduct, and they never count towards a score.</p>
+  <table class="tbl"><thead><tr><th>PC</th><th>Host</th><th class="right">Times (at most one per 5 min)</th><th>First seen</th></tr></thead><tbody>
+    @foreach($refused as $b)
+      <tr>
+        <td class="name">{{ $b->pc?->name ?? ('PC-' . $b->pc_id) }}</td>
+        <td class="mono">{{ $b->host }}</td>
+        <td class="right num">{{ $b->n }}</td>
+        <td class="mono muted">{{ \Illuminate\Support\Carbon::parse($b->first_at)->format('H:i:s') }}</td>
+      </tr>
+    @endforeach
+  </tbody></table>
+  @endif
   @if(!empty($pastes) && $pastes->count())
   <h2>Large pastes ({{ $pastes->count() }})</h2>
   <table class="tbl"><thead><tr><th>Time</th><th>Size</th><th>From</th><th>Into</th></tr></thead><tbody>

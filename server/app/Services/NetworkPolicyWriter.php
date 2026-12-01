@@ -4,14 +4,18 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Models\AllowlistEntry;
 use App\Models\BlocklistEntry;
 use App\Models\Pc;
+use App\Models\Profile;
 use App\Models\Setting;
+use Illuminate\Support\Facades\Log;
+use InvalidArgumentException;
 use RuntimeException;
 
 /**
  * Writes the network policy state document consumed by the DNS / nftables / proxy sidecars
- * (proxy/xg_netpolicy). Called whenever sessions, modes, overrides, isolation or blocklists change.
+ * (proxy/xg_netpolicy). Called whenever sessions, modes, overrides, isolation, blocklists or allowlist templates change.
  */
 class NetworkPolicyWriter
 {
@@ -23,6 +27,8 @@ class NetworkPolicyWriter
         $groupCats = ['test' => [], 'block_ai' => []];
         $udm14Clients = [];
         $sessionClients = [];   // every PC in a running session, whatever its profile blocks (proxy Step 27, I-PROXY-10)
+        $allowPcs = [];         // pc id => [ip, profile, block categories]: session PCs on an allowlist (F135)
+        $allowBlocks = false;
         $udm14 = true;
         $pcs = Pc::query()->active()->whereNotNull('ip')->get();
         $effective = $this->policies->effectiveMany($pcs->reject(fn ($pc) => $pc->isolated));   // fixed query count (S-24)
@@ -42,6 +48,17 @@ class NetworkPolicyWriter
                 continue;
             }
             $sessionClients[] = $pc->ip;
+            // F135: a Test / Practice profile (also a per-PC override) that picks templates puts the PC in the
+            // allowlist group, never in test / block_ai; checked before `exempt`, since an allowlist restricts
+            if ($profile->picksAllowlist()) {
+                $allowPcs[$pc->id] = [$pc->ip, $profile, $cats];
+                if ($cats) {
+                    $allowBlocks = true;                                  // blocks like a test / block_ai PC
+                    $udm14 = $udm14 && ($net['google_udm14'] ?? true);
+                }
+
+                continue;
+            }
             if ($override && ! $cats) {
                 $groups['exempt'][] = $pc->ip;          // accommodation: profile without blocking
 
@@ -56,7 +73,12 @@ class NetworkPolicyWriter
             $udm14 = $udm14 && ($net['google_udm14'] ?? true);
         }
         $udm14Clients = array_values(array_unique($udm14Clients));
-        $forceUdm14 = ! empty($udm14Clients) || (($groups['test'] !== [] || $groups['block_ai'] !== []) && $udm14);
+        $forceUdm14 = ! empty($udm14Clients) || (($groups['test'] !== [] || $groups['block_ai'] !== [] || $allowBlocks) && $udm14);
+        $allow = $allowPcs === [] ? null : $this->allowlists($allowPcs, $groups);
+        if ($allow) {
+            $groups['allowlist'] = $allow['ips'];
+            $groupCats['allowlist'] = $allow['categories'];
+        }
 
         $categories = [];
         $paths = [];
@@ -71,7 +93,7 @@ class NetworkPolicyWriter
         $version = (int) Setting::get('net_state_version', 0) + 1;
         $logUrls = PrivacySettings::logUrls();
 
-        return [
+        $state = [
             'version' => $version,
             'generated_at' => now()->toIso8601String(),
             'network_mode' => Setting::get('network_mode'),
@@ -107,6 +129,84 @@ class NetworkPolicyWriter
             // no events_token: the proxy reads env XG_INTERNAL_TOKEN (proxy Step 13, I-PROXY-13; S-60)
             'events_url' => rtrim(config('xephyguard.internal_url'), '/').'/api/internal/net-events',
         ];
+        if ($allow) {
+            // F135 contract (docs/plan/allowlist.md): written only while an allowlist PC exists, so a lab without one
+            // gets today's document unchanged (missing fields = no allowlist for the proxy)
+            $state['allowlists'] = $allow['lists'];
+            $state['allowlist_clients'] = $allow['clients'];
+            // known OS / browser service hosts whose refusals the proxy counts instead of logging (Step 10, owner
+            // 2026-12-01); data/network/proxy.yaml `allowlist_quiet_hosts`, not a setting
+            $state['allowlist_quiet'] = NetworkSeed::defaults('allowlist_quiet_hosts');
+        }
+
+        return $state;
+    }
+
+    /**
+     * The allowlist part of the state document (F135, docs/plan/allowlist.md "State-document contract"). One key
+     * `p<profile id>` per effective profile: the union of the enabled entries of its templates, normalized, sorted and
+     * de-duplicated. A template that is gone or has no enabled entry adds nothing, so a profile left with none gives
+     * [] = CCC only (fail closed), never "no allowlist". `categories` = the block categories of those profiles
+     * (decision 2: the blocklist wins; `always_block` applies to every group already). Group precedence as proxy
+     * State._disjoint (exempt, isolated, allowlist, test, block_ai): an IP already exempt or isolated is left out, an
+     * allowlist IP is taken out of test / block_ai, an IP shared by two PCs keeps the lower PC id's key.
+     * One query for all templates, whatever the number of PCs.
+     *
+     * @param  array<int, array{0: string, 1: Profile, 2: list<string>}>  $allowPcs  keyed by PC id
+     * @param  array<string, list<string>>  $groups  test / block_ai lose the allowlist IPs
+     * @return array{ips: list<string>, lists: array<string, list<string>>, clients: array<string, list<string>>, categories: list<string>}|null
+     */
+    private function allowlists(array $allowPcs, array &$groups): ?array
+    {
+        ksort($allowPcs);
+        $slugs = [];
+        foreach ($allowPcs as [, $profile]) {
+            $slugs = array_merge($slugs, $profile->allowlistTemplates());
+        }
+        $domains = [];   // slug => [domain, ...]
+        foreach (AllowlistEntry::query()->join('allowlist_templates', 'allowlist_templates.id', '=', 'allowlist_entries.template_id')
+            ->whereIn('allowlist_templates.slug', array_values(array_unique($slugs)))->where('allowlist_entries.enabled', true)
+            ->get(['allowlist_templates.slug as slug', 'allowlist_entries.value as value']) as $e) {
+            try {
+                $domains[$e->slug][] = AllowlistService::normalize((string) $e->value);
+            } catch (InvalidArgumentException $ex) {
+                Log::warning("allowlist {$e->slug}: skipping a stored entry: {$ex->getMessage()}");
+            }
+        }
+        $taken = array_fill_keys(array_merge($groups['exempt'], $groups['isolated']), true);
+        $ips = [];
+        $lists = [];
+        $clients = [];
+        $cats = [];
+        foreach ($allowPcs as [$ip, $profile, $pcCats]) {
+            if (isset($taken[$ip])) {
+                continue;
+            }
+            $taken[$ip] = true;
+            $key = 'p'.$profile->id;
+            if (! isset($lists[$key])) {
+                $set = [];
+                foreach ($profile->allowlistTemplates() as $slug) {
+                    $set = array_merge($set, $domains[$slug] ?? []);
+                }
+                $set = array_values(array_unique($set));
+                sort($set, SORT_STRING);
+                $lists[$key] = $set;
+            }
+            $ips[] = $ip;
+            $clients[$key][] = $ip;
+            $cats = array_values(array_unique(array_merge($cats, $pcCats)));
+        }
+        if ($ips === []) {
+            return null;
+        }
+        foreach (['test', 'block_ai'] as $g) {
+            $groups[$g] = array_values(array_diff($groups[$g], $ips));
+        }
+        ksort($lists, SORT_NATURAL);
+        ksort($clients, SORT_NATURAL);
+
+        return ['ips' => $ips, 'lists' => $lists, 'clients' => $clients, 'categories' => $cats];
     }
 
     /**

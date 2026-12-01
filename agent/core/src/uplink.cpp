@@ -82,26 +82,60 @@ net::HttpsClient& Uplink::api(const UplinkView& v) {
     return *api_;
 }
 
-void Uplink::poll_enrollment(const UplinkView& v) {
+int Uplink::poll_enrollment(const UplinkView& v, int64_t now) {
     if (v.enrollment_id.empty()) {
         if (!warned_not_enrolled_) {
             log::warn("agent is not enrolled: run `xephyguard-agent enroll --key <lab key>`");
             warned_not_enrolled_ = true;
         }
-        return;
+        return kEnrollPollMs;
     }
-    if (enroll_posted_for_ == v.enrollment_id) return;  // the core is applying it
-    net::HttpsClient c(v.ccc_host, v.api_port, tls_options_for(v, false));
-    auto r = c.request("GET", std::string(protocol::kEnrollPath) + "/" + v.enrollment_id + "?poll_token=" + v.poll_token);
-    if (!r.ok()) return;
+    if (enroll_state_id_ != v.enrollment_id) {
+        enroll_state_id_ = v.enrollment_id;
+        enroll_stopped_ = false;
+        enroll_error_status_.clear();
+        enroll_next_poll_ms_ = 0;
+    }
+    if (enroll_posted_for_ == v.enrollment_id) return kEnrollPollMs;  // the core is applying it
+    if (enroll_stopped_) return kEnrollBackoffMs;
+    if (now < enroll_next_poll_ms_) {
+        return int(std::clamp<int64_t>(enroll_next_poll_ms_ - now, 1, kEnrollBackoffMs));
+    }
+
+    net::HttpResponse r;
+    if (enroll_fetcher_) {
+        r = enroll_fetcher_(v);
+    } else {
+        net::HttpsClient c(v.ccc_host, v.api_port, tls_options_for(v, false));
+        r = c.request("GET", std::string(protocol::kEnrollPath) + "/" + v.enrollment_id + "?poll_token=" + v.poll_token);
+    }
+    if (!r.ok()) return kEnrollPollMs;
     auto j = json::parse(r.body, nullptr, false);
     const auto st = jr::str(j, "status");
     msg::EnrollApproved a{jr::str(j, "cert_pem"), jr::str(j, "ca_pem"), jr::str(j, "token"), jr::i64(j, "pc_id", 0, 1)};
     if (st == "approved" && !a.cert_pem.empty() && !a.token.empty() && a.pc_id > 0) {
         if (core_.post(std::move(a))) enroll_posted_for_ = v.enrollment_id;
-        return;
+        return kEnrollPollMs;
     }
-    if (st == "rejected") log::error("enrollment was rejected by the CCC administrator");
+    if (st == "rejected") {
+        if (enroll_error_status_ != st) {
+            log::error("enrollment #{} was rejected by the CCC administrator; stopping polling (re-run `xephyguard-agent enroll`)",
+                       v.enrollment_id);
+            enroll_error_status_ = st;
+        }
+        enroll_stopped_ = true;
+        return kEnrollBackoffMs;
+    }
+    if (st == "collected" || st == "superseded") {
+        if (enroll_error_status_ != st) {
+            log::error("enrollment #{} status is '{}'; backing off {} s (re-run `xephyguard-agent enroll` if this PC stays offline)",
+                       v.enrollment_id, st, kEnrollBackoffMs / 1000);
+            enroll_error_status_ = st;
+        }
+        enroll_next_poll_ms_ = now + kEnrollBackoffMs;
+        return kEnrollBackoffMs;
+    }
+    return kEnrollPollMs;
 }
 
 bool Uplink::fetch_policy(const UplinkView& v) {
@@ -154,11 +188,11 @@ bool Uplink::flush_once() {
 void Uplink::run(const std::atomic<bool>& stop) {
     int fail_backoff_s = 1;
     while (!stop) {
-        int wait_ms = 5000;
+        int wait_ms = kEnrollPollMs;
         try {
             const auto v = view_.get();
             if (!v->enrolled) {
-                poll_enrollment(*v);
+                wait_ms = poll_enrollment(*v, steady_ms());
             } else {
                 const int64_t now = steady_ms();
                 if (policy_dirty_ && now - last_policy_fetch_ >= kMinPolicyFetchGapMs) {

@@ -7,6 +7,7 @@
 
 #include "xg/agent.hpp"
 #include "xg/log.hpp"
+#include "xg/tls.hpp"
 #include "xg/util.hpp"
 
 using namespace xg;
@@ -46,6 +47,7 @@ bool arg_flag(std::vector<std::string>& args, const std::string& name) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    net::net_init();
     std::vector<std::string> args(argv + 1, argv + argc);
     std::string cmd = "run";
     if (!args.empty() && args[0].rfind("--", 0) != 0) {
@@ -84,7 +86,7 @@ int main(int argc, char** argv) {
         o.wait_timeout_s = std::stoi(arg_value(args, "--timeout", "0"));
         o.trust_on_first_use = arg_flag(args, "--trust-on-first-use");
         auto plat = make_service_platform(cfg);
-        return enroll(cfg, config_path, o, *plat->system);
+        return enroll(cfg, config_path, o, *plat->system, plat->trust.get());
     }
 
     if (cmd == "status") {

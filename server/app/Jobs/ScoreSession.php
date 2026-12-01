@@ -67,7 +67,11 @@ class ScoreSession implements ShouldBeUnique, ShouldQueue
                 'scored' => $result['scored'] ?? 0,
                 'flagged' => $result['flagged'] ?? [],
                 'alerts' => Alert::query()->where('lab_session_id', $session->id)->count(),
-                'blocked_attempts' => NetEvent::query()->where('lab_session_id', $session->id)->where('action', 'blocked')->count(),
+                'blocked_attempts' => NetEvent::query()->where('lab_session_id', $session->id)->where('action', 'blocked')
+                    ->where(fn ($q) => $q->whereNull('category')->orWhere('category', '!=', 'allowlist'))->count(),
+                // F135 Step 9: refusals by an allowlist (incl. background traffic) are counted apart, never as attempts
+                'allowlist_refusals' => NetEvent::query()->where('lab_session_id', $session->id)->where('action', 'blocked')
+                    ->where('category', 'allowlist')->count(),
                 'generated_at' => now()->toIso8601String(),
             ],
         ])->save();

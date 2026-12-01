@@ -25,6 +25,7 @@ class LabFeedTest extends TestCase
         $ev(1, 'process_start', ['exe' => 'ollama']);
         $ev(2, 'heartbeat', []);
         $ev(3, 'window_focus', ['app' => 'firefox', 'title' => 'private title']);
+        $ev(4, 'command_result', ['command_id' => '9', 'status' => 'ok', 'detail' => []]);   // screen_lease acks, every few seconds
         Alert::create(['pc_id' => $pc->id, 'rule_id' => 'r1', 'severity' => 'high',
             'category' => 'tamper', 'title' => 'agent stopped', 'occurred_at' => now()]);
 
@@ -33,7 +34,7 @@ class LabFeedTest extends TestCase
         $this->assertSame([$pc->id], array_column($res->json('tiles'), 'id'));
         $this->assertSame(30, $res->json('tiles.0.score'));
         $this->assertSame(['agent stopped'], array_column($res->json('alerts'), 'title'));
-        // Heartbeats and window titles stay out of the lab-wide feed.
+        // Heartbeats, window titles and command acks stay out of the lab-wide feed.
         $this->assertSame(['started ollama'], array_column($res->json('events'), 'summary'));
         $this->assertSame($pc->name, $res->json('events.0.pc'));
     }

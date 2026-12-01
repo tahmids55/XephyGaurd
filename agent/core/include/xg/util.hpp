@@ -43,8 +43,10 @@ bool write_file_atomic(const std::string& path, const std::string& content, File
 /// Re-applies owner-only access to an existing secret (0600 / SYSTEM+Administrators protected DACL), e.g. for
 /// files written by older versions. Returns false if it could not.
 bool protect_secret_file(const std::string& path);
-/// True if `url` is https://<ccc_host>[:port]/... (case-insensitive host, no userinfo, no other characters).
-bool trusted_pac_url(const std::string& url, const std::string& ccc_host);
+/// True if `url` is https://<host>[:port]/... (no userinfo, no other characters) where `<host>` matches
+/// `ccc_host` or any IP/host in `extra_hosts` (case-insensitive, IPv6 brackets stripped).
+bool trusted_pac_url(const std::string& url, const std::string& ccc_host,
+                     const std::vector<std::string>& extra_hosts = {});
 
 /// Creates a new, empty directory only the caller can use (mkdtemp 0700 on POSIX) under the system temp dir.
 /// Returns an empty string on failure. Never reuses an existing directory.

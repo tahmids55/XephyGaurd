@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Middleware;
 
 use App\Models\Agent;
+use App\Models\Enrollment;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -53,6 +54,13 @@ class AuthenticateAgent
             return response()->json(['error' => 'rate limited'], 429, ['Retry-After' => RateLimiter::availableIn($key)]);
         }
         RateLimiter::hit($key, 60);
+        if ($agent->credentials_confirmed_at === null) {
+            Enrollment::query()
+                ->where('pc_id', $agent->pc_id)
+                ->whereNotNull('issued_token')
+                ->update(['issued_token' => null]);
+            $agent->forceFill(['credentials_confirmed_at' => now()])->save();
+        }
         $request->attributes->set('agent', $agent);
 
         return $next($request);

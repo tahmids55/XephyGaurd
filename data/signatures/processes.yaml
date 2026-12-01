@@ -24,7 +24,12 @@ rules:
     category: local_llm
     severity: high
     description: LM Studio
-    match: { exe: [lmstudio, "lm studio", lms, lm-studio] }
+    match: { exe: [lmstudio, "lm studio", lm-studio] }
+  - id: proc.lmstudio_cli
+    category: local_llm
+    severity: medium
+    description: LM Studio CLI (lms; generic exe name, alert-only)
+    match: { exe: [lms] }
   - id: proc.koboldcpp
     category: local_llm
     severity: high
@@ -34,11 +39,14 @@ rules:
     category: local_llm
     severity: high
     description: GPT4All
-    match: { exe: [gpt4all], cmdline_contains: [gpt4all] }
+    match:
+      exe: [gpt4all]
+      interpreters: [python, python3, pythonw, python3.10, python3.11, python3.12, python3.13]
+      cmdline_contains: [gpt4all]
   - id: proc.jan
     category: local_llm
-    severity: high
-    description: Jan desktop
+    severity: medium
+    description: Jan desktop (generic exe name, alert-only)
     match: { exe: [jan] }
   - id: proc.localai
     category: local_llm
@@ -71,8 +79,8 @@ rules:
     match: { exe: [zed, zed-editor] }
   - id: proc.editor.void
     category: ai_editor
-    severity: high
-    description: Void AI editor
+    severity: medium
+    description: Void AI editor (generic exe name, alert-only)
     match: { exe: [void] }
   - id: proc.editor.antigravity
     category: ai_editor
@@ -113,7 +121,12 @@ rules:
     category: ai_desktop
     severity: high
     description: Perplexity / Comet browser
-    match: { exe: [perplexity, comet, "comet browser"] }
+    match: { exe: [perplexity, "comet browser"] }
+  - id: proc.desktop.comet
+    category: ai_desktop
+    severity: medium
+    description: Comet AI browser (generic exe name, alert-only)
+    match: { exe: [comet] }
   - id: proc.desktop.gemini
     category: ai_desktop
     severity: high
@@ -127,8 +140,13 @@ rules:
   - id: proc.desktop.chat_clients
     category: ai_desktop
     severity: high
-    description: Third-party AI chat clients (Cherry Studio, Chatbox, AnythingLLM, Msty, LobeChat, 5ire, Poe, Monica, Sider, Grok)
-    match: { exe: ["cherry studio", cherrystudio, chatbox, anythingllm, "anything llm", msty, lobechat, "lobe chat", 5ire, poe, monica, sider, grok, "grok desktop", manus, genspark, "open webui", librechat, "big-agi", "chatgpt-next-web", nextchat, "boltai", "typingmind", "raycast ai"] }
+    description: Third-party AI chat clients (Cherry Studio, Chatbox, AnythingLLM, Msty, LobeChat, 5ire, Monica, Sider, Grok)
+    match: { exe: ["cherry studio", cherrystudio, chatbox, anythingllm, "anything llm", msty, lobechat, "lobe chat", 5ire, monica, sider, grok, "grok desktop", manus, genspark, "open webui", librechat, "big-agi", "chatgpt-next-web", nextchat, "boltai", "typingmind", "raycast ai"] }
+  - id: proc.desktop.poe
+    category: ai_desktop
+    severity: medium
+    description: Poe AI desktop client (generic exe name, alert-only)
+    match: { exe: [poe] }
 
   # ---- CLI agents (often node/python scripts) -------------------------------
   - id: proc.cli.claude_code

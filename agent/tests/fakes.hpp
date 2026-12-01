@@ -65,6 +65,19 @@ public:
     std::vector<ExtensionInfo> scan() override { return list; }
 };
 
+class FakeFiles : public IFileWatcher {
+public:
+    std::vector<std::string> last_dirs;
+    int watch_calls = 0;
+    int stop_calls = 0;
+    bool watch(const std::vector<std::string>& dirs, std::function<void(const FileActivity&)>) override {
+        ++watch_calls;
+        last_dirs = dirs;
+        return !dirs.empty();
+    }
+    void stop() override { ++stop_calls; }
+};
+
 class FakeSystem : public ISystemInfo {
 public:
     std::vector<UserSession> sess{{"alice", "/home/alice", 1000, ":0", "x11", true}};

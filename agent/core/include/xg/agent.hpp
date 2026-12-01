@@ -80,6 +80,7 @@ public:
     void publish_view();
     void check_helpers();
     void set_helper_grace_for_tests(int64_t ms) { helper_grace_ms_ = ms; }
+    void set_helper_silent_for_tests(int64_t ms) { helper_silent_ms_ = ms; }
     /// IPC thread (thread-safe): accepts one evidence JPEG record, only from the helper the core asked
     /// (`evidence_snap`), and posts it to the core. Anything else is dropped. True if posted.
     bool offer_evidence_record(const IIpcServer::Peer& peer, std::string&& jpeg);
@@ -87,6 +88,13 @@ public:
     void on_evidence_jpeg(const IIpcServer::Peer& peer, std::string&& jpeg);
     /// Where checked evidence goes (default: the uplink). Tests capture it.
     void set_evidence_out_for_tests(std::function<void(EvidenceUpload)> f) { evidence_out_ = std::move(f); }
+    /// Override DNS resolution of cfg_.ccc_host (default: net::resolve_host_ips). Tests inject fixed IPs.
+    void set_host_resolver_for_tests(std::function<std::vector<std::string>(const std::string&)> f) {
+        host_resolver_ = std::move(f);
+        ccc_ips_host_.clear();
+        ccc_ips_cache_.clear();
+        ccc_ips_at_ms_ = 0;
+    }
 
     static constexpr int64_t kEvidenceGapMs = 30000;    // at most one auto screenshot per 30 s (DECISIONS #32)
     static constexpr int64_t kEvidenceReplyMs = 10000;  // the helper must answer within this
@@ -127,8 +135,9 @@ private:
     void flush_keystats(int64_t now, bool force);
     void flush_file_activity();
     void push_helper_config();
-    /// The policy's PAC URL if proxy_only and it is https:// on the CCC host; empty otherwise.
+    /// The policy's PAC URL if proxy_only and it is https:// on the CCC host or its resolved IP; empty otherwise.
     std::string effective_pac_url() const;
+    std::vector<std::string> ccc_host_ips() const;
     void apply_extension_blocklist();
     void notify_student(const std::string& title, const std::string& body, bool urgent);
     void restart_watchers();
@@ -167,6 +176,7 @@ private:
     uint64_t suppressed_hits_ = 0;
     bool input_running_ = false;
     bool files_running_ = false;
+    std::vector<std::string> watched_homes_;
     uint32_t paste_chords_ = 0;
     std::set<std::string> probed_ports_;
     std::string last_ext_hash_;
@@ -187,6 +197,7 @@ private:
     KeyStatsAggregator keys_;
     std::map<std::string, json> file_agg_;
     std::map<uint64_t, IIpcServer::Peer> helpers_;
+    std::map<uint64_t, int64_t> helper_last_msg_;  // conn_id -> steady_ms() of last IPC message/connect (BUG-04)
     /// Token bucket per helper connection: helper data is user-controlled (I-AGENT-16, I-AGENT-23).
     struct PeerBudget { double tokens = 0; int64_t last_ms = 0; uint64_t dropped = 0; int64_t last_warn_ms = 0; };
     std::map<uint64_t, PeerBudget> peer_budget_;
@@ -194,6 +205,7 @@ private:
     struct LostHelper { int64_t since = 0; std::string user; };
     std::map<uint32_t, LostHelper> lost_helpers_;  // uid -> helper disconnect, pending the grace period
     int64_t helper_grace_ms_ = 90000;
+    int64_t helper_silent_ms_ = 60000;
     int64_t helper_missing_since_ = 0;
     bool helper_missing_reported_ = false;
     std::map<std::string, std::string> file_hashes_;
@@ -223,6 +235,10 @@ private:
     int64_t last_evidence_req_ = 0;  // steady_ms() of the last request sent to a helper; 0 = never
     std::atomic<uint64_t> evidence_wait_conn_{0};  // read by the IPC thread: the one conn allowed to send a JPEG
     std::function<void(EvidenceUpload)> evidence_out_;
+    std::function<std::vector<std::string>(const std::string&)> host_resolver_;
+    mutable std::string ccc_ips_host_;
+    mutable std::vector<std::string> ccc_ips_cache_;
+    mutable int64_t ccc_ips_at_ms_ = 0;
     bool reevaluate_ = false;
 };
 
@@ -235,7 +251,8 @@ struct EnrollOptions {
     int wait_timeout_s = 0;     // 0 = forever
     bool trust_on_first_use = false;
 };
-int enroll(Config& cfg, const std::string& config_path, const EnrollOptions& opts, ISystemInfo& sys);
+int enroll(Config& cfg, const std::string& config_path, const EnrollOptions& opts, ISystemInfo& sys,
+           ITrustStore* trust = nullptr);
 /// Takes the CCC address from a discovery reply; never its CA fingerprint.
 void apply_discovery(Config& cfg, const net::DiscoveryResult& d);
 

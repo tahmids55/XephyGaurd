@@ -1,0 +1,10 @@
+# cppreference.com is a self-hosted MediaWiki: pages, styles, scripts and images come from
+# en.cppreference.com and upload.cppreference.com (both covered by the one entry, subdomains match).
+# Not included on purpose: the "Run this code" button's online compiler (would let students run code
+# outside the CCC) and the site's analytics.
+slug: cpp-reference
+name: C++ reference (cppreference.com)
+description: >-
+  The C and C++ language and standard library reference at cppreference.com, all languages.
+domains:
+  - cppreference.com

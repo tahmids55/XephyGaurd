@@ -11,6 +11,7 @@ use App\Models\LabSession;
 use App\Models\Pc;
 use App\Models\Profile;
 use App\Models\Setting;
+use App\Services\AllowlistLabels;
 use App\Services\Audit;
 use App\Services\CommandBus;
 use App\Services\SessionManager;
@@ -26,9 +27,12 @@ class SessionController extends Controller
     public function index()
     {
         $lab = Lab::current();
+        $active = LabSession::activeFor($lab->id)?->load(['profile', 'sessionPcs.pc', 'sessionPcs.overrideProfile']);
 
         return view('sessions.index', [
-            'active' => LabSession::activeFor($lab->id)?->load(['profile', 'sessionPcs.pc', 'sessionPcs.overrideProfile']),
+            'active' => $active,
+            // F135 Step 9: "allowlist: <template names>" for the session and for PCs whose override picks templates
+            'allowlist' => AllowlistLabels::forSession($active),
             'history' => LabSession::query()->with('profile')->where('lab_id', $lab->id)->latest('starts_at')->paginate(20),
             'profiles' => Profile::query()->orderBy('mode')->get(),
             'commands' => Command::query()->with('pc:id,name')->latest()->limit(20)->get(),
@@ -69,7 +73,11 @@ class SessionController extends Controller
             abort(422, $e->getMessage());
         }
 
-        return back()->with('status', 'Network lock set to '.$d['network_lock'].'. PCs switch within seconds.');
+        // allowlist PCs stay `strict` whatever the session chose (F135 Step 8, PolicyService::resolve)
+        $kept = $d['network_lock'] !== 'strict' && AllowlistLabels::forSession($session->fresh())['pcs'] !== []
+            ? ' PCs on an allowlist stay on strict.' : '';
+
+        return back()->with('status', 'Network lock set to '.$d['network_lock'].'. PCs switch within seconds.'.$kept);
     }
 
     public function switchProfile(Request $request, LabSession $session)

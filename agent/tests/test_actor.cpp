@@ -1,9 +1,12 @@
 // Actor-core primitives and message flow (docs/DECISIONS.md "agent actor core").
 #include <catch2/catch_test_macros.hpp>
+#include <iostream>
+#include <sstream>
 #include <string>
 #include <thread>
 
 #include "xg/mailbox.hpp"
+#include "xg/uplink.hpp"
 
 using namespace xg;
 using namespace std::chrono_literals;
@@ -238,6 +241,90 @@ TEST_CASE("helper disconnect is tamper only if the session stays without a helpe
     std::this_thread::sleep_for(50ms);
     c.agent->check_helpers();
     CHECK(tampers() == 1);
+}
+
+TEST_CASE("Uplink::poll_enrollment handles collected, superseded, rejected, and approved (BUG-22)") {
+    struct CerrCapture {
+        std::ostringstream buf;
+        std::streambuf* prev;
+        CerrCapture() : prev(std::cerr.rdbuf(buf.rdbuf())) {}
+        ~CerrCapture() { std::cerr.rdbuf(prev); }
+        size_t count(const std::string& needle) const {
+            const std::string s = buf.str();
+            size_t n = 0, pos = 0;
+            while ((pos = s.find(needle, pos)) != std::string::npos) {
+                ++n;
+                pos += needle.size();
+            }
+            return n;
+        }
+    };
+
+    Snapshot<UplinkView> view;
+    Mailbox<AgentMessage> core(32);
+    AgentStatus status;
+    std::string next_body = R"({"status":"pending"})";
+    int calls = 0;
+    Uplink uplink(nullptr, view, core, status, [&](const UplinkView&) {
+        ++calls;
+        return net::HttpResponse{200, {}, next_body, {}};
+    });
+
+    UplinkView v;
+    v.enrollment_id = "17";
+    v.poll_token = "tok";
+
+    CerrCapture cap;
+
+    // pending: normal 5 s poll interval, no error logged.
+    CHECK(uplink.poll_enrollment(v, 1000) == Uplink::kEnrollPollMs);
+    CHECK(calls == 1);
+    CHECK(cap.count("ERROR") == 0);
+
+    // collected: logs error once and backs off 60 s; early wakeups do not hit the network.
+    next_body = R"({"status":"collected"})";
+    CHECK(uplink.poll_enrollment(v, 6000) == Uplink::kEnrollBackoffMs);
+    CHECK(calls == 2);
+    CHECK(cap.count("status is 'collected'") == 1);
+    CHECK(uplink.poll_enrollment(v, 15000) == Uplink::kEnrollBackoffMs - 9000);
+    CHECK(calls == 2);  // still inside backoff window
+    CHECK(uplink.poll_enrollment(v, 66000) == Uplink::kEnrollBackoffMs);
+    CHECK(calls == 3);
+    CHECK(cap.count("status is 'collected'") == 1);  // logged only once
+
+    // superseded (on a new enrollment id): logs once and backs off 60 s.
+    v.enrollment_id = "18";
+    next_body = R"({"status":"superseded"})";
+    CHECK(uplink.poll_enrollment(v, 70000) == Uplink::kEnrollBackoffMs);
+    CHECK(calls == 4);
+    CHECK(cap.count("status is 'superseded'") == 1);
+    CHECK(uplink.poll_enrollment(v, 130000) == Uplink::kEnrollBackoffMs);
+    CHECK(calls == 5);
+    CHECK(cap.count("status is 'superseded'") == 1);
+
+    // rejected: logs once and stops polling permanently for this enrollment id.
+    v.enrollment_id = "19";
+    next_body = R"({"status":"rejected"})";
+    CHECK(uplink.poll_enrollment(v, 140000) == Uplink::kEnrollBackoffMs);
+    CHECK(calls == 6);
+    CHECK(cap.count("was rejected") == 1);
+    CHECK(uplink.poll_enrollment(v, 500000) == Uplink::kEnrollBackoffMs);
+    CHECK(calls == 6);  // stopped polling
+    CHECK(cap.count("was rejected") == 1);
+
+    // A new enrollment id resets stopped state and delivers approved credentials once.
+    v.enrollment_id = "20";
+    next_body = R"({"status":"approved","cert_pem":"CERT","ca_pem":"CA","token":"TOK","pc_id":42})";
+    CHECK(uplink.poll_enrollment(v, 600000) == Uplink::kEnrollPollMs);
+    CHECK(calls == 7);
+    auto msgs = core.take_all();
+    REQUIRE(msgs.size() == 1);
+    auto* approved = std::get_if<msg::EnrollApproved>(&msgs[0]);
+    REQUIRE(approved != nullptr);
+    CHECK(approved->pc_id == 42);
+    CHECK(approved->token == "TOK");
+    CHECK(uplink.poll_enrollment(v, 605000) == Uplink::kEnrollPollMs);
+    CHECK(calls == 7);  // already posted to core
 }
 
 #ifndef _WIN32

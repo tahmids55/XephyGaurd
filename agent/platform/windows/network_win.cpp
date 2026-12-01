@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "win_common.hpp"
+#include "xg/tls.hpp"
 #include "xg/util.hpp"
 
 namespace xg::win {
@@ -559,6 +560,7 @@ private:
     }
 
     SOCKET open_sni_socket(const std::string& bind_ip) {
+        if (!net::net_init()) return INVALID_SOCKET;
         SOCKET s = socket(AF_INET, SOCK_RAW, IPPROTO_IP);
         if (s == INVALID_SOCKET) return INVALID_SOCKET;
 

@@ -133,7 +133,10 @@ class PolicyService
             'work_dirs' => $agent['work_dirs'] ?? Setting::get('work_dirs', ['~/lab', '~/Documents/Lab', '%USERPROFILE%\\Documents\\Lab']),
             'kill_exempt' => $agent['kill_exempt'] ?? [],
             'signatures_version' => SignatureVersion::active()?->version ?? '',
-            'notice_text' => NoticeText::text(),   // screen sentences generated from the enabled features (S-25)
+            // screen sentences generated from the enabled features (S-25); an allowlist PC in a session is also told
+            // which templates it may reach and that refused website names are recorded (F135 Step 9)
+            'notice_text' => NoticeText::text().(($session && $profile->picksAllowlist())
+                ? ' '.NoticeText::allowlistSentence(AllowlistLabels::templateNames($profile)) : ''),
             // cpu_budget_pct only once an admin has set it; the agent's default is 8 (docs/PROTOCOL.md).
             'screen' => array_filter([
                 'privacy_rules' => app(ScreenPrivacyRules::class)->rules(),
@@ -150,8 +153,11 @@ class PolicyService
                 ? 'https://'.Setting::get('ccc_ip').'/proxy.pac'  // lab CA: a LAN host cannot swap the PAC (F97)
                 : null,
             // Session egress lock on the PC; only meaningful without a gateway, so gateway policies are unchanged.
+            // An allowlist PC (F135 Step 8) is always `strict` (only the CCC, where the proxy runs), whatever the
+            // session chose: without it a PC that ignores the PAC would bypass the allowlist.
             'network_lock' => ($proxyOnly && $session && $mode !== 'always_on')
-                ? (in_array($session->network_lock, LabSession::NETWORK_LOCKS, true) ? $session->network_lock : 'observe')
+                ? ($profile->picksAllowlist() ? 'strict'
+                    : (in_array($session->network_lock, LabSession::NETWORK_LOCKS, true) ? $session->network_lock : 'observe'))
                 : null,
             // The proxy's interception CA the PC must trust; the PEM comes in the response's `interception_ca` (S-75).
             'interception_ca_sha256' => app(CertificateAuthority::class)->interceptionFingerprint(),

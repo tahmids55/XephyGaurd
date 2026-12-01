@@ -3,6 +3,7 @@
 // They read agent state only through the core's UplinkView snapshot (DECISIONS #22).
 #include <atomic>
 #include <condition_variable>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -39,12 +40,23 @@ struct EvidenceUpload {
 /// HTTPS batch uplink (POST /events), policy fetch and enrollment polling.
 class Uplink {
 public:
-    Uplink(EventQueue* queue, const Snapshot<UplinkView>& view, Mailbox<AgentMessage>& core, AgentStatus& status)
-        : queue_(queue), view_(view), core_(core), status_(status) {}
+    using EnrollFetcher = std::function<net::HttpResponse(const UplinkView&)>;
+    static constexpr int kEnrollPollMs = 5000;
+    static constexpr int kEnrollBackoffMs = 60000;
+
+    Uplink(EventQueue* queue, const Snapshot<UplinkView>& view, Mailbox<AgentMessage>& core, AgentStatus& status,
+           EnrollFetcher enroll_fetcher = {})
+        : queue_(queue),
+          view_(view),
+          core_(core),
+          status_(status),
+          enroll_fetcher_(std::move(enroll_fetcher)) {}
 
     void run(const std::atomic<bool>& stop);
     /// Sends one batch (queued events + latest heartbeat). Used by run() and once more at shutdown.
     bool flush_once();
+    /// Polls enrollment once and returns the recommended wait before the next poll (ms).
+    int poll_enrollment(const UplinkView& v, int64_t now);
     /// Asks the next loop iteration to (re)fetch the policy.
     void request_policy() { policy_dirty_ = true; wake(); }
     /// Thread-safe: uploads `u` on the next loop iteration, before the event batch. One slot: a newer upload
@@ -55,19 +67,23 @@ public:
 private:
     bool fetch_policy(const UplinkView& v);
     void send_evidence(const UplinkView& v);
-    void poll_enrollment(const UplinkView& v);
     net::HttpsClient& api(const UplinkView& v);
 
     EventQueue* queue_;
     const Snapshot<UplinkView>& view_;
     Mailbox<AgentMessage>& core_;
     AgentStatus& status_;
+    EnrollFetcher enroll_fetcher_;
     std::unique_ptr<net::HttpsClient> api_;
     std::string api_key_;  // host/port/token the client was built for
     std::atomic<bool> policy_dirty_{true};
     int64_t last_policy_fetch_ = 0;
     bool warned_not_enrolled_ = false;
     std::string enroll_posted_for_;
+    std::string enroll_state_id_;
+    std::string enroll_error_status_;
+    bool enroll_stopped_ = false;
+    int64_t enroll_next_poll_ms_ = 0;
     std::mutex wake_mu_;
     std::condition_variable wake_cv_;
     bool wake_ = false;

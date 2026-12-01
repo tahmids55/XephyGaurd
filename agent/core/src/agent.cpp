@@ -77,7 +77,12 @@ Agent::Agent(Config cfg, std::string config_path, ServicePlatform& plat)
     }
     if (auto p = queue_->kv_get("policy")) {
         auto j = json::parse(*p, nullptr, false);
-        if (!j.is_discarded()) apply_policy(Policy::from_json(j));
+        if (!j.is_discarded()) {
+            // Load cached policy into memory only; slow OS/firewall effects run in Agent::run() after notify_ready() (BUG-02).
+            policy_ = Policy::from_json(j);
+            rules_.set_disabled(policy_.disabled_rules);
+            keys_.set_window(policy_.intervals.keystats_window_s);
+        }
     }
     if (auto r = queue_->kv_get("realtime")) {
         auto j = json::parse(*r, nullptr, false);
@@ -740,9 +745,12 @@ void Agent::on_device_event(const DeviceInfo& d) {
 }
 
 void Agent::on_helper_conn(const IIpcServer::Peer& peer, bool connected) {
-    if (connected) helpers_[peer.conn_id] = peer;
-    else {
+    if (connected) {
+        helpers_[peer.conn_id] = peer;
+        helper_last_msg_[peer.conn_id] = steady_ms();
+    } else {
         helpers_.erase(peer.conn_id);
+        helper_last_msg_.erase(peer.conn_id);
         peer_budget_.erase(peer.conn_id);
         evidence_helpers_.erase(peer.conn_id);
         if (evidence_pending_ && evidence_pending_->conn == peer.conn_id) cancel_evidence("helper disconnected");
@@ -782,6 +790,7 @@ bool Agent::allow_helper_message(const IIpcServer::Peer& peer) {
 }
 
 void Agent::on_helper_message(const IIpcServer::Peer& peer, const std::string& line) {
+    if (helpers_.contains(peer.conn_id)) helper_last_msg_[peer.conn_id] = steady_ms();
     if (line.size() > ipc::kMaxLine) return;
     if (!allow_helper_message(peer)) return;
     auto j = json::parse(line, nullptr, false);
@@ -977,16 +986,35 @@ void Agent::apply_extension_blocklist() {
                                                                              : std::vector<std::string>{});
 }
 
+std::vector<std::string> Agent::ccc_host_ips() const {
+    if (cfg_.ccc_host.empty()) return {};
+    constexpr int64_t kCacheTtlMs = 60000;
+    const int64_t now = steady_ms();
+    if (ccc_ips_host_ == cfg_.ccc_host && !ccc_ips_cache_.empty() && now - ccc_ips_at_ms_ < kCacheTtlMs) {
+        return ccc_ips_cache_;
+    }
+    auto ips = host_resolver_ ? host_resolver_(cfg_.ccc_host) : net::resolve_host_ips(cfg_.ccc_host);
+    if (!ips.empty()) {
+        ccc_ips_host_ = cfg_.ccc_host;
+        ccc_ips_cache_ = ips;
+        ccc_ips_at_ms_ = now;
+    }
+    return ips;
+}
+
 std::string Agent::effective_pac_url() const {
     if (policy_.proxy_mode != "proxy_only" || policy_.proxy_pac_url.empty()) return {};
-    // Written into browser policies and HKCU for every user: only an HTTPS PAC on the CCC itself, so neither a
-    // bad policy value nor a LAN host serving a forged PAC over plain HTTP can redirect the lab's traffic (F97).
-    if (!trusted_pac_url(policy_.proxy_pac_url, cfg_.ccc_host)) {
-        log::warn("policy: ignoring proxy_pac_url {} (must be https on {})", limit(policy_.proxy_pac_url, 200),
-                  cfg_.ccc_host);
-        return {};
+    // Written into browser policies and HKCU for every user: only an HTTPS PAC on the CCC itself (either its
+    // configured host or a resolved IP of that host), so neither a bad policy value nor a LAN host serving a
+    // forged PAC over plain HTTP can redirect the lab's traffic (F97, BUG-32).
+    if (trusted_pac_url(policy_.proxy_pac_url, cfg_.ccc_host)) return policy_.proxy_pac_url;
+    if (istarts_with(policy_.proxy_pac_url, "https://") && !cfg_.ccc_host.empty() &&
+        trusted_pac_url(policy_.proxy_pac_url, cfg_.ccc_host, ccc_host_ips())) {
+        return policy_.proxy_pac_url;
     }
-    return policy_.proxy_pac_url;
+    log::warn("policy: ignoring proxy_pac_url {} (must be https on {} or its resolved IP)",
+              limit(policy_.proxy_pac_url, 200), cfg_.ccc_host);
+    return {};
 }
 
 void Agent::notify_student(const std::string& title, const std::string& body, bool urgent) {
@@ -997,6 +1025,34 @@ void Agent::notify_student(const std::string& title, const std::string& body, bo
 void Agent::check_helpers() {
     if (!plat_.system) return;
     const auto sessions = plat_.system->sessions();
+    std::vector<std::string> homes;
+    for (const auto& s : sessions)
+        if (!s.home.empty() && std::find(homes.begin(), homes.end(), s.home) == homes.end()) homes.push_back(s.home);
+    std::sort(homes.begin(), homes.end());
+    if (homes != watched_homes_) restart_watchers();
+    const int64_t now = steady_ms();
+    // Kill and drop connected helpers that went silent (e.g. suspended/hung) so ensure_helpers() relaunches (BUG-04).
+    std::vector<uint64_t> silent;
+    for (const auto& [id, p] : helpers_) {
+        const auto it = helper_last_msg_.find(id);
+        const int64_t last = (it != helper_last_msg_.end()) ? it->second : now;
+        if (now - last >= helper_silent_ms_) silent.push_back(id);
+    }
+    for (uint64_t id : silent) {
+        const auto it = helpers_.find(id);
+        if (it == helpers_.end()) continue;
+        const auto peer = it->second;
+        log::warn("helper: session {} (user {}, pid {}) silent for {} s; terminating and relaunching", peer.uid,
+                  peer.user, peer.pid, helper_silent_ms_ / 1000);
+        if (plat_.processes && peer.pid > 0) plat_.processes->kill(peer.pid);
+        helpers_.erase(id);
+        helper_last_msg_.erase(id);
+        peer_budget_.erase(id);
+        evidence_helpers_.erase(id);
+        if (evidence_pending_ && evidence_pending_->conn == id) cancel_evidence("helper unresponsive");
+        if (screen_relay_->source() == id) screen_relay_->set_source(0);
+        lost_helpers_.try_emplace(peer.uid, LostHelper{now, peer.user});
+    }
     std::vector<uint32_t> connected;
     for (const auto& [id, p] : helpers_) connected.push_back(p.uid);
     if (plat_.helper_launcher) plat_.helper_launcher->ensure_helpers(sessions, connected);
@@ -1004,7 +1060,6 @@ void Agent::check_helpers() {
         return s.session_type == "x11" || s.session_type == "wayland" || s.session_type == "console" ||
                s.session_type == "rdp";
     });
-    const int64_t now = steady_ms();
     for (auto it = lost_helpers_.begin(); it != lost_helpers_.end();) {
         const uint32_t uid = it->first;
         const bool back = std::find(connected.begin(), connected.end(), uid) != connected.end();
@@ -1079,11 +1134,14 @@ void Agent::apply_network_lock(bool force) {
 // ------------------------------------------------------------------------------- watchers, misc
 void Agent::restart_watchers() {
     const Policy& p = policy_;
+    auto homes = user_homes();
+    std::sort(homes.begin(), homes.end());
+    watched_homes_ = homes;
     if (plat_.files) {
         if (files_running_) { plat_.files->stop(); files_running_ = false; }
         if (p.collect.files && !p.work_dirs.empty()) {
             std::vector<std::string> dirs;
-            for (const auto& h : user_homes())
+            for (const auto& h : homes)
                 for (const auto& d : p.work_dirs) dirs.push_back(expand_path(d, h));
             files_running_ =
                 plat_.files->watch(dirs, [this](const FileActivity& a) { post(msg::FileEvent{a}); });
@@ -1415,8 +1473,17 @@ void Agent::on_ack(const msg::AckReceived& a) {
 void Agent::on_enroll_approved(const msg::EnrollApproved& e) {
     if (cfg_.enrolled()) return;
     write_file_atomic(cfg_.cert_file, e.cert_pem);
-    if (!e.ca_pem.empty() && write_file_atomic(cfg_.ca_file, e.ca_pem))
-        if (auto fp = crypto::cert_fingerprint(e.ca_pem)) cfg_.ca_fingerprint = *fp;  // keep the pin in step
+    if (!e.ca_pem.empty()) {
+        if (auto fp = crypto::cert_fingerprint(e.ca_pem)) {
+            if (write_file_atomic(cfg_.ca_file, e.ca_pem)) {
+                cfg_.ca_fingerprint = *fp;  // keep the pin in step
+                if (plat_.trust && !plat_.trust->install_lab_ca(e.ca_pem, *fp))
+                    log::warn("enrollment: could not install lab CA into system trust store");
+            }
+        } else {
+            log::warn("enrollment: server sent invalid ca_pem; keeping existing {}", cfg_.ca_file);
+        }
+    }
     cfg_.pc_id = std::to_string(e.pc_id);
     cfg_.token = e.token;
     cfg_.poll_token.clear();
@@ -1704,7 +1771,6 @@ int Agent::run(std::atomic<bool>& stop) {
                                     {"previous_exit", clean ? "clean" : "unclean"},
                                     {"os", plat_.system ? plat_.system->os_name() + " " + plat_.system->os_version() : ""},
                                     {"hostname", plat_.system ? plat_.system->hostname() : ""}});
-    check_integrity(true);
 
     // Platform callbacks run on platform threads: they only post to the core.
     if (plat_.ipc) {
@@ -1719,19 +1785,36 @@ int Agent::run(std::atomic<bool>& stop) {
             [this](const IIpcServer::Peer& peer, bool connected) { post(msg::HelperConn{peer, connected}); });
         if (!ok) log::error("ipc: cannot listen on {}", cfg_.ipc_path);
     }
+
+    // Signal SERVICE_RUNNING before slow synchronous startup (netsh firewall/isolation, SetupDi USB scan,
+    // manifest hashing) so Windows SCM never times out with Error 1053 (BUG-02). Network lock and isolation
+    // still complete before Uplink/Realtime/ScreenRelay start below.
+    if (plat_.service_host) plat_.service_host->notify_ready();
+
+    check_integrity(true);
     if (plat_.processes) plat_.processes->watch([this](const ProcessInfo& p) { post(msg::ProcessExec{p}); });
     if (plat_.network) plat_.network->watch([this] { post(msg::NetworkChanged{}); });
     if (plat_.devices) {
         scan_devices();
         plat_.devices->start([this](const DeviceInfo& d) { post(msg::DeviceEvent{d}); });
     }
-    restart_watchers();
-    push_helper_config();
+    if (plat_.system) {
+        // Apply cached policy's OS settings and reconcile persisted browser policies (BUG-14).
+        plat_.system->set_exam_mode(policy_.mode == Mode::test);
+        apply_extension_blocklist();
+        plat_.system->set_browser_ai_overview_suppressed(policy_.suppress_ai_overview, policy_.google_search_url);
+        plat_.system->set_browser_proxy_pac(effective_pac_url());
+        const std::string dns_target =
+            (policy_.proxy_mode == "gateway" && policy_.mode != Mode::always_on) ? cfg_.ccc_host : std::string{};
+        plat_.system->set_lab_dns(dns_target);
+    }
     if (queue_->kv_get("isolated").value_or("0") == "1") {
         log::warn("isolation: PC was isolated before the agent (re)started; re-applying the network block");
         apply_isolation(true);  // the CCC lifts it with its next ack if the instructor already restored this PC
     }
     apply_network_lock(true);  // also removes a lock left behind by a crash when the policy no longer wants one
+    restart_watchers();
+    push_helper_config();
 
     publish_view();
     next_artifact_scan_ = steady_ms() + 5000;  // keep service startup fast
@@ -1739,7 +1822,6 @@ int Agent::run(std::atomic<bool>& stop) {
     threads_.emplace_back([this, &stop] { uplink_->run(stop); });
     threads_.emplace_back([this, &stop] { realtime_->run(stop); });
     threads_.emplace_back([this, &stop] { screen_relay_->run(stop); });
-    if (plat_.service_host) plat_.service_host->notify_ready();
     log::info("agent {} running (pc {}, mode {})", XG_VERSION, cfg_.pc_id.empty() ? "unenrolled" : cfg_.pc_id,
               to_string(policy_.mode));
 

@@ -1,0 +1,7 @@
+# Exam with nothing but the CCC: the LMS exam pages, the agent link and the PAC file are on the
+# CCC and are always reachable for an allowlist PC, so this template lists no domains at all.
+slug: exam-lms-only
+name: "Exam: LMS only"
+description: >-
+  No outside website. The student PC reaches only the CCC (LMS exam pages and the code runner).
+domains: []

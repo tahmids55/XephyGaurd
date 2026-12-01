@@ -3,10 +3,13 @@
 // student notices, and forwards everything to the service over authenticated local IPC.
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -19,6 +22,7 @@
 #include "xg/keystats.hpp"
 #include "xg/log.hpp"
 #include "xg/paste.hpp"
+#include "xg/spsc_ring.hpp"
 #include "xg/util.hpp"
 #include "xg/config.hpp"
 #include "screen_streamer.hpp"
@@ -133,6 +137,23 @@ bool linux_screen_ready() {
 
 int helper_main() {
     log::init("", log::Level::info, true);
+#ifdef _WIN32
+    // Single instance per Windows login session (Local\ is session-scoped) so an agent restart
+    // never leaves duplicate helpers fighting over hooks, tray icon, or DXGI (BUG-04).
+    HANDLE inst_mutex = CreateMutexW(nullptr, FALSE, L"Local\\XephyGuardHelper");
+    const DWORD inst_err = GetLastError();
+    if ((inst_mutex && inst_err == ERROR_ALREADY_EXISTS) || (!inst_mutex && inst_err == ERROR_ACCESS_DENIED)) {
+        if (inst_mutex) CloseHandle(inst_mutex);
+        log::info("helper: another instance is already running in this session; exiting");
+        return 0;
+    }
+    struct MutexGuard {
+        HANDLE h;
+        ~MutexGuard() {
+            if (h) CloseHandle(h);
+        }
+    } mutex_guard{inst_mutex};
+#endif
     auto plat = make_helper_platform();
     // Undo per-user settings (Task Manager lockdown, PAC) when the helper exits.
     struct SettingsGuard {
@@ -145,7 +166,12 @@ int helper_main() {
     } settings_guard{plat->system.get()};
     HelperState st;
     KeyStatsAggregator keys(5);
-    std::mutex keys_mu;
+    struct KeySample {
+        int64_t t = 0;
+        bool backspace = false;
+        bool paste_chord = false;
+    };
+    SpscRing<KeySample, 512> key_ring;
     const std::string endpoint = default_ipc_endpoint();
     auto send = [&](const json& j) { plat->ipc->send(ipc::line(j)); };
 
@@ -189,6 +215,84 @@ int helper_main() {
               {"dst", is_copy ? "" : dst}});
     };
 
+    // Single joinable worker for delayed clipboard paste probes (BUG-16): avoids detached threads and UAF on exit.
+    struct PasteProbeWorker {
+        std::function<void()> fn;
+        std::mutex mu;
+        std::condition_variable cv;
+        bool stop = false;
+        bool pending = false;
+        std::chrono::steady_clock::time_point ready_at{};
+        std::thread th;
+
+        explicit PasteProbeWorker(std::function<void()> run) : fn(std::move(run)) {
+            th = std::thread([this] { loop(); });
+        }
+        ~PasteProbeWorker() {
+            {
+                std::lock_guard lk(mu);
+                stop = true;
+            }
+            cv.notify_one();
+            if (th.joinable()) th.join();
+        }
+        void schedule(std::chrono::milliseconds delay) {
+            {
+                std::lock_guard lk(mu);
+                if (stop) return;
+                pending = true;
+                ready_at = std::chrono::steady_clock::now() + delay;
+            }
+            cv.notify_one();
+        }
+
+    private:
+        void loop() {
+            while (true) {
+                {
+                    std::unique_lock lk(mu);
+                    cv.wait(lk, [&] { return stop || pending; });
+                    if (stop) return;
+                    while (!stop && pending && std::chrono::steady_clock::now() < ready_at) {
+                        const auto target = ready_at;
+                        cv.wait_until(lk, target, [&] { return stop; });
+                    }
+                    if (stop) return;
+                    pending = false;
+                }
+                fn();
+            }
+        }
+    };
+
+    HelperPlatform* pplat = plat.get();
+    PasteProbeWorker paste_worker([&st, pplat, &report_paste]() {
+        PasteInfo pi;
+        bool probed = false;
+        if (pplat->probe_clipboard) {
+            probed = pplat->probe_clipboard(pi);
+        }
+        if (probed && (pi.chars > 0 || pi.lines > 0)) {
+            report_paste(pi, false);
+        } else {
+            // Fallback: clipboard was temporarily held by target app or probe timed out.
+            // Use last known copy attributes only if non-empty.
+            PasteInfo fallback_pi;
+            {
+                std::lock_guard lk(st.mu);
+                fallback_pi.source_app = st.last_copy.source;
+                fallback_pi.chars = st.last_copy.chars;
+                fallback_pi.lines = st.last_copy.lines;
+                fallback_pi.looks_like_code = st.last_copy.looks_like_code;
+                fallback_pi.code_score = st.last_copy.code_score;
+                fallback_pi.target_app = pi.target_app;
+            }
+            if (fallback_pi.chars > 0 || fallback_pi.lines > 0) {
+                report_paste(fallback_pi, false);
+            }
+        }
+    });
+
     std::atomic<int64_t> last_paste_trigger_ms{0};
     auto handle_paste_chord = [&](bool from_local_input) {
         const int64_t now = now_ms();
@@ -202,36 +306,8 @@ int helper_main() {
             send({{"t", "paste_chord"}});
         }
 
-        // Run clipboard probe in a detached thread with a short delay so the target app
-        // (e.g. VS Code) receives the paste message and finishes its clipboard read first.
-        HelperPlatform* pplat = plat.get();
-        std::thread([&st, pplat, report_paste]() {
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
-            PasteInfo pi;
-            bool probed = false;
-            if (pplat->probe_clipboard) {
-                probed = pplat->probe_clipboard(pi);
-            }
-            if (probed && (pi.chars > 0 || pi.lines > 0)) {
-                report_paste(pi, false);
-            } else {
-                // Fallback: clipboard was temporarily held by target app or probe timed out.
-                // Use last known copy attributes only if non-empty.
-                PasteInfo fallback_pi;
-                {
-                    std::lock_guard lk(st.mu);
-                    fallback_pi.source_app = st.last_copy.source;
-                    fallback_pi.chars = st.last_copy.chars;
-                    fallback_pi.lines = st.last_copy.lines;
-                    fallback_pi.looks_like_code = st.last_copy.looks_like_code;
-                    fallback_pi.code_score = st.last_copy.code_score;
-                    fallback_pi.target_app = pi.target_app;
-                }
-                if (fallback_pi.chars > 0 || fallback_pi.lines > 0) {
-                    report_paste(fallback_pi, false);
-                }
-            }
-        }).detach();
+        // Wait 50 ms on the single paste worker so the target app (e.g. VS Code) finishes its clipboard read first.
+        paste_worker.schedule(std::chrono::milliseconds(50));
     };
 
     auto apply_config = [&] {
@@ -271,13 +347,9 @@ int helper_main() {
         }
         if (plat->input && st.want_keys != st.keys_on) {
             if (st.want_keys)
+                // Keep input hook callback wait-free: enqueue into SPSC ring and drain on main loop (BUG-13).
                 st.keys_on = plat->input->start([&](int64_t t, bool bs, bool paste_chord) {
-                    if (paste_chord) {
-                        handle_paste_chord(true);
-                        return;
-                    }
-                    std::lock_guard lk3(keys_mu);
-                    keys.on_key(t, bs);
+                    key_ring.push(KeySample{t, bs, paste_chord});
                 });
             else {
                 plat->input->stop();
@@ -375,6 +447,8 @@ int helper_main() {
             next_cost_ms = steady_ms() + 10000;
         }
         if (!plat->ipc->connected()) {
+            KeySample dropped;
+            while (key_ring.pop(dropped)) {}
             if (was_connected) plat->ui->set_indicator("XephyGuard service not reachable", "always_on");
             screen_streamer.on_link_lost();
             was_connected = false;
@@ -507,7 +581,14 @@ int helper_main() {
             }
         }
         {
-            std::lock_guard lk(keys_mu);
+            KeySample ks;
+            while (key_ring.pop(ks)) {
+                if (ks.paste_chord) {
+                    handle_paste_chord(true);
+                } else {
+                    keys.on_key(ks.t, ks.backspace);
+                }
+            }
             if (auto w = keys.flush(now_ms())) {
                 json k = w->to_json();
                 k["t"] = "keys";

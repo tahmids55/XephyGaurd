@@ -1,5 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
+#include <chrono>
 #include <filesystem>
+#include <fstream>
+#include <thread>
 
 #include "fakes.hpp"
 #include "xg/agent.hpp"
@@ -687,6 +690,50 @@ TEST_CASE("agent pushes proxy_pac_url to helper in proxy_only mode") {
     CHECK(h.ipc->count_containing("\"proxy_pac_url\":\"\"") >= 1);
 }
 
+TEST_CASE("agent accepts proxy_pac_url matching resolved IP of ccc_host (BUG-32)") {
+    Harness h("ccc.lab.edu");
+    int resolve_calls = 0;
+    h.agent->set_host_resolver_for_tests([&](const std::string& host) {
+        ++resolve_calls;
+        CHECK(host == "ccc.lab.edu");
+        return std::vector<std::string>{"192.168.10.2", "fd00::2"};
+    });
+
+    auto p = Policy::default_for(Mode::practice);
+    p.proxy_mode = "proxy_only";
+
+    // Matching ccc_host directly works without invoking DNS resolution.
+    p.proxy_pac_url = "https://ccc.lab.edu/proxy.pac";
+    h.agent->apply_policy(p);
+    CHECK(h.ipc->count_containing("https://ccc.lab.edu/proxy.pac") >= 1);
+    CHECK(resolve_calls == 0);
+
+    // Server sends https://<ccc_ip>/proxy.pac while agent connects by DNS hostname: accepted and cached.
+    p.proxy_pac_url = "https://192.168.10.2/proxy.pac";
+    h.agent->apply_policy(p);
+    CHECK(h.ipc->count_containing("https://192.168.10.2/proxy.pac") >= 1);
+    CHECK(resolve_calls == 1);
+
+    // IPv6 resolved address also accepted using cached resolution.
+    p.proxy_pac_url = "https://[fd00::2]/proxy.pac";
+    h.agent->apply_policy(p);
+    CHECK(h.ipc->count_containing("https://[fd00::2]/proxy.pac") >= 1);
+    CHECK(resolve_calls == 1);
+
+    // Plain HTTP and unrelated IPs/hosts are still rejected.
+    p.proxy_pac_url = "http://192.168.10.2/proxy.pac";
+    h.agent->apply_policy(p);
+    CHECK(h.ipc->count_containing("http://192.168.10.2/proxy.pac") == 0);
+
+    p.proxy_pac_url = "https://192.168.10.99/proxy.pac";
+    h.agent->apply_policy(p);
+    CHECK(h.ipc->count_containing("192.168.10.99") == 0);
+
+    p.proxy_pac_url = "https://evil.example/proxy.pac";
+    h.agent->apply_policy(p);
+    CHECK(h.ipc->count_containing("evil.example") == 0);
+}
+
 TEST_CASE("agent heartbeat reports honest capabilities.gpu from IGpuMonitor::available") {
     struct StubGpu final : public IGpuMonitor {
         bool avail = false;
@@ -834,4 +881,208 @@ TEST_CASE("AI browser extensions are blocked by policy only during a Test (F80)"
     CHECK(sys->blocked_extensions == std::vector<std::string>{"jgjaeacdkonaoafenlfkkkmbaopkbilf"});
     h.agent->apply_policy(Policy::default_for(Mode::practice));
     CHECK(sys->blocked_extensions.empty());
+}
+
+TEST_CASE("Agent restarts file watchers when logged-in user sessions change (BUG-17)") {
+    const fs::path dir = fs::temp_directory_path() / ("xga-fw-" + random_hex(4));
+    fs::create_directories(dir);
+    {
+        ServicePlatform plat;
+        plat.processes = std::make_unique<test::FakeProcesses>();
+        plat.network = std::make_unique<test::FakeNetwork>();
+        plat.isolator = std::make_unique<test::FakeIsolator>();
+        plat.extensions = std::make_unique<test::FakeExtensions>();
+        auto files = std::make_unique<test::FakeFiles>();
+        auto* files_ptr = files.get();
+        plat.files = std::move(files);
+        auto sys = std::make_unique<test::FakeSystem>();
+        auto* sys_ptr = sys.get();
+        sys_ptr->sess.clear();  // 0 users at service boot
+        plat.system = std::move(sys);
+        plat.ipc = std::make_unique<test::FakeIpc>();
+
+        Config cfg = Config::defaults();
+        cfg.data_dir = dir.string();
+        Agent a(cfg, (dir / "agent.toml").string(), plat);
+        auto p = Policy::default_for(Mode::test);
+        p.collect.files = true;
+        p.work_dirs = {"~/Lab"};
+        a.apply_policy(p);
+
+        // No user logged in yet: check_helpers does not restart watchers redundantly.
+        a.check_helpers();
+        CHECK(files_ptr->watch_calls == 0);
+
+        // Student logs in: check_helpers detects changed homes and starts watching ~/Lab.
+        sys_ptr->sess = {{"bob", "/home/bob", 1001, ":0", "x11", true}};
+        a.check_helpers();
+        REQUIRE(files_ptr->watch_calls == 1);
+        CHECK(files_ptr->last_dirs == std::vector<std::string>{"/home/bob/Lab"});
+
+        // Unchanged sessions: no redundant restart.
+        a.check_helpers();
+        CHECK(files_ptr->watch_calls == 1);
+
+        // Student logs out: old watcher stopped, watched dirs emptied.
+        sys_ptr->sess.clear();
+        a.check_helpers();
+        CHECK(files_ptr->stop_calls == 1);
+        CHECK(files_ptr->watch_calls == 2);
+        CHECK(files_ptr->last_dirs.empty());
+    }
+    fs::remove_all(dir);
+}
+
+TEST_CASE("Agent calls notify_ready before slow firewall/isolation/USB startup and skips them in constructor (BUG-02)") {
+    const fs::path dir = fs::temp_directory_path() / ("xga-boot-" + random_hex(4));
+    fs::create_directories(dir);
+    {
+        // Seed queue.db with a cached strict proxy_only Test policy and isolated=1.
+        EventQueue q((dir / "queue.db").string());
+        q.kv_set("policy",
+                 json({{"mode", "test"}, {"proxy_mode", "proxy_only"}, {"network_lock", "strict"}}).dump());
+        q.kv_set("isolated", "1");
+    }
+    {
+        std::vector<std::string> order;
+        struct RecordingHost : IServiceHost {
+            std::vector<std::string>* log;
+            explicit RecordingHost(std::vector<std::string>* l) : log(l) {}
+            int run(const std::function<int(std::atomic<bool>&)>& body) override {
+                std::atomic<bool> s{false};
+                return body(s);
+            }
+            void notify_ready() override { log->push_back("notify_ready"); }
+            void watchdog_ping() override {}
+            void notify_stopping() override {}
+        };
+        struct RecordingIsolator : test::FakeIsolator {
+            std::vector<std::string>* log;
+            explicit RecordingIsolator(std::vector<std::string>* l) : log(l) {}
+            bool isolate(const std::vector<std::string>& e) override {
+                log->push_back("isolate");
+                return test::FakeIsolator::isolate(e);
+            }
+            bool set_network_lock(NetworkLock l, const std::vector<std::string>& e) override {
+                log->push_back("network_lock");
+                return test::FakeIsolator::set_network_lock(l, e);
+            }
+        };
+        struct RecordingDevices : IDeviceMonitor {
+            std::vector<std::string>* log;
+            explicit RecordingDevices(std::vector<std::string>* l) : log(l) {}
+            std::vector<DeviceInfo> scan() override {
+                log->push_back("usb_scan");
+                return {};
+            }
+            bool start(std::function<void(const DeviceInfo&)>) override { return true; }
+            void stop() override {}
+        };
+
+        ServicePlatform plat;
+        plat.processes = std::make_unique<test::FakeProcesses>();
+        plat.network = std::make_unique<test::FakeNetwork>();
+        plat.isolator = std::make_unique<RecordingIsolator>(&order);
+        plat.devices = std::make_unique<RecordingDevices>(&order);
+        plat.extensions = std::make_unique<test::FakeExtensions>();
+        plat.system = std::make_unique<test::FakeSystem>();
+        plat.ipc = std::make_unique<test::FakeIpc>();
+        plat.service_host = std::make_unique<RecordingHost>(&order);
+
+        Config cfg = Config::defaults();
+        cfg.data_dir = dir.string();
+        Agent a(cfg, (dir / "agent.toml").string(), plat);
+        // Constructor must not run slow firewall/isolation/USB calls.
+        CHECK(order.empty());
+
+        std::atomic<bool> stop{true};
+        a.run(stop);
+        REQUIRE(order.size() >= 4);
+        CHECK(order[0] == "notify_ready");
+        CHECK(std::find(order.begin() + 1, order.end(), "usb_scan") != order.end());
+        CHECK(std::find(order.begin() + 1, order.end(), "isolate") != order.end());
+        CHECK(std::find(order.begin() + 1, order.end(), "network_lock") != order.end());
+    }
+    fs::remove_all(dir);
+}
+
+TEST_CASE("Agent terminates and relaunches connected helpers silent past timeout (BUG-04)") {
+    const fs::path dir = fs::temp_directory_path() / ("xga-h4-" + random_hex(4));
+    fs::create_directories(dir);
+    {
+        struct FakeLauncher : IHelperLauncher {
+            std::vector<std::vector<uint32_t>> seen_connected;
+            int ensure_helpers(const std::vector<UserSession>&, const std::vector<uint32_t>& connected) override {
+                seen_connected.push_back(connected);
+                return connected.empty() ? 1 : 0;
+            }
+        };
+        ServicePlatform plat;
+        auto procs = std::make_unique<test::FakeProcesses>();
+        auto* procs_ptr = procs.get();
+        plat.processes = std::move(procs);
+        plat.network = std::make_unique<test::FakeNetwork>();
+        plat.isolator = std::make_unique<test::FakeIsolator>();
+        plat.extensions = std::make_unique<test::FakeExtensions>();
+        plat.system = std::make_unique<test::FakeSystem>();
+        plat.ipc = std::make_unique<test::FakeIpc>();
+        auto launcher = std::make_unique<FakeLauncher>();
+        auto* launcher_ptr = launcher.get();
+        plat.helper_launcher = std::move(launcher);
+
+        Config cfg = Config::defaults();
+        cfg.data_dir = dir.string();
+        Agent a(cfg, (dir / "agent.toml").string(), plat);
+        a.set_helper_silent_for_tests(60);
+
+        IIpcServer::Peer peer{7, 1000, 4242, "alice"};
+        a.post(msg::HelperConn{peer, true});
+        a.drain();
+
+        // Active ping keeps helper alive.
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        a.post(msg::HelperLine{peer, R"({"t":"ping"})"});
+        a.drain();
+        a.check_helpers();
+        CHECK(procs_ptr->killed.empty());
+        REQUIRE_FALSE(launcher_ptr->seen_connected.empty());
+        CHECK(launcher_ptr->seen_connected.back() == std::vector<uint32_t>{1000});
+
+        // Silent past timeout: helper pid 4242 is killed and dropped from connected so launcher relaunches.
+        std::this_thread::sleep_for(std::chrono::milliseconds(80));
+        a.check_helpers();
+        CHECK(procs_ptr->killed == std::vector<int64_t>{4242});
+        CHECK(launcher_ptr->seen_connected.back().empty());
+    }
+    fs::remove_all(dir);
+}
+
+TEST_CASE("resolve_windows_helper_path prefers sibling of self_exe even in custom install dir (BUG-04)") {
+    const fs::path base = fs::temp_directory_path() / ("xg-hp-" + random_hex(4));
+    const fs::path custom_dir = base / "CustomInstall";
+    const fs::path cfg_dir = base / "ProgramData";
+    const fs::path pf_dir = base / "ProgramFiles";
+    fs::create_directories(custom_dir);
+    fs::create_directories(cfg_dir);
+    fs::create_directories(pf_dir / "XephyGuard");
+
+    // Put a copy in ProgramFiles and a copy next to self_exe in custom_dir: sibling must win.
+    { std::ofstream f(pf_dir / "XephyGuard" / "xephyguard-helper.exe"); f << "old"; }
+    { std::ofstream f(custom_dir / "xephyguard-helper.exe"); f << "new"; }
+
+    const std::string self_exe = (custom_dir / "xephyguard-agent.exe").string();
+    CHECK(resolve_windows_helper_path(self_exe, cfg_dir.string(), pf_dir.string()) ==
+          (custom_dir / "xephyguard-helper.exe").string());
+
+    // Without sibling, falls back to existing ProgramFiles copy.
+    fs::remove(custom_dir / "xephyguard-helper.exe");
+    CHECK(resolve_windows_helper_path(self_exe, cfg_dir.string(), pf_dir.string()) ==
+          (pf_dir / "XephyGuard" / "xephyguard-helper.exe").string());
+
+    // When none exist on disk yet, defaults to sibling next to self_exe.
+    fs::remove(pf_dir / "XephyGuard" / "xephyguard-helper.exe");
+    CHECK(resolve_windows_helper_path(self_exe, cfg_dir.string(), pf_dir.string()) ==
+          (custom_dir / "xephyguard-helper.exe").string());
+
+    fs::remove_all(base);
 }

@@ -19,6 +19,20 @@
         <div class="row" style="--gap:8px;margin-bottom:8px"><span class="mode {{ $active->mode }}">{{ ucfirst(str_replace('_', ' ', $active->mode)) }}</span><span class="chip ok"><span class="dot ok"></span>Running</span></div>
         <div class="title">{{ $active->course }}</div>
         <p class="muted" style="margin-top:4px">{{ $active->profile?->name ?? ucfirst($active->mode) }} · started {{ $startAt->format('H:i') }} · {{ $totalMin }} minutes · {{ $active->sessionPcs?->count() ?? 0 }} PCs</p>
+        @php $al = $allowlist ?? ['session' => null, 'pcs' => [], 'overrides' => []]; $alOverrides = count(array_filter($al['overrides'])); @endphp
+        @if($al['session'] !== null || $al['pcs'] !== [])
+        <div class="row" style="--gap:6px;margin-top:8px;flex-wrap:wrap" data-allowlist>
+          @if($al['session'] !== null)
+            <span class="chip plain"><svg class="i i-sm" aria-hidden="true"><use href="#i-globe"/></svg> allowlist: {{ $al['session'] }}</span>
+          @endif
+          @if($alOverrides > 0)
+            <span class="chip plain">{{ $alOverrides }} {{ $alOverrides === 1 ? 'PC' : 'PCs' }} on an allowlist by override</span>
+          @endif
+        </div>
+        @if(!empty($proxyOnly))
+          <p class="muted small" style="margin-top:6px" data-allowlist-strict>PCs on an allowlist are always on network lock <b>strict</b> (only the lab server and its proxy), whatever the network setting says; it does not loosen them.</p>
+        @endif
+        @endif
       </div>
       @if(!empty($profiles) && count($profiles))
       <form method="post" action="{{ route('sessions.switch', $active) }}" class="row" style="--gap:6px">
@@ -34,12 +48,13 @@
       @if(!empty($proxyOnly))
       <form method="post" action="{{ route('sessions.network_lock', $active) }}" class="row" style="--gap:6px">
         @csrf
-        <select name="network_lock" class="select select-sm" style="width:190px" aria-label="Network lock">
+        <select name="network_lock" class="select select-sm" style="width:190px" aria-label="Network lock"@if(!empty($allowlist['pcs'])) title="Does not loosen PCs on an allowlist: they stay strict."@endif>
           <option value="observe" @selected($active->network_lock === 'observe')>Network: observe</option>
           <option value="strict" @selected($active->network_lock === 'strict')>Network: strict (proxy only)</option>
           <option value="off" @selected($active->network_lock === 'off')>Network: no lock</option>
         </select>
         <button type="submit" class="btn btn-sm">Set network</button>
+        @if(!empty($allowlist['pcs']))<span class="tiny muted">Allowlist PCs stay strict</span>@endif
       </form>
       @endif
       <form method="post" action="{{ route('sessions.stop', $active) }}" @submit="confirmStop($event)">
@@ -77,7 +92,15 @@
               @foreach($active->sessionPcs as $sp)
                 @if($sp->pc)
                 <tr>
-                  <td class="name">{{ $sp->pc->name }}</td>
+                  <td class="name">{{ $sp->pc->name }}
+                    @if(array_key_exists($sp->pc_id, $allowlist['overrides'] ?? []))
+                      @if($allowlist['overrides'][$sp->pc_id] !== null)
+                        <div class="tiny muted" data-allowlist-pc>allowlist: {{ $allowlist['overrides'][$sp->pc_id] }}</div>
+                      @elseif(($allowlist['session'] ?? null) !== null)
+                        <div class="tiny muted" data-allowlist-pc>no allowlist (override)</div>
+                      @endif
+                    @endif
+                  </td>
                   <td colspan="3" style="padding:0">
                     <form method="post" action="{{ route('sessions.override', [$active, $sp->pc]) }}" class="row" style="padding:10px 16px;--gap:10px;flex-wrap:nowrap">
                       @csrf
@@ -199,6 +222,7 @@
               <option value="strict">Strict: Internet only through the lab proxy</option>
               <option value="off">No lock</option>
             </select>
+            <span class="tiny muted">PCs whose profile picks an allowlist always get strict; this choice does not loosen them.</span>
           </label>
           @endif
         </div>
