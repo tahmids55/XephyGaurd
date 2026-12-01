@@ -284,16 +284,20 @@ Section "Agent" SecAgent
   ; tamper manifest (expected hashes of our binaries)
   nsExec::ExecToStack 'powershell -NoProfile -Command "Get-FileHash -Algorithm SHA256 \"$INSTDIR\xephyguard-agent.exe\",\"$INSTDIR\xephyguard-helper.exe\" | ForEach-Object { $$_.Hash.ToLower() + \"  \" + $$_.Path } | Set-Content -Encoding ascii \"$COMMONPROGRAMDATA\XephyGuard\manifest.sha256\""'
 
-  ; lab CA -> LocalMachine\Root
+  ; lab CA -> LocalMachine\Root (when bundled or already present on upgrade)
   ${If} ${FileExists} "$COMMONPROGRAMDATA\XephyGuard\ca.crt"
     nsExec::ExecToLog 'certutil -addstore -f Root "$COMMONPROGRAMDATA\XephyGuard\ca.crt"'
+    Pop $0
   ${EndIf}
 
-  ; Xerophyte Labs code signing certificate -> LocalMachine\Root & LocalMachine\TrustedPublisher
+  ; Xerophyte Labs code signing certificate -> LocalMachine\TrustedPublisher only
+  ; (do not import a self-signed code-signing cert into LocalMachine\Root).
+  SetOutPath "$INSTDIR"
   File /nonfatal "XerophyteLabs-CodeSigning.cer"
+  Delete "$COMMONPROGRAMDATA\XephyGuard\XerophyteLabs-CodeSigning.cer"
   ${If} ${FileExists} "$INSTDIR\XerophyteLabs-CodeSigning.cer"
-    nsExec::ExecToLog 'certutil -addstore -f Root "$INSTDIR\XerophyteLabs-CodeSigning.cer"'
     nsExec::ExecToLog 'certutil -addstore -f TrustedPublisher "$INSTDIR\XerophyteLabs-CodeSigning.cer"'
+    Pop $0
   ${EndIf}
 
   ; service: LocalSystem, automatic, restart on failure (at once, at once, then after 5 s), reset after 60 s.
@@ -403,7 +407,17 @@ Section "Agent" SecAgent
       ${EndIf}
       Sleep 10000
     ${Loop}
-    ${If} $0 != 0
+    ${If} $0 == 0
+      ; enroll verified ca.crt against the CA fingerprint and wrote it to ProgramData; trust it now.
+      ${If} ${FileExists} "$COMMONPROGRAMDATA\XephyGuard\ca.crt"
+        DetailPrint "Importing verified lab CA into LocalMachine\Root..."
+        nsExec::ExecToLog 'certutil -addstore -f Root "$COMMONPROGRAMDATA\XephyGuard\ca.crt"'
+        Pop $0
+        ${If} $0 != 0
+          DetailPrint "WARNING: certutil failed to import lab CA into LocalMachine\Root (exit $0)."
+        ${EndIf}
+      ${EndIf}
+    ${Else}
       DetailPrint "ERROR: enrollment failed (exit $0). Re-run the installer, or as administrator:"
       DetailPrint '  "$INSTDIR\xephyguard-agent.exe" enroll --key <key> --ccc <address> --ca-fingerprint <sha256>'
       MessageBox MB_ICONEXCLAMATION "Enrollment with the CCC failed (exit code $0). See the details list.$\r$\nThe agent is installed but this PC is not enrolled." /SD IDOK
@@ -434,7 +448,8 @@ Section "Uninstall"
   nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -Command "$$f = Join-Path $$env:ProgramData 'XephyGuard\interception-ca.crt'; if (Test-Path $$f) { $$t = (New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 $$f).Thumbprint; Remove-Item -Path ('Cert:\LocalMachine\Root\' + $$t) -ErrorAction SilentlyContinue; Remove-Item $$f -ErrorAction SilentlyContinue }"`
   ; A PC without the agent must not keep trusting the lab CA or our code-signing certificate (Linux purge does the
   ; same). Each is removed by the thumbprint of the copy we installed, so other Root entries are untouched.
-  nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -Command "foreach ($$p in @((Join-Path $$env:ProgramData 'XephyGuard\ca.crt'), '$INSTDIR\XerophyteLabs-CodeSigning.cer')) { if (Test-Path $$p) { $$t = (New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 $$p).Thumbprint; foreach ($$s in 'Root', 'TrustedPublisher') { Remove-Item -Path ('Cert:\LocalMachine\' + $$s + '\' + $$t) -ErrorAction SilentlyContinue } } }"`
+  nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -Command "foreach ($$p in @((Join-Path $$env:ProgramData 'XephyGuard\ca.crt'), '$INSTDIR\XerophyteLabs-CodeSigning.cer', (Join-Path $$env:ProgramData 'XephyGuard\XerophyteLabs-CodeSigning.cer'))) { if (Test-Path $$p) { $$t = (New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 $$p).Thumbprint; foreach ($$s in 'Root', 'TrustedPublisher') { Remove-Item -Path ('Cert:\LocalMachine\' + $$s + '\' + $$t) -ErrorAction SilentlyContinue } } }"`
+  Pop $0
   Delete /REBOOTOK "$INSTDIR\*.*"
   RMDir /REBOOTOK "$INSTDIR"
   ; Browser and Copilot policies written at install (values only: a GPO may manage other values in these keys).

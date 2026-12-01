@@ -33,10 +33,11 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
   a fresh install, or update `[ccc]` without wiping `[identity]`/`[paths]`); skip `enroll` when `agent.crt` exists and
   `agent.toml` already has a `token`. Do not disable `sc.exe failure` until ready to replace files, and always restore it
   even if an error aborts install.
-- [ ] 3. **BUG-07 + BUG-09 (installer)** `installers/windows/xephyguard.nsi`: fix the `.cer` path (`SetOutPath "$INSTDIR"`
+- [x] 3. **BUG-07 + BUG-09 (installer)** `installers/windows/xephyguard.nsi`: fix the `.cer` path (`SetOutPath "$INSTDIR"`
   before `File "XerophyteLabs-CodeSigning.cer"`); after a successful `enroll`, import `ca.crt` (fingerprint already
   verified by `enroll`) into `LocalMachine\Root`. [ASK] whether the self-signed code-signing cert should stop going into
-  `Root` (import to `TrustedPublisher` only, or drop entirely).
+  `Root` (import to `TrustedPublisher` only, or drop entirely). *(Decision: import to `TrustedPublisher` only; keep
+  uninstall cleanup for both `Root` and `TrustedPublisher`.)*
 - [ ] 4. **BUG-09 (agent)** `agent/core/src/enroll.cpp` + `agent.cpp`: on Windows, after `enroll` downloads/verifies
   `ca.crt` and when `on_enroll_approved` writes `ca_pem`, also install the lab CA via `plat_.trust->install(...)` so CLI
   enrolls and CA refreshes trust the lab CA too.
