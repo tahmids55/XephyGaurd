@@ -19,6 +19,12 @@ class AllowlistService
 {
     public const SLUG = '/^[a-z0-9][a-z0-9-]{0,47}$/';
 
+    /** Domains per template: keeps the state document and the DNS views small (Step 4+). */
+    public const MAX_ENTRIES = 1000;
+
+    /** Refused lines reported back from one import. */
+    public const MAX_REFUSED_REPORTED = 20;
+
     /**
      * One allowlist entry as a domain (lower case, no scheme, port, trailing dot or leading "*.";
      * subdomains always match, so "*.example.com" and "example.com" are the same entry).
@@ -147,7 +153,29 @@ class AllowlistService
             'domains' => array_values(array_unique($domains))];
     }
 
-    /** Staff add a domain. Marks the template edited, so the seed import no longer changes it. */
+    /** Staff create a template (never builtin, so the seed import never touches it). */
+    public function createTemplate(string $slug, string $name, ?string $description): AllowlistTemplate
+    {
+        if (! preg_match(self::SLUG, $slug)) {
+            throw new InvalidArgumentException('the short name must be lower case a-z, 0-9 and "-" (at most 48)');
+        }
+
+        return AllowlistTemplate::query()->create(['slug' => $slug, 'name' => trim($name),
+            'description' => $description !== null && trim($description) !== '' ? trim($description) : null,
+            'builtin' => false, 'edited' => false]);
+    }
+
+    /** Staff rename a template or change its description; the slug never changes. Marks it edited. */
+    public function updateTemplate(AllowlistTemplate $tpl, string $name, ?string $description): void
+    {
+        $tpl->update(['name' => trim($name),
+            'description' => $description !== null && trim($description) !== '' ? trim($description) : null, 'edited' => true]);
+    }
+
+    /**
+     * Staff add a domain. A new entry marks the template edited, so the seed import no longer changes it;
+     * a domain already in the template is returned unchanged (wasRecentlyCreated false).
+     */
     public function addEntry(AllowlistTemplate $tpl, string $raw, ?int $userId = null, string $source = 'manual', ?string $note = null): AllowlistEntry
     {
         if (! in_array($source, AllowlistEntry::SOURCES, true)) {
@@ -156,11 +184,60 @@ class AllowlistService
         $value = self::normalize($raw);
 
         return DB::transaction(function () use ($tpl, $value, $userId, $source, $note) {
+            $existing = AllowlistEntry::query()->where('template_id', $tpl->id)->where('value', $value)->first();
+            if ($existing) {
+                return $existing;
+            }
+            if ($tpl->entries()->count() >= self::MAX_ENTRIES) {
+                throw new InvalidArgumentException('this template already has '.self::MAX_ENTRIES.' domains, the most one template can hold');
+            }
             $tpl->update(['edited' => true]);
 
-            return AllowlistEntry::query()->firstOrCreate(['template_id' => $tpl->id, 'value' => $value],
-                ['kind' => 'domain', 'enabled' => true, 'source' => $source, 'note' => $note, 'created_by' => $userId]);
+            return AllowlistEntry::query()->create(['template_id' => $tpl->id, 'value' => $value, 'kind' => 'domain',
+                'enabled' => true, 'source' => $source, 'note' => $note, 'created_by' => $userId]);
         });
+    }
+
+    /**
+     * Staff import a list: one domain per line, `#` comments, hosts-file lines ("0.0.0.0 example.org").
+     * Lines that are not usable domains are refused with the reason, never stored.
+     *
+     * @return array{added: int, already: int, refused: list<string>, refused_count: int}
+     */
+    public function importText(AllowlistTemplate $tpl, string $text, ?int $userId = null): array
+    {
+        $out = ['added' => 0, 'already' => 0, 'refused' => [], 'refused_count' => 0];
+        $refuse = function (string $why) use (&$out) {
+            $out['refused_count']++;
+            if (count($out['refused']) < self::MAX_REFUSED_REPORTED) {
+                $out['refused'][] = $why;
+            }
+        };
+        DB::transaction(function () use ($tpl, $text, $userId, &$out, $refuse) {
+            foreach (preg_split('/\R/', $text) as $n => $line) {
+                $line = trim(explode('#', $line, 2)[0]);
+                if ($line === '') {
+                    continue;
+                }
+                $tokens = preg_split('/\s+/', $line);
+                if (count($tokens) >= 2 && in_array($tokens[0], ['0.0.0.0', '127.0.0.1', '::'], true)) {
+                    array_shift($tokens);
+                }
+                if (count($tokens) !== 1) {
+                    $refuse('line '.($n + 1).': one domain per line');
+
+                    continue;
+                }
+                try {
+                    $entry = $this->addEntry($tpl, $tokens[0], $userId, 'import');
+                    $entry->wasRecentlyCreated ? $out['added']++ : $out['already']++;
+                } catch (InvalidArgumentException $e) {
+                    $refuse('line '.($n + 1).': '.$e->getMessage());
+                }
+            }
+        });
+
+        return $out;
     }
 
     /** Staff switch a domain on or off. Marks the template edited. */

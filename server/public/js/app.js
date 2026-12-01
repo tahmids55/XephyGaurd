@@ -694,6 +694,7 @@ document.addEventListener('alpine:init', () => {
       }
       if (canAdmin) {
         nav.push({ g: 'Go to', t: 'Blocklists and rules', icon: 'shield', href: '/signatures', k: 'Alt+6' });
+        nav.push({ g: 'Go to', t: 'Allowlists', icon: 'globe', href: '/allowlists' });
       }
       if (canInstructor) {
         nav.push({ g: 'Go to', t: 'Reports', icon: 'report', href: '/reports', k: 'Alt+7' });

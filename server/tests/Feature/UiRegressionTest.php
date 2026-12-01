@@ -221,7 +221,7 @@ class UiRegressionTest extends TestCase
         $this->actingAs($admin);
 
         foreach (['/', '/alerts', '/sessions', '/enroll', '/profiles', '/reports', '/roster', '/signatures',
-            '/health', '/settings', '/users', '/audit', '/notice', '/downloads', '/share'] as $url) {
+            '/health', '/settings', '/users', '/audit', '/notice', '/downloads', '/share', '/allowlists', '/allowlists/python-docs'] as $url) {
             $html = $this->get($url)->assertOk()->getContent();
             // Strip script[src] and script[type="application/json"] and confirm no other <script> tags remain.
             $stripped = preg_replace('/<script\b[^>]*\bsrc\s*=[^>]*>.*?<\/script>/is', '', $html);

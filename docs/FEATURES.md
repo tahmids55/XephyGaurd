@@ -748,15 +748,23 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 - **What:** a second network mode: in a session whose profile picks allowlist templates, the PC reaches only the CCC
   and the templates' domains (and their subdomains); everything else is refused; the blocklist still wins. Templates are
   named domain sets, seeded from `data/allowlists/*.yaml` (exam-lms-only, cpp-reference, python-docs, java-docs,
-  web-dev-mdn). Plan and state-document contract: `docs/plan/allowlist.md`; DECISIONS #40 (proposed, awaiting owner
-  approval).
-- **Code (Step 1 only):** `S/Services/AllowlistService.php` (normalize: IPs and paths refused with a reason; seed
-  import; staff add / toggle / remove mark a template `edited`), `S/Models/AllowlistTemplate.php`,
+  web-dev-mdn). Plan and state-document contract: `docs/plan/allowlist.md`; DECISIONS #40 (approved 2026-12-01).
+- **Trigger (Step 2):** admin pages `GET /allowlists` (list, create), `GET /allowlists/{slug}` (rename, add, import,
+  toggle, remove); `POST /allowlists`, `POST /allowlists/{slug}`, `POST /allowlists/{slug}/entries`,
+  `POST /allowlists/{slug}/import`, `POST /allowlist-entries/{id}/toggle`, `DELETE /allowlist-entries/{id}`.
+  Menu Plan → Allowlists, rail, command palette. Every change writes an audit row (`allowlist.create`, `.update`,
+  `.add`, `.import`, `.toggle`, `.delete`) in the same transaction and marks the template `edited`.
+  At most 1000 domains per template.
+- **Code:** `S/Services/AllowlistService.php` (normalize: IPs and paths refused with a reason; seed import; staff
+  create / rename / add / import / toggle / remove), `S/Http/Controllers/Web/AllowlistController.php`,
+  `resources/views/allowlists/`, `S/Models/AllowlistTemplate.php`,
   `S/Models/AllowlistEntry.php`, migration `2026_12_01_000400_create_allowlist_tables.php`; imported by
   `Bootstrap::run`.
-- **Status:** planned. Step 1 of 10 done: tables, seed templates and seed import (`AllowlistTest`). **Nothing enforces
-  an allowlist yet**: no UI, no profile field, no state-document fields, no proxy support.
-- **Test:** `php artisan test --filter=AllowlistTest`.
+- **Status:** planned. Steps 1-2 of 10 done: tables, seed templates, seed import (`AllowlistTest`) and the admin
+  pages (`AllowlistUiTest`; rendered in tests, not looked at in a browser). **Nothing enforces an allowlist yet**:
+  no profile field, no state-document fields, no proxy support; template edits do not rewrite the network state.
+- **Test:** 1. `php artisan test --filter=Allowlist`. 2. As admin open Plan → Allowlists, open "Python documentation",
+  add `peps.python.org`, then try `10.0.0.1`: refused with the reason; the audit log shows `allowlist.add`.
 
 ---
 

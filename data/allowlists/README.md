@@ -2,7 +2,8 @@
 
 An **allowlist** PC reaches only the CCC and the domains of the template(s) its profile picks; every other
 host is refused (plan: `docs/plan/allowlist.md`, DECISIONS #40, FEATURES F135). Status: **planned**. Today
-these files are only imported into the `allowlist_templates` / `allowlist_entries` tables; nothing enforces them yet.
+these files are imported into the `allowlist_templates` / `allowlist_entries` tables and can be edited under
+Plan → Allowlists (admin); nothing enforces them yet.
 
 One file per template:
 

@@ -4,12 +4,12 @@ What: a second network mode next to the blocklist. In a session whose profile pi
 templates**, a student PC reaches **only** the CCC and the domains in those templates; every other host is refused.
 A template is a named set of allowed domains (e.g. "Python documentation"). Instructor request 2026-12-01.
 
-Status: **planned**, DECISIONS #40 **proposed, awaiting owner approval**. Step 1 (tables, seed templates, seed
-import) is done; nothing enforces an allowlist yet. Today XephyGuard has only the blocklist path:
+Status: **planned**, DECISIONS #40 **approved by the owner 2026-12-01** (with the open-decision answers and the
+contract below). Steps 1-2 (tables, seed templates, seed import, admin pages) are done; nothing enforces an allowlist yet. Today XephyGuard has only the blocklist path:
 `data/blocklists/*.txt` → `blocklist_entries` → `NetworkPolicyWriter` (state document) → `proxy/xg_netpolicy`
 (Unbound, nftables, mitmproxy).
 
-## Open decisions (owner to confirm; the steps below assume these answers)
+## Decisions (approved with #40; the steps below follow them)
 1. **The profile picks the templates.** `profiles.network.allowlist = {"templates": ["python-docs", ...]}`; empty or
    missing = no allowlist (today's behaviour). A session-PC override profile picks its own. No per-session picker in v1.
 2. **Blocklist wins on conflict.** For an allowlist PC a host is reachable only if it is allowed **and** not blocked by
@@ -62,8 +62,16 @@ Three new fields in the state document `NetworkPolicyWriter` writes. All existin
   `allowlist_templates` / `allowlist_entries`, models, `AllowlistService` (normalize, seed import, staff add / toggle /
   remove that mark a template `edited`), Bootstrap import, RetentionRegistry KEPT; `AllowlistTest`. No proxy, agent or
   state-document change.
-- [ ] 2 server UI: template pages (list, view, create, rename, add / toggle / remove domain, import a list), admin only,
+- [x] 2 server UI: template pages (list, view, create, rename, add / toggle / remove domain, import a list), admin only,
   audit rows; changes mark the template edited.
+  Done 2026-12-01. `AllowlistController` + `resources/views/allowlists/{index,show}`; menu Plan → Allowlists, rail
+  (globe icon), command palette. Slug fixed at creation (profiles will refer to it). Every change is audited in the
+  same transaction as the write (`allowlist.create` / `.update` / `.add` / `.import` / `.toggle` / `.delete`); a refused
+  or duplicate add writes nothing and leaves the template unedited. Import: one domain per line, `#` comments,
+  hosts-file lines; refused lines reported with line number and reason (first 20). At most 1000 domains per template
+  (`AllowlistService::MAX_ENTRIES`). No template delete yet: profiles will reference templates by slug (Step 3), so
+  deleting needs that check first. Net state is not rewritten (nothing reads templates until Step 4). Pages only
+  rendered in tests (`AllowlistUiTest`, CSP check in `UiRegressionTest`), not looked at in a browser.
 - [ ] 3 server: profile editor picks templates (`network.allowlist.templates`, only for test / practice profiles,
   slugs must exist); `PolicyService` unchanged for the agent; tests.
 - [ ] 4 server: `NetworkPolicyWriter` writes `groups.allowlist`, `allowlists`, `allowlist_clients`,
