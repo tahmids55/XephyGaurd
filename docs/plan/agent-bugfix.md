@@ -234,4 +234,6 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
     multi-monitor `evidence_shot` (`BUG-24`), multi-NIC UDP discovery (`BUG-40`), static CRT dependencies (`BUG-44`),
     and Session 0 USB hotplug (`BUG-18`).
   - [ASK] **BUG-08.1 (Remote auto-updater):** design a lab-CA-signed remote agent upgrade command (or commit to GPO/Intune/PDQ
-    management) so future updates never require manual per-PC reinstalls.
+    management) so future updates never require manual per-PC reinstalls. *(Decision: Option B — CCC-triggered remote
+    upgrade designed with offline ECDSA P-256 release signing, mTLS `:8443` download, anti-downgrade, and exam-mode
+    protection; tracked in `docs/plan/agent-remote-upgrade.md`.)*
