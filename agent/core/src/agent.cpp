@@ -77,7 +77,12 @@ Agent::Agent(Config cfg, std::string config_path, ServicePlatform& plat)
     }
     if (auto p = queue_->kv_get("policy")) {
         auto j = json::parse(*p, nullptr, false);
-        if (!j.is_discarded()) apply_policy(Policy::from_json(j));
+        if (!j.is_discarded()) {
+            // Load cached policy into memory only; slow OS/firewall effects run in Agent::run() after notify_ready() (BUG-02).
+            policy_ = Policy::from_json(j);
+            rules_.set_disabled(policy_.disabled_rules);
+            keys_.set_window(policy_.intervals.keystats_window_s);
+        }
     }
     if (auto r = queue_->kv_get("realtime")) {
         auto j = json::parse(*r, nullptr, false);
@@ -1740,7 +1745,6 @@ int Agent::run(std::atomic<bool>& stop) {
                                     {"previous_exit", clean ? "clean" : "unclean"},
                                     {"os", plat_.system ? plat_.system->os_name() + " " + plat_.system->os_version() : ""},
                                     {"hostname", plat_.system ? plat_.system->hostname() : ""}});
-    check_integrity(true);
 
     // Platform callbacks run on platform threads: they only post to the core.
     if (plat_.ipc) {
@@ -1755,24 +1759,36 @@ int Agent::run(std::atomic<bool>& stop) {
             [this](const IIpcServer::Peer& peer, bool connected) { post(msg::HelperConn{peer, connected}); });
         if (!ok) log::error("ipc: cannot listen on {}", cfg_.ipc_path);
     }
+
+    // Signal SERVICE_RUNNING before slow synchronous startup (netsh firewall/isolation, SetupDi USB scan,
+    // manifest hashing) so Windows SCM never times out with Error 1053 (BUG-02). Network lock and isolation
+    // still complete before Uplink/Realtime/ScreenRelay start below.
+    if (plat_.service_host) plat_.service_host->notify_ready();
+
+    check_integrity(true);
     if (plat_.processes) plat_.processes->watch([this](const ProcessInfo& p) { post(msg::ProcessExec{p}); });
     if (plat_.network) plat_.network->watch([this] { post(msg::NetworkChanged{}); });
     if (plat_.devices) {
         scan_devices();
         plat_.devices->start([this](const DeviceInfo& d) { post(msg::DeviceEvent{d}); });
     }
-    restart_watchers();
-    push_helper_config();
+    if (plat_.system) {
+        // Apply cached policy's OS settings and reconcile persisted browser policies (BUG-14).
+        plat_.system->set_exam_mode(policy_.mode == Mode::test);
+        apply_extension_blocklist();
+        plat_.system->set_browser_ai_overview_suppressed(policy_.suppress_ai_overview, policy_.google_search_url);
+        plat_.system->set_browser_proxy_pac(effective_pac_url());
+        const std::string dns_target =
+            (policy_.proxy_mode == "gateway" && policy_.mode != Mode::always_on) ? cfg_.ccc_host : std::string{};
+        plat_.system->set_lab_dns(dns_target);
+    }
     if (queue_->kv_get("isolated").value_or("0") == "1") {
         log::warn("isolation: PC was isolated before the agent (re)started; re-applying the network block");
         apply_isolation(true);  // the CCC lifts it with its next ack if the instructor already restored this PC
     }
     apply_network_lock(true);  // also removes a lock left behind by a crash when the policy no longer wants one
-    if (plat_.system) {
-        // Reconcile persisted browser policies (PAC / extension blocklist) on start even without a cached policy.
-        apply_extension_blocklist();
-        plat_.system->set_browser_proxy_pac(effective_pac_url());
-    }
+    restart_watchers();
+    push_helper_config();
 
     publish_view();
     next_artifact_scan_ = steady_ms() + 5000;  // keep service startup fast
@@ -1780,7 +1796,6 @@ int Agent::run(std::atomic<bool>& stop) {
     threads_.emplace_back([this, &stop] { uplink_->run(stop); });
     threads_.emplace_back([this, &stop] { realtime_->run(stop); });
     threads_.emplace_back([this, &stop] { screen_relay_->run(stop); });
-    if (plat_.service_host) plat_.service_host->notify_ready();
     log::info("agent {} running (pc {}, mode {})", XG_VERSION, cfg_.pc_id.empty() ? "unenrolled" : cfg_.pc_id,
               to_string(policy_.mode));
 

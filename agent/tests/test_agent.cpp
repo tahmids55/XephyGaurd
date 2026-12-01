@@ -929,3 +929,76 @@ TEST_CASE("Agent restarts file watchers when logged-in user sessions change (BUG
     }
     fs::remove_all(dir);
 }
+
+TEST_CASE("Agent calls notify_ready before slow firewall/isolation/USB startup and skips them in constructor (BUG-02)") {
+    const fs::path dir = fs::temp_directory_path() / ("xga-boot-" + random_hex(4));
+    fs::create_directories(dir);
+    {
+        // Seed queue.db with a cached strict proxy_only Test policy and isolated=1.
+        EventQueue q((dir / "queue.db").string());
+        q.kv_set("policy",
+                 json({{"mode", "test"}, {"proxy_mode", "proxy_only"}, {"network_lock", "strict"}}).dump());
+        q.kv_set("isolated", "1");
+    }
+    {
+        std::vector<std::string> order;
+        struct RecordingHost : IServiceHost {
+            std::vector<std::string>* log;
+            explicit RecordingHost(std::vector<std::string>* l) : log(l) {}
+            int run(const std::function<int(std::atomic<bool>&)>& body) override {
+                std::atomic<bool> s{false};
+                return body(s);
+            }
+            void notify_ready() override { log->push_back("notify_ready"); }
+            void watchdog_ping() override {}
+            void notify_stopping() override {}
+        };
+        struct RecordingIsolator : test::FakeIsolator {
+            std::vector<std::string>* log;
+            explicit RecordingIsolator(std::vector<std::string>* l) : log(l) {}
+            bool isolate(const std::vector<std::string>& e) override {
+                log->push_back("isolate");
+                return test::FakeIsolator::isolate(e);
+            }
+            bool set_network_lock(NetworkLock l, const std::vector<std::string>& e) override {
+                log->push_back("network_lock");
+                return test::FakeIsolator::set_network_lock(l, e);
+            }
+        };
+        struct RecordingDevices : IDeviceMonitor {
+            std::vector<std::string>* log;
+            explicit RecordingDevices(std::vector<std::string>* l) : log(l) {}
+            std::vector<DeviceInfo> scan() override {
+                log->push_back("usb_scan");
+                return {};
+            }
+            bool start(std::function<void(const DeviceInfo&)>) override { return true; }
+            void stop() override {}
+        };
+
+        ServicePlatform plat;
+        plat.processes = std::make_unique<test::FakeProcesses>();
+        plat.network = std::make_unique<test::FakeNetwork>();
+        plat.isolator = std::make_unique<RecordingIsolator>(&order);
+        plat.devices = std::make_unique<RecordingDevices>(&order);
+        plat.extensions = std::make_unique<test::FakeExtensions>();
+        plat.system = std::make_unique<test::FakeSystem>();
+        plat.ipc = std::make_unique<test::FakeIpc>();
+        plat.service_host = std::make_unique<RecordingHost>(&order);
+
+        Config cfg = Config::defaults();
+        cfg.data_dir = dir.string();
+        Agent a(cfg, (dir / "agent.toml").string(), plat);
+        // Constructor must not run slow firewall/isolation/USB calls.
+        CHECK(order.empty());
+
+        std::atomic<bool> stop{true};
+        a.run(stop);
+        REQUIRE(order.size() >= 4);
+        CHECK(order[0] == "notify_ready");
+        CHECK(std::find(order.begin() + 1, order.end(), "usb_scan") != order.end());
+        CHECK(std::find(order.begin() + 1, order.end(), "isolate") != order.end());
+        CHECK(std::find(order.begin() + 1, order.end(), "network_lock") != order.end());
+    }
+    fs::remove_all(dir);
+}
