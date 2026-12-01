@@ -6,7 +6,7 @@
   <div class="note warn" role="alert" style="margin:12px 20px"><span>{{ $errors->first() }}</span></div>
   @endif
   <section class="panel"><div class="table-wrap"><table class="tbl">
-    <thead><tr><th>Exam</th><th>Type</th><th>Status</th><th>Starts</th><th>Minutes</th><th>Questions</th><th>Entered</th><th>Submitted</th></tr></thead>
+    <thead><tr><th>Exam</th><th>Type</th><th>Status</th><th>Starts</th><th>Minutes</th><th>Questions</th><th>Entered</th><th>Submitted</th><th></th></tr></thead>
     <tbody>
       @forelse ($exams as $exam)
       <tr>
@@ -18,9 +18,10 @@
         <td class="num">{{ $exam->questions_count }}</td>
         <td class="num">{{ $exam->attempts_count }}</td>
         <td class="num">{{ $exam->submitted_count }}</td>
+        <td class="nw">@if ($exam->attempts_count > 0)<a class="btn btn-sm" href="{{ route('lms.exams.live', $exam) }}">Live</a>@endif</td>
       </tr>
       @empty
-      <tr><td colspan="8" class="muted" style="padding:18px 16px">No exams yet. Create one below.</td></tr>
+      <tr><td colspan="9" class="muted" style="padding:18px 16px">No exams yet. Create one below.</td></tr>
       @endforelse
     </tbody>
   </table></div>

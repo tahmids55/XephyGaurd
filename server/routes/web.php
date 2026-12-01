@@ -18,9 +18,11 @@ use App\Http\Controllers\Web\SignatureController;
 use App\Lms\Http\Controllers\CodeRunController;
 use App\Lms\Http\Controllers\EditorEventController;
 use App\Lms\Http\Controllers\ExamController;
+use App\Lms\Http\Controllers\LiveController;
 use App\Lms\Http\Controllers\OptionController;
 use App\Lms\Http\Controllers\QuestionController;
 use App\Lms\Http\Controllers\StudentAuthController;
+use App\Lms\Http\Controllers\StudentBroadcastController;
 use App\Lms\Http\Controllers\StudentExamController;
 use App\Lms\Http\Controllers\TestCaseController;
 use Illuminate\Support\Facades\Route;
@@ -54,6 +56,9 @@ Route::prefix('lms')->name('lms.')->group(function () {
         Route::post('/attempts/{attempt}/run', CodeRunController::class)->whereNumber('attempt')->name('run');
         // code editor ticks and pastes, replayed and checked in the controller (P4)
         Route::post('/attempts/{attempt}/events', EditorEventController::class)->whereNumber('attempt')->name('events');
+        // lock / time / submit state, the poll behind the push on lms.attempt.{id} (P5)
+        Route::get('/attempts/{attempt}/state', [StudentExamController::class, 'state'])->whereNumber('attempt')->name('state');
+        Route::post('/broadcasting/auth', StudentBroadcastController::class)->name('broadcasting.auth');
     });
 });
 
@@ -118,6 +123,12 @@ Route::group([], function () {
                 Route::post('/questions/{question}/test-cases', [TestCaseController::class, 'store'])->name('cases.store');
                 Route::put('/test-cases/{testCase}', [TestCaseController::class, 'update'])->name('cases.update');
                 Route::delete('/test-cases/{testCase}', [TestCaseController::class, 'destroy'])->name('cases.destroy');
+                // live control (P5): one student (attempt_id) or everyone still writing
+                Route::get('/exams/{exam}/live', [LiveController::class, 'show'])->name('exams.live');
+                Route::get('/exams/{exam}/live.json', [LiveController::class, 'feed'])->name('exams.live.json');
+                Route::post('/exams/{exam}/lock', [LiveController::class, 'lock'])->name('exams.lock');
+                Route::post('/exams/{exam}/extend', [LiveController::class, 'extend'])->name('exams.extend');
+                Route::post('/exams/{exam}/force-submit', [LiveController::class, 'submit'])->name('exams.force_submit');
             });
         });
 

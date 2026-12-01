@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Lms\Services;
 
+use App\Lms\Events\AttemptChanged;
 use App\Lms\Models\Attempt;
 use App\Services\Audit;
 use Illuminate\Support\Facades\DB;
@@ -15,10 +16,14 @@ use Illuminate\Support\Facades\DB;
  */
 final class AttemptSubmitter
 {
-    /** Submits once: a later call returns the attempt unchanged. `$by` is audited: student | deadline. */
+    /**
+     * Submits once: a later call returns the attempt unchanged. `$by` is audited: student | deadline | teacher.
+     * The student's page and the teacher's live grid are told (P5).
+     */
     public function submit(Attempt $attempt, string $by): Attempt
     {
-        return DB::transaction(function () use ($attempt, $by) {
+        $submitted = false;
+        $result = DB::transaction(function () use ($attempt, $by, &$submitted) {
             // The row lock serializes this with answer saves, so no answer can change after it was graded.
             $locked = Attempt::query()->lockForUpdate()->findOrFail($attempt->id);
             if ($locked->submitted_at !== null) {
@@ -48,9 +53,15 @@ final class AttemptSubmitter
                 'score' => max(0.0, round($total, 2)),
             ]);
             Audit::log('lms.submit', $locked, ['by' => $by, 'score' => $locked->score]);
+            $submitted = true;
 
             return $locked;
         });
+        if ($submitted) {
+            AttemptChanged::send($result);
+        }
+
+        return $result;
     }
 
     /** Submits every attempt past its deadline, so a closed browser still gets graded. Returns how many. */

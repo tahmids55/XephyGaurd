@@ -63,6 +63,23 @@ class Attempt extends Model
         return max(0, (int) ceil(now()->diffInSeconds($this->deadline_at, false)));
     }
 
+    /**
+     * What the student's page and the teacher's grid need to follow a control change (P5): sent on the
+     * attempt's channels and by GET /lms/attempts/{a}/state. No flags or scores: the student sees it too.
+     *
+     * @return array{attempt_id: int, locked: bool, submitted: bool, remaining_s: int, deadline_at: string}
+     */
+    public function state(): array
+    {
+        return [
+            'attempt_id' => (int) $this->id,
+            'locked' => (bool) $this->locked,
+            'submitted' => $this->submitted_at !== null,
+            'remaining_s' => $this->remainingSeconds(),
+            'deadline_at' => $this->deadline_at->toIso8601String(),
+        ];
+    }
+
     /** @return BelongsTo<Exam, $this> */
     public function exam(): BelongsTo
     {

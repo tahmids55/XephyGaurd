@@ -58,6 +58,15 @@ Private channel `lms.exam.{id}` (staff) and `lms.attempt.{id}` (student). Lock/u
 all: broadcast + `attempts.locked` (server refuses saves/runs while locked). Extend time, force submit.
 Live grid: per student last tick, paste count, flags, lock state.
 **Tests:** locked attempt refuses events/runs/answers, channel auth only for its owner.
+**Done (for P7 docs):** teacher page `/lms/exams/{exam}/live` (+ `live.json`), `POST /lms/exams/{exam}/lock|extend|force-submit`
+with optional `attempt_id` (none = everyone still writing; submitted attempts never touched; each change audited
+per attempt: `lms.attempt.lock|unlock|extend`, `lms.submit` by=teacher). Push `attempt.changed` (Attempt::state():
+locked, submitted, remaining_s, deadline_at; no flags) on `private-lms.attempt.{id}` + `private-lms.exam.{id}`;
+students sign their channel at `POST /lms/broadcasting/auth` (only their session's attempt). Pages also poll
+(`GET /lms/attempts/{a}/state`, `live.json`, every 5 s) because the dashboard has no Echo client and Reverb may be
+down; a failed push never fails the action. A lock does not stop the clock (extend gives minutes back); the
+student's own submit is refused (423) while locked, the deadline and teacher submits are not. Grid counts come from
+new `lms_attempt_events.paste_count` / `flag_count` (backfilled).
 
 ### P6: Evaluation + review
 Grade job runs hidden test cases through Piston (`kind=grade`). Review page: replay slider over

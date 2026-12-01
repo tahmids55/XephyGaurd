@@ -11,7 +11,10 @@
 <script src="js/theme.js"></script>
 <link rel="stylesheet" href="css/xg.css">
 @if ($open)
+{{-- P5: the teacher's lock / extra time / submit reach this page on its own channel (and by polling) --}}
+<meta name="reverb-key" content="{{ config('reverb.apps.apps.0.key') }}">
 <script defer src="js/lms-exam.js?v={{ filemtime(public_path('js/lms-exam.js')) }}"></script>
+@vite('resources/js/lms/live.js')
 @if ($editors)
 <script type="application/json" id="lms-editors">{!! json_encode($editors, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE) !!}</script>
 @vite('resources/js/lms/editor.js')
@@ -36,7 +39,13 @@
   data-answer-url="{{ route('lms.answers.save', $attempt->id, false) }}"
   data-submit-url="{{ route('lms.submit', $attempt->id, false) }}"
   data-login-url="{{ route('lms.login', [], false) }}"
+  data-state-url="{{ route('lms.state', $attempt->id, false) }}"
+  data-attempt="{{ $attempt->id }}"
+  data-live-channel="lms.attempt.{{ $attempt->id }}"
+  data-live-auth="{{ route('lms.broadcasting.auth', [], false) }}"
+  data-locked="{{ $attempt->locked ? '1' : '0' }}"
   data-remaining="{{ $attempt->remainingSeconds() }}">
+  @include('lms._lock')
   <div class="panel-head" style="position:sticky;top:0;z-index:5;background:var(--surface);border-radius:14px 14px 0 0;flex-wrap:wrap;padding:12px 28px">
     <div style="margin-right:auto">
       <div class="h2">{{ $attempt->exam->title }}</div>
@@ -46,6 +55,9 @@
     <span class="chip solid mono num" data-clock role="timer" aria-label="Time left">--:--</span>
   </div>
   <noscript><div class="note warn" role="alert" style="margin:16px 28px 0"><span>This exam needs JavaScript: without it your answers are not saved.</span></div></noscript>
+  @if ($errors->any())
+  <div class="note warn" role="alert" style="margin:16px 28px 0"><span>{{ $errors->first() }}</span></div>
+  @endif
   <div class="window-body stack" style="--gap:22px">
     @if ($attempt->exam->negative_mark > 0)
     <div class="note"><span>Each wrong answer loses {{ $attempt->exam->negative_mark }} {{ $attempt->exam->negative_mark == 1 ? 'mark' : 'marks' }}. A question left unanswered loses nothing.</span></div>
