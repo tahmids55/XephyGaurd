@@ -16,12 +16,30 @@
 #include "xg/isolation.hpp"
 #include "xg/log.hpp"
 #include "xg/policy.hpp"
+#include "xg/tls.hpp"
 
 namespace xg::win {
 namespace {
 
 constexpr const char* kRuleName = "XephyGuard Isolate";
 constexpr const char* kLockRule = "XephyGuard Lock";  // session network lock (proxy_only), separate from Isolate
+
+std::vector<std::string> resolve_ipv4(const std::string& host) {
+    std::vector<std::string> out;
+    if (host.empty() || !net::net_init()) return out;
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* res = nullptr;
+    if (getaddrinfo(host.c_str(), nullptr, &hints, &res) != 0 || !res) return out;
+    for (auto* p = res; p; p = p->ai_next) {
+        char buf[INET_ADDRSTRLEN] = {0};
+        inet_ntop(AF_INET, &reinterpret_cast<sockaddr_in*>(p->ai_addr)->sin_addr, buf, sizeof buf);
+        out.emplace_back(buf);
+    }
+    freeaddrinfo(res);
+    return out;
+}
 
 // Runs `netsh <args>` without a console window; returns the exit code (-1 if it could not be started).
 int run_netsh(const std::string& args) {
@@ -123,22 +141,7 @@ private:
         return remote + "," + isolation::blocked_ipv6_prefix();
     }
 
-    static std::vector<std::string> resolve(const std::string& host) {
-        std::vector<std::string> out;
-        if (host.empty()) return out;
-        addrinfo hints{};
-        hints.ai_family = AF_INET;
-        hints.ai_socktype = SOCK_STREAM;
-        addrinfo* res = nullptr;
-        if (getaddrinfo(host.c_str(), nullptr, &hints, &res) != 0 || !res) return out;
-        for (auto* p = res; p; p = p->ai_next) {
-            char buf[INET_ADDRSTRLEN] = {0};
-            inet_ntop(AF_INET, &reinterpret_cast<sockaddr_in*>(p->ai_addr)->sin_addr, buf, sizeof buf);
-            out.emplace_back(buf);
-        }
-        freeaddrinfo(res);
-        return out;
-    }
+    static std::vector<std::string> resolve(const std::string& host) { return resolve_ipv4(host); }
 
     std::mutex mu_;
     std::map<std::string, std::vector<std::string>> known_ips_;
@@ -148,5 +151,6 @@ private:
 }  // namespace
 
 std::unique_ptr<INetworkIsolator> make_network_isolator() { return std::make_unique<NetworkIsolator>(); }
+std::vector<std::string> resolve_ipv4_for_tests(const std::string& host) { return resolve_ipv4(host); }
 
 }  // namespace xg::win

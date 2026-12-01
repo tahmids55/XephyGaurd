@@ -159,4 +159,9 @@ TEST_CASE("Windows HelperSystem persists and reconciles HKCU AutoConfigURL acros
     CHECK_FALSE(found);
 }
 
+TEST_CASE("Windows NetworkIsolator::resolve initializes Winsock before getaddrinfo (BUG-10)", "[bug10]") {
+    const auto ips = win::resolve_ipv4_for_tests("127.0.0.1");
+    CHECK(ips == std::vector<std::string>{"127.0.0.1"});
+}
+
 #endif

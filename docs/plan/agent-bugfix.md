@@ -45,7 +45,7 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
   `HKLM\SOFTWARE\XephyGuard\Managed`; on start, reconcile from it so a stale PAC or `ExtensionInstallBlocklist` left by a
   crash/reboot is always cleared. Helper (`helper_system_win.cpp`): same for HKCU `AutoConfigURL` under
   `HKCU\Software\XephyGuard`.
-- [ ] 6. **BUG-10** `agent/apps/agent_main.cpp` + `agent/platform/windows`: call `net::net_init()` at the start of
+- [x] 6. **BUG-10** `agent/apps/agent_main.cpp` + `agent/platform/windows`: call `net::net_init()` at the start of
   `main()` (and inside `NetworkIsolator::resolve` / `NetworkMonitor::open_sni_socket`) so `WSAStartup()` always runs
   before cached-policy firewall locks or raw sockets.
 - [ ] 7. **BUG-35.3** `data/signatures/processes.yaml`: give `proc.gpt4all` an `interpreters` list (or drop
