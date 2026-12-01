@@ -1,8 +1,11 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <sqlite3.h>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <thread>
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -662,4 +665,71 @@ TEST_CASE("clipboard manager re-owning the last copy is not a new copy") {
     pi.source_app = "gpaste-daemon";
     pi.chars = 121;                                      // different content
     CHECK_FALSE(is_clipboard_reown(pi, last, 10'300));
+}
+
+TEST_CASE("EventQueue handles busy lock, corrupted seq_high_water, NULL text, WAL checkpoint, and open error (BUG-30)") {
+    const fs::path dir = fs::temp_directory_path() / ("xg-eq30-" + random_hex(4));
+    fs::create_directories(dir);
+    const std::string db_path = (dir / "queue.db").string();
+
+    // 1. Seed a DB with events, corrupted seq_high_water, and a table allowing NULL text to test null safety.
+    {
+        sqlite3* raw = nullptr;
+        REQUIRE(sqlite3_open(db_path.c_str(), &raw) == SQLITE_OK);
+        REQUIRE(sqlite3_exec(raw, "CREATE TABLE events(seq INTEGER PRIMARY KEY, ts INTEGER, type TEXT, data TEXT)",
+                             nullptr, nullptr, nullptr) == SQLITE_OK);
+        REQUIRE(sqlite3_exec(raw, "CREATE TABLE kv(k TEXT PRIMARY KEY, v TEXT)", nullptr, nullptr, nullptr) ==
+                SQLITE_OK);
+        REQUIRE(sqlite3_exec(raw, "INSERT INTO events(seq,ts,type,data) VALUES(5, 1000, NULL, NULL)", nullptr, nullptr,
+                             nullptr) == SQLITE_OK);
+        REQUIRE(sqlite3_exec(raw, "INSERT INTO kv(k,v) VALUES('seq_high_water','not-a-number')", nullptr, nullptr,
+                             nullptr) == SQLITE_OK);
+        REQUIRE(sqlite3_exec(raw, "INSERT INTO kv(k,v) VALUES('null_val', NULL)", nullptr, nullptr, nullptr) ==
+                SQLITE_OK);
+        sqlite3_close(raw);
+    }
+
+    // Reopening must not throw on corrupted seq_high_water, must resume at MAX(seq)+1, and handle NULL columns safely.
+    {
+        EventQueue q(db_path);
+        REQUIRE(q.ok());
+        CHECK(q.last_seq() == 5);
+        auto rows = q.peek(10);
+        REQUIRE(rows.size() == 1);
+        CHECK(rows[0].seq == 5);
+        CHECK(rows[0].type.empty());
+        CHECK(rows[0].data.is_object());
+        CHECK_FALSE(q.kv_get("null_val").has_value());
+
+        // 2. Concurrent write lock held for 120 ms must be waited out by sqlite3_busy_timeout(5000).
+        sqlite3* locker = nullptr;
+        REQUIRE(sqlite3_open(db_path.c_str(), &locker) == SQLITE_OK);
+        REQUIRE(sqlite3_exec(locker, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) == SQLITE_OK);
+        std::thread unlocker([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(120));
+            sqlite3_exec(locker, "COMMIT", nullptr, nullptr, nullptr);
+            sqlite3_close(locker);
+        });
+        const int64_t seq = q.push("test.busy", {{"ok", true}}, 2000);
+        unlocker.join();
+        CHECK(seq == 6);
+
+        // 3. Ack + WAL checkpoint truncates queue.db-wal cleanly.
+        q.ack(6);
+        CHECK(q.checkpoint());
+        const fs::path wal = db_path + "-wal";
+        if (fs::exists(wal)) CHECK(fs::file_size(wal) == 0);
+    }
+
+    // 4. Unopenable path (directory path used as DB file) reports ok() == false cleanly without crashing.
+    {
+        EventQueue bad(dir.string());
+        CHECK_FALSE(bad.ok());
+        CHECK(bad.push("x", {{"a", 1}}, 1) == 0);
+        CHECK(bad.peek(5).empty());
+        CHECK(bad.size() == 0);
+    }
+
+    std::error_code ec;
+    fs::remove_all(dir, ec);
 }
