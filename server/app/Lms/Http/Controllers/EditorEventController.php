@@ -166,6 +166,8 @@ class EditorEventController extends Controller
             'batch' => $batch,
             'hash_ok' => $result->hashOk(),
             'flags' => $flags === [] ? null : $flags,
+            'paste_count' => count($pastes),
+            'flag_count' => count($flags),
             'received_at' => now(),
         ]);
         $answer->code = $doc;

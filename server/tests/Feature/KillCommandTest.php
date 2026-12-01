@@ -54,6 +54,43 @@ class KillCommandTest extends TestCase
         $this->assertSame(1, Command::where('type', 'kill')->count());
     }
 
+    public function test_cut_off_snapshot_allows_a_pid_kill_only_with_its_start_time(): void
+    {
+        $this->bootLab();
+        [$pc] = $this->enrolledPc();
+        [$full] = $this->enrolledPc('192.168.10.22', 'PC-02');
+        $this->actingAs($this->user('assistant'));
+        // 286 running, 1 listed: pid 555 fell out of the agent's top-250 list since the staff member saw it.
+        $this->processSnapshot($pc, [['pid' => 77, 'exe' => 'ollama', 'start' => 500]], 1, 286);
+        $this->processSnapshot($full, [['pid' => 77, 'exe' => 'ollama', 'start' => 500]], 1);
+
+        $this->postJson("/pcs/{$pc->id}/kill", ['pid' => 555])->assertStatus(422);                         // no start time
+        $this->postJson("/pcs/{$pc->id}/kill", ['pid' => 77, 'start_time' => 499])->assertStatus(422)      // listed, reused
+            ->assertJsonValidationErrors('pid');
+        $this->postJson("/pcs/{$full->id}/kill", ['pid' => 555, 'start_time' => 42])->assertStatus(422);   // full list: strict
+        $this->assertSame(0, Command::where('type', 'kill')->count());
+
+        $this->postJson("/pcs/{$pc->id}/kill", ['pid' => 555, 'start_time' => 42])->assertOk();
+        $this->assertSame(['pid' => 555, 'start_time' => 42], Command::where('type', 'kill')->sole()->args);
+    }
+
+    public function test_windows_start_time_beyond_javascript_precision_survives_the_round_trip(): void
+    {
+        $this->bootLab();
+        [$pc] = $this->enrolledPc();
+        $this->actingAs($this->user('assistant'));
+        $start = 134405523092032299;   // Windows FILETIME ticks: > 2^53, a JS number would round it
+        $this->processSnapshot($pc, [['pid' => 15304, 'exe' => 'brave', 'start' => $start]]);
+
+        // The dashboard gets the start time as a string, so the browser keeps every digit ...
+        $proc = $this->getJson("/pcs/{$pc->id}")->assertOk()->json('running_processes.0');
+        $this->assertSame('134405523092032299', $proc['start']);
+        // ... and sends it back as one; a rounded number (what JSON.parse made of it) is refused.
+        $this->postJson("/pcs/{$pc->id}/kill", ['pid' => 15304, 'start_time' => 134405523092032300])->assertStatus(422);
+        $this->postJson("/pcs/{$pc->id}/kill", ['pid' => 15304, 'start_time' => $proc['start']])->assertOk();
+        $this->assertSame(['pid' => 15304, 'start_time' => $start], Command::where('type', 'kill')->sole()->args);
+    }
+
     public function test_every_command_type_has_its_own_argument_rules(): void
     {
         $this->bootLab();

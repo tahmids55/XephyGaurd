@@ -27,7 +27,7 @@ self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
   const token = document.querySelector('meta[name="csrf-token"]').content;
   const status = root.querySelector('[data-save-status]');
   const blockPaste = root.dataset.pastePolicy === 'block_log';
-  const endsAt = performance.now() + Number(root.dataset.remaining) * 1000;
+  let endsAt = performance.now() + Number(root.dataset.remaining) * 1000; // moved by lms:time (more time, P5)
   const editors = new Map(); // question id -> editor state
   let active = null; // the editor that ticks every second (the visible one)
   let lastCopy = null; // text last copied or cut in any exam editor, to tell internal pastes apart
@@ -35,6 +35,7 @@ self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
   let failing = false;
   let leaving = false;
   let ended = false;
+  let locked = root.dataset.locked === '1'; // P5: the teacher's lock; lms-exam.js sends lms:lock on a change
 
   const now = () => Date.now();
   const show = (text, kind) => {
@@ -371,7 +372,7 @@ self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
       note.className = 'ide-run-status bad';
     }
     const wait = res && res.status === 429 ? Number(data.retry_after || 3) * 1000 : 0;
-    setTimeout(() => { if (!ended) button.disabled = false; }, wait);
+    setTimeout(() => { if (!ended && !locked) button.disabled = false; }, wait);
   }
 
   // ---- language choice: the code is kept, only highlighting and Run's language change ----
@@ -383,7 +384,7 @@ self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
     try {
       res = await post(root.dataset.languageUrl, { question_id: ed.id, language });
     } catch (e) {}
-    select.disabled = ended;
+    select.disabled = ended || locked;
     if (res && res.ok) {
       ed.language = language;
       monaco.editor.setModelLanguage(ed.editor.getModel(), language);
@@ -438,6 +439,20 @@ self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
   });
   root.addEventListener('lms:leave', () => { leaving = true; });
 
+  // Sent by lms-exam.js (P5): the teacher locked or unlocked the attempt, or gave more time.
+  function applyLock() {
+    for (const ed of editors.values()) ed.editor.updateOptions({ readOnly: ended || locked });
+    root.querySelectorAll('select, [data-run]').forEach(el => { el.disabled = ended || locked; });
+  }
+  root.addEventListener('lms:lock', e => {
+    locked = !!(e.detail && e.detail.locked);
+    applyLock();
+    if (!locked && !ended) send(); // what was queued during the lock
+  });
+  root.addEventListener('lms:time', e => {
+    if (e.detail && typeof e.detail.remaining_s === 'number') endsAt = performance.now() + e.detail.remaining_s * 1000;
+  });
+
   window.addEventListener('beforeunload', e => {
     if (leaving || ended) return;
     if ([...editors.values()].some(ed => ed.queue.length || ed.ops.length)) {
@@ -448,7 +463,8 @@ self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 
   defineThemes();
   for (const [questionId, start] of Object.entries(JSON.parse(config.textContent))) create(questionId, start);
-  if (active) active.editor.focus();
+  if (locked) applyLock();
+  else if (active) active.editor.focus();
   setInterval(tickAll, 1000);
   schedule();
 })();

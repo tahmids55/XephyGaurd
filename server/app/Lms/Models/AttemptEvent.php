@@ -19,10 +19,11 @@ class AttemptEvent extends Model
 
     protected $table = 'lms_attempt_events';
 
-    protected $fillable = ['attempt_id', 'question_id', 'seq_from', 'seq_to', 'batch', 'hash_ok', 'flags', 'received_at'];
+    protected $fillable = ['attempt_id', 'question_id', 'seq_from', 'seq_to', 'batch', 'hash_ok', 'flags', 'paste_count',
+        'flag_count', 'received_at'];
 
     protected $casts = ['seq_from' => 'integer', 'seq_to' => 'integer', 'batch' => 'array', 'hash_ok' => 'boolean', 'flags' => 'array',
-        'received_at' => 'datetime'];
+        'paste_count' => 'integer', 'flag_count' => 'integer', 'received_at' => 'datetime'];
 
     protected static function newFactory(): AttemptEventFactory
     {

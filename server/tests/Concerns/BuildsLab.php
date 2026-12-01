@@ -69,11 +69,12 @@ trait BuildsLab
     }
 
     /** Stores a process_snapshot as the agent's latest (a pid kill must target one of these, S-30). */
-    protected function processSnapshot(Pc $pc, array $list, int $seq = 1): void
+    /** $totalRunning > count($list) models the agent's cut-off list (top 250 of more running processes). */
+    protected function processSnapshot(Pc $pc, array $list, int $seq = 1, ?int $totalRunning = null): void
     {
         Event::create(['pc_id' => $pc->id, 'agent_id' => Agent::where('pc_id', $pc->id)->value('id'), 'seq' => $seq,
             'type' => 'process_snapshot', 'occurred_at' => now(), 'received_at' => now(),
-            'data' => ['count' => count($list), 'list' => $list]]);
+            'data' => ['count' => count($list), 'total_running' => $totalRunning ?? count($list), 'list' => $list]]);
     }
 
     protected function netState(): array

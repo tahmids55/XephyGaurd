@@ -126,6 +126,7 @@ class CodeRunController extends Controller
             'stderr' => $result->stderr,
             'exit_code' => $result->exitCode,
             'time_ms' => $result->timeMs,
+            'status' => $result->status,
             'kind' => 'student',
         ]);
     }

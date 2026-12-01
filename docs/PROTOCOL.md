@@ -148,7 +148,7 @@ signs the agent's own channel. Event name `command`, data `{id, type, args}`:
 |---|---|---|
 | `policy_updated` | – | re-fetch policy/signatures now (mode switch, override, publish) |
 | `message` | `text, title?, urgent?` | notification in the user session |
-| `kill` | `pid` (+ optional `start_time` from `process_snapshot.list[].start`) or `exe` [128] | terminate (exempt system processes are never killed); with `start_time` only that exact process, never a reused pid. The CCC sends a `pid` only if it is ≥ 2 and in the PC's latest `process_snapshot` (with the same `start` when `start_time` is given) |
+| `kill` | `pid` (+ optional `start_time` from `process_snapshot.list[].start`) or `exe` [128] | terminate (exempt system processes are never killed); with `start_time` only that exact process, never a reused pid. The CCC sends a `pid` only if it is ≥ 2 and in the PC's latest `process_snapshot` (with the same `start` when `start_time` is given), or, when that snapshot's list is cut off (`total_running` > listed), with a `start_time` (the agent then checks pid + start itself) |
 | `isolate_notice` | `isolated` | tell the student network access was paused/restored |
 | `rescan` | `what` ∈ processes, network, ports, devices, extensions, artifacts, all (the dashboard sends `processes` when none is chosen; the agent treats a missing `what` as `all`) | immediate scan: `processes` = process scan + `process_snapshot`; `network`/`ports` = port, adapter and AI-traffic scan (the known-port cache is cleared); `devices` = USB/device scan (`network` also includes it); `extensions` = extension + artifact scan; `artifacts` = local-model artifact scan; `all` = everything. The agent also accepts the aliases `installed` (= `extensions`) and `browser` (= `ports`); other values do nothing and still get `ok` |
 | `ping`, `flush` | – | flush the queue now |
@@ -301,3 +301,63 @@ arrives, so a replayed spill event from an earlier session stays there; an event
 (`/search/<query-slug>` is sent as `/search`), at most once per (client IP, matched domain) per 30 s. For a known
 PC the CCC raises a `proxy.ai_observed` / `proxy.ide_ai_observed` alert (high, at most one unreviewed per PC, session and title
 per 30 min); other categories and unknown IPs are only stored in `net_events`.
+
+## LMS exam editor (browser → CCC, F128–F134)
+Not agent traffic: the student's browser talks to the CCC web app (`https://<ccc>/lms/…`, Laravel session cookie
+holding the one attempt + CSRF token, same origin; sign-in at `POST /lms/login` with `exam_id`, `student_number`
+(the roll) and `pin`). The agent is not involved. Source of truth:
+`server/app/Lms/Http/Controllers/EditorEventController.php`, `server/app/Lms/Services/EditorReplay.php`,
+`server/resources/js/lms/editor.js`. Every `{a}` must be the attempt of the signed-in session (else 403).
+Common refusals: **423** locked by the teacher, **409** submitted or past `deadline_at` (an overdue attempt is
+submitted at once), **422** validation, **401** no exam session. Bodies are JSON `{message}`.
+
+### `POST /lms/attempts/{a}/events` (code editor record, every 5 s, every 1 s in the last 30 s)
+```json
+{ "question_id": 7,
+  "doc": "print(input())\n",
+  "ticks": [ { "seq": 41, "t": 1795000000000,
+               "ops": [ { "at": 6, "del": 0, "ins": "input()", "kind": "paste" } ],
+               "keys": 3, "backspaces": 0, "idle_ms": 0, "focus": true, "cursor": 13, "doc_len": 15,
+               "doc_hash": "<sha256 hex of the code after the tick>", "prev_hash": "<sha256 hex before it>" } ],
+  "pastes": [ { "seq": 41, "at": 6, "text": "input()", "via": "paste", "source": "external", "blocked": false } ] }
+```
+Response: `{acked_seq, remaining_s}`. The flags are **never** returned.
+* One tick per second of the visible editor; `seq` starts at 1 per attempt and question and has no gaps. Ticks are
+  sent oldest first and re-sent until acknowledged; ticks with `seq <= ` the last stored one are acknowledged and not
+  stored again. Limits: 120 ticks, 200 ops per tick, 20 pastes per request; `doc`, each `ins` and each paste `text`
+  ≤ 64 Ki characters.
+* `ops` apply in order, each to the document left by the previous one: delete `del` units at `at`, then insert
+  `ins`. Positions and lengths count UTF-16 code units (as the editor does); line breaks are `\n` (CRLF and CR are
+  normalised before hashing). `kind`: `type`, `delete`, `paste`, `drop`, `move` (line move / copy), `undo`, `redo`,
+  `other`. `doc_hash` / `prev_hash` = SHA-256 of the UTF-8 text.
+* `t`: the browser clock in ms (shown on the replay, not trusted; `received_at` is server time). `keys` / `backspaces`: key presses and Backspace/Delete presses in that second (counts, never which keys);
+  `idle_ms` since the last input; `focus`: page and editor had the focus.
+* `pastes`: one per paste or drop event in the editor, with the **full text** (also when `blocked` under the exam's
+  `block_log` policy, where the editor refuses the paste); `source` is `internal` when the text equals the last copy
+  or cut in an exam editor (kept only in the page), else `external`. A paste whose `seq` is outside the batch is
+  dropped. `chars` and `lines` are counted on the server, never taken from the browser.
+* `doc`: the code the student sees. The server replays the ops onto its own copy (`lms_answers.code`, starting from
+  the starter code) and stores the batch in `lms_attempt_events` with flags (staff only): `seq_gap`, `hash_mismatch`
+  (`prev_hash`, `doc_hash` or `doc_len` differ from the replay), `bad_op` (outside the document or inside a
+  surrogate pair), `doc_mismatch` (`doc` differs from the replay), `bulk_insert` (more than 15 non-blank characters
+  inserted by an op that is not a matching paste/drop record, an undo/redo, or a move of lines already in the code),
+  `paste_not_blocked` (a `paste`/`drop` op under `block_log`). After a mismatch or bad op the rest of the batch is
+  not replayed and the server keeps `doc` (stored with the batch), so the student loses no work.
+
+### Other student endpoints
+| Request | Body | Response |
+|---|---|---|
+| `POST /lms/attempts/{a}/answers` | `{question_id, option_id \| null}` (MCQ) | `{saved, remaining_s}` |
+| `POST /lms/attempts/{a}/language` | `{question_id, language}` (one of the exam's allowed languages) | `{language}` |
+| `POST /lms/attempts/{a}/run` | `{question_id, code, stdin?}` (each ≤ 64 Ki chars) | `{run_id, language, status, stdout, stderr, exit_code, time_ms, truncated, remaining_s}`; 429 + `retry_after` (1 run per 3 s), 503 runner busy / down |
+| `POST /lms/attempts/{a}/submit` | – | `{submitted: true}`; 423 while locked |
+| `GET /lms/attempts/{a}/state` | – | `{attempt_id, locked, submitted, remaining_s, deadline_at}` (polled every 5 s) |
+| `POST /lms/broadcasting/auth` | `{socket_id, channel_name}` | `{auth: "<key>:<HMAC-SHA256(socket_id:channel, secret)>"}` for the session's own `private-lms.attempt.{id}` only (signed by the endpoint, there is no student account); 503 without Reverb |
+
+Run `status`: `ok`, `runtime_error`, `compile_error`, `time_limit`, `output_limit`, `killed`; `stdout` / `stderr`
+each cut to 64 KB (`truncated`). The code runs on the CCC in Piston (`127.0.0.1:2000`, not reachable from lab PCs).
+
+### Push: `attempt.changed`
+On `private-lms.attempt.{id}` (the student) and `private-lms.exam.{id}` (staff, assistant and up) when a teacher
+locks, unlocks, extends or submits: the `state` object above. No flags, no other student's data. Pushes are best
+effort; the pages poll the same state, so a lost push only delays them.

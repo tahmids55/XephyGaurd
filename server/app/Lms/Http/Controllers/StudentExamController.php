@@ -43,7 +43,24 @@ class StudentExamController extends Controller
         ]);
     }
 
-    /** Autosave of one answer; `option_id: null` clears it. Refused (409) once submitted or past the deadline. */
+    /**
+     * Lock, time left and submit state, polled by the exam page every few seconds: the fallback when the push on
+     * the attempt's channel (P5) does not arrive.
+     */
+    public function state(Request $request)
+    {
+        $attempt = $this->attempt($request);
+        if ($attempt->submitted_at === null && $attempt->isOverdue()) {
+            $attempt = $this->submitter->submit($attempt, 'deadline');
+        }
+
+        return response()->json($attempt->state());
+    }
+
+    /**
+     * Autosave of one answer; `option_id: null` clears it. Refused while locked by the teacher (423), once
+     * submitted or past the deadline (409).
+     */
     public function saveAnswer(Request $request)
     {
         $attempt = $this->attempt($request);
@@ -65,11 +82,17 @@ class StudentExamController extends Controller
             if (! $locked->acceptsAnswers()) {
                 return false;
             }
+            if ($locked->locked) {
+                return null;
+            }
             Answer::query()->updateOrCreate(['attempt_id' => $locked->id, 'question_id' => $question->id],
                 ['option_id' => $optionId]);
 
             return true;
         });
+        if ($saved === null) {
+            return response()->json(['message' => 'Your exam is locked by the teacher. The answer was not saved.'], 423);
+        }
         if (! $saved) {
             // Past the deadline nothing more can change, so grade now instead of waiting for the scheduler.
             if ($attempt->isOverdue()) {
@@ -121,9 +144,16 @@ class StudentExamController extends Controller
         return response()->json(['language' => $data['language']]);
     }
 
+    /** The student's own submit is refused while locked (423); the deadline submit and the teacher's are not. */
     public function submit(Request $request)
     {
         $attempt = $this->attempt($request);
+        if ($attempt->locked && $attempt->submitted_at === null && ! $attempt->isOverdue()) {
+            $message = 'Your exam is locked by the teacher, so it cannot be submitted now.';
+
+            return $request->expectsJson() ? response()->json(['message' => $message], 423)
+                : redirect()->route('lms.exam')->withErrors(['exam' => $message]);
+        }
         $this->submitter->submit($attempt, $attempt->isOverdue() ? 'deadline' : 'student');
 
         return $request->expectsJson() ? response()->json(['submitted' => true]) : redirect()->route('lms.exam');

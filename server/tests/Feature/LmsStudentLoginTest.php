@@ -14,6 +14,7 @@ use App\Lms\Models\Run;
 use App\Models\AuditLog;
 use App\Models\Lab;
 use App\Models\Pc;
+use App\Models\Setting;
 use App\Models\Student;
 use App\Models\User;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -58,9 +59,10 @@ class LmsStudentLoginTest extends TestCase
                 'deadline_at' => '2099-01-01 00:00:00'])   // ignored: only the server sets it
             ->assertRedirect('/lms/exam');
 
-        $this->assertAuthenticatedAs($this->student, 'student');
         $this->assertGuest('web');
         $attempt = Attempt::query()->sole();
+        $this->assertSame($attempt->id, session('lms.attempt_id'));   // the session holds this one attempt
+        $this->assertSame('2007001', $attempt->roll);
         $this->assertSame([$exam->id, $this->student->id, $pc->id], [$attempt->exam_id, $attempt->student_id, $attempt->pc_id]);
         $this->assertTrue($attempt->started_at->equalTo(now()));
         $this->assertTrue($attempt->deadline_at->equalTo(now()->addMinutes(45)));
@@ -75,7 +77,7 @@ class LmsStudentLoginTest extends TestCase
         $this->enter($exam, '000000')->assertRedirect('/lms/login')->assertSessionHasErrors('pin');
         $this->enter($exam, '482913', '9999999')->assertSessionHasErrors('pin');
 
-        $this->assertGuest('student');
+        $this->assertNull(session('lms.attempt_id'));
         $this->assertSame(0, Attempt::count());
         $this->get('/lms/exam')->assertRedirect('/lms/login');
     }
@@ -98,7 +100,7 @@ class LmsStudentLoginTest extends TestCase
             $this->enter($exam)->assertSessionHasErrors('exam_id');
         }
 
-        $this->assertGuest('student');
+        $this->assertNull(session('lms.attempt_id'));
         $this->assertSame(0, Attempt::count());
     }
 
@@ -120,7 +122,7 @@ class LmsStudentLoginTest extends TestCase
         $this->enter($exam)->assertRedirect('/lms/exam');
         $first = Attempt::query()->sole();
         $this->post('/lms/logout')->assertRedirect('/lms/login');
-        $this->assertGuest('student');
+        $this->assertNull(session('lms.attempt_id'));
 
         $this->travel(20)->minutes();
         $this->enter($exam)->assertRedirect('/lms/exam');
@@ -164,6 +166,46 @@ class LmsStudentLoginTest extends TestCase
         $this->get('/lms/login')->assertOk()->assertSee($open->title)->assertDontSee('Closed exam');
     }
 
+    public function test_an_exam_whose_time_is_over_is_hidden_and_refuses_new_rolls(): void
+    {
+        $this->freezeSecond();
+        $exam = $this->exam();   // started a minute ago, 45 min
+        Student::create(['student_number' => '2007002', 'name' => 'Late Student', 'login' => 's2007002']);
+        $this->enter($exam)->assertRedirect('/lms/exam');
+        $this->post('/lms/logout');
+
+        $this->travel(50)->minutes();   // the exam's time and this student's attempt are both over
+        $this->get('/lms/login')->assertOk()->assertDontSee($exam->title)->assertSee('No exam is open');
+        $this->enter($exam, number: '2007002')->assertSessionHasErrors('exam_id');
+        $this->assertStringContainsString('has ended', session('errors')->first('exam_id'));
+        $this->assertSame(1, Attempt::count(), 'no attempt for a roll that arrives after the end');
+
+        // a roll that started may still come back (here: to see that it was submitted)
+        $this->enter($exam)->assertRedirect('/lms/exam');
+    }
+
+    public function test_an_ended_exam_stays_listed_while_a_late_starter_is_still_writing(): void
+    {
+        $this->freezeSecond();
+        $exam = $this->exam();
+        $this->travel(30)->minutes();
+        $this->enter($exam)->assertRedirect('/lms/exam');   // 30 min late: full 45 min, until start + 76 min
+        $this->post('/lms/logout');
+
+        $this->travel(20)->minutes();   // past start + 45: the exam's time is over, this attempt is not
+        $this->get('/lms/login')->assertOk()->assertSee($exam->title);
+        $this->enter($exam)->assertRedirect('/lms/exam');
+        $this->get('/lms/exam')->assertOk();
+    }
+
+    public function test_the_sign_in_page_lists_the_newest_exam_first(): void
+    {
+        Exam::factory()->open()->create(['title' => 'A older exam', 'starts_at' => now()->subMinutes(30)]);
+        Exam::factory()->open()->create(['title' => 'B newer exam', 'starts_at' => now()->subMinutes(5)]);
+
+        $this->get('/lms/login')->assertOk()->assertSeeInOrder(['B newer exam', 'A older exam']);
+    }
+
     public function test_factories_build_every_table_and_deleting_the_exam_removes_it_all(): void
     {
         $option = Option::factory()->correct()->create();
@@ -178,5 +220,25 @@ class LmsStudentLoginTest extends TestCase
 
         $this->assertSame([0, 0, 0, 0, 0, 0], [Option::count(), CodeTestCase::count(), Attempt::count(), Answer::count(),
             AttemptEvent::count(), Run::count()]);
+    }
+
+    public function test_the_sign_in_page_and_the_public_notice_say_what_the_exam_editor_records(): void
+    {
+        Setting::set('retention_days_raw', 90);
+        Setting::set('retention_days_reports', 1000);
+        $this->exam();
+
+        // before entering: the full notice, with this lab's retention periods (ETHICS "LMS exams")
+        foreach (['/lms/login', '/notice'] as $page) {
+            $this->get($page)->assertOk()
+                ->assertSee('Exams: what the exam editor records')
+                ->assertSee('recorded with its full text, also when the exam blocks pasting')
+                ->assertSee('Only the exam editor is recorded')
+                ->assertSee('deleted after 90 days')
+                ->assertSee('kept for 1000 days');
+        }
+        // the public notice no longer claims that nothing typed or pasted is ever kept
+        $this->get('/notice')->assertDontSee('The keys you press are never recorded.</span>', false)
+            ->assertSee('except what you write in the exam editor');
     }
 }

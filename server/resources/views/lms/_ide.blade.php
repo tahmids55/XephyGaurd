@@ -12,12 +12,21 @@
   data-run-url="{{ route('lms.run', $attempt->id, false) }}"
   data-language-url="{{ route('lms.language', $attempt->id, false) }}"
   data-paste-policy="{{ $exam->paste_policy }}"
+  data-state-url="{{ route('lms.state', $attempt->id, false) }}"
+  data-attempt="{{ $attempt->id }}"
+  data-live-channel="lms.attempt.{{ $attempt->id }}"
+  data-live-auth="{{ route('lms.broadcasting.auth', [], false) }}"
+  data-locked="{{ $attempt->locked ? '1' : '0' }}"
   data-remaining="{{ $attempt->remainingSeconds() }}">
+  @include('lms._lock')
   <header class="ide-top">
     <div class="ide-title">
       <div class="ide-exam">{{ $exam->title }}</div>
-      <div class="ide-who">{{ $attempt->student->name }} · {{ $attempt->student->student_number }} · ends <time datetime="{{ $attempt->deadline_at->toIso8601String() }}">{{ $attempt->deadline_at->copy()->setTimezone($tz)->format('H:i T') }}</time></div>
+      <div class="ide-who">{{ $attempt->label() }} · ends <time datetime="{{ $attempt->deadline_at->toIso8601String() }}">{{ $attempt->deadline_at->copy()->setTimezone($tz)->format('H:i T') }}</time></div>
     </div>
+    @if ($errors->any())
+    <span class="chip alert" role="alert">{{ $errors->first() }}</span>
+    @endif
     <span class="chip plain" data-save-status role="status" aria-live="polite">Your code saves automatically</span>
     <span class="chip solid mono num" data-clock role="timer" aria-label="Time left">--:--</span>
     <form method="post" action="{{ route('lms.submit', $attempt->id) }}" data-submit-form>@csrf<button class="btn btn-solid btn-sm">Submit exam</button></form>

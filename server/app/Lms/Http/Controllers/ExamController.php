@@ -7,6 +7,7 @@ namespace App\Lms\Http\Controllers;
 use App\Http\Controllers\Controller;
 use App\Lms\Models\Exam;
 use App\Lms\Models\Question;
+use App\Lms\Services\AttemptControl;
 use App\Models\LabSession;
 use App\Models\Setting;
 use App\Services\Audit;
@@ -53,12 +54,13 @@ class ExamController extends Controller
                 'testCases' => fn ($q) => $q->orderBy('id')])->get(),
             'editable' => $exam->isEditable(),
             'entered' => $exam->attempts()->count(),
+            'writing' => $exam->attempts()->whereNull('submitted_at')->count(),   // closing submits these
             'sessions' => $this->sessions($exam->lab_session_id),
             'tz' => $this->timezone(),
         ]);
     }
 
-    public function update(Request $request, Exam $exam)
+    public function update(Request $request, Exam $exam, AttemptControl $control)
     {
         $data = $request->validate($this->rules() + [
             'type' => ['sometimes', 'required', Rule::in(Exam::TYPES)],
@@ -79,6 +81,10 @@ class ExamController extends Controller
         if ($exam->isDirty(['shuffle', 'negative_mark']) && $exam->attempts()->exists()) {
             throw ValidationException::withMessages(['negative_mark' => 'Students have already entered this exam: shuffle and negative marking are frozen.']);
         }
+        // Switching to roster-only would shut out typed rolls already writing; the other way would unbind PCs.
+        if ($exam->isDirty('sign_in') && $exam->attempts()->exists()) {
+            throw ValidationException::withMessages(['sign_in' => 'Students have already entered this exam: who can sign in is frozen.']);
+        }
         // A student's chosen language must stay allowed until the exam ends.
         if ($exam->isDirty(['language_choice', 'languages']) && $exam->attempts()->exists()) {
             throw ValidationException::withMessages(['languages' => 'Students have already entered this exam: the language choice is frozen.']);
@@ -86,7 +92,12 @@ class ExamController extends Controller
         if ($data['status'] === 'open' && ! $exam->isOpen() && ($problems = $exam->problems()) !== []) {
             throw ValidationException::withMessages(['status' => 'The exam cannot be opened. '.implode(' ', $problems)]);
         }
+        $closing = $data['status'] === 'closed' && $exam->status !== 'closed';
         $exam->status = $data['status'];
+        // "Empty = when opened": the moment it opens is kept, so the exam's end (start + duration) is known.
+        if ($exam->isOpen() && $exam->starts_at === null) {
+            $exam->starts_at = now();
+        }
         if (isset($data['pin'])) {
             $exam->setPin($data['pin']);
         }
@@ -94,8 +105,34 @@ class ExamController extends Controller
         $changed = array_map(fn (string $f) => $f === 'pin_hash' ? 'pin' : $f, array_keys($exam->getDirty()));
         $exam->save();
         Audit::log('lms.exam.update', $exam, ['status' => $exam->status, 'changed' => $changed]);
+        // Closing ends the exam for everyone still writing: submitted and graded now (audited by=teacher), not
+        // left "in progress" until each student's own deadline.
+        $submitted = $closing ? $control->forceSubmit($exam, null) : 0;
 
-        return back()->with('status', 'Exam saved.');
+        return back()->with('status', $submitted > 0
+            ? "Exam closed. $submitted ".($submitted === 1 ? 'student was' : 'students were').' still writing: their answers were submitted.'
+            : 'Exam saved.');
+    }
+
+    /**
+     * "Start now": students may sign in from this moment, whatever start time was set. A draft is opened too (with
+     * the same checks as opening it by hand); a closed exam is not reopened this way.
+     */
+    public function start(Exam $exam)
+    {
+        if ($exam->status === 'closed') {
+            throw ValidationException::withMessages(['status' => 'This exam is closed. Set it to open first.']);
+        }
+        if (! $exam->isOpen() && ($problems = $exam->problems()) !== []) {
+            throw ValidationException::withMessages(['status' => 'The exam cannot be opened. '.implode(' ', $problems)]);
+        }
+        $before = ['status' => $exam->status, 'starts_at' => $exam->starts_at?->toIso8601String()];
+        $exam->status = 'open';
+        $exam->starts_at = now();
+        $exam->save();
+        Audit::log('lms.exam.start', $exam, ['before' => $before]);
+
+        return back()->with('status', 'Exam started: students can sign in now.');
     }
 
     public function destroy(Exam $exam)
@@ -116,8 +153,9 @@ class ExamController extends Controller
             'title' => 'required|string|max:160',
             'lab_session_id' => 'nullable|integer|exists:lab_sessions,id',
             'starts_at' => 'nullable|date_format:'.self::LOCAL_FORMAT,
-            'duration_min' => 'required|integer|min:1|max:720',
+            'duration_min' => 'required|integer|min:1|max:'.Exam::MAX_DURATION_MIN,
             'paste_policy' => ['required', Rule::in(Exam::PASTE_POLICIES)],
+            'sign_in' => ['sometimes', 'required', Rule::in(Exam::SIGN_IN)],
             'shuffle' => 'sometimes|boolean',
             'language_choice' => 'sometimes|boolean',
             'languages' => 'nullable|array',
@@ -142,6 +180,9 @@ class ExamController extends Controller
             'duration_min' => (int) $data['duration_min'],
             'paste_policy' => $data['paste_policy'],
         ];
+        if (isset($data['sign_in'])) {
+            $attributes['sign_in'] = $data['sign_in'];
+        }
         if (array_key_exists('language_choice', $data)) {
             $attributes['language_choice'] = (bool) $data['language_choice'];
             // kept in Question::LANGUAGES order (null when students do not choose), so an unchanged form never

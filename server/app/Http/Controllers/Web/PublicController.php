@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Web;
 
 use App\Http\Controllers\Controller;
+use App\Lms\LmsNotice;
 use App\Models\Lab;
 use App\Models\Pc;
 use App\Models\Setting;
@@ -22,7 +23,8 @@ class PublicController extends Controller
 {
     public function notice()
     {
-        return view('public.notice', ['text' => NoticeText::text(), 'features' => NoticeText::features(), 'lab' => Lab::query()->first()]);
+        return view('public.notice', ['text' => NoticeText::text(), 'features' => NoticeText::features(), 'lab' => Lab::query()->first(),
+            'lmsNoticeTitle' => LmsNotice::TITLE, 'lmsNotice' => LmsNotice::text()]);
     }
 
     /** F26 demo dataset: served only when APP_ENV=local, 404 everywhere else (S-50). */

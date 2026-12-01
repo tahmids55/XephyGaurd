@@ -32,11 +32,13 @@
       </tbody></table></div>
     <h2>Never collected</h2>
     <ul class="never">
-      <li><svg class="i i-lg" aria-hidden="true"><use href="#i-keyboard"/></svg><b>Typed text</b><span>The keys you press are never recorded.</span></li>
-      <li><svg class="i i-lg" aria-hidden="true"><use href="#i-clipboard"/></svg><b>Clipboard content</b><span>What you copy is never stored.</span></li>
+      <li><svg class="i i-lg" aria-hidden="true"><use href="#i-keyboard"/></svg><b>Typed text</b><span>The keys you press are never recorded, except what you write in the exam editor (see Exams below).</span></li>
+      <li><svg class="i i-lg" aria-hidden="true"><use href="#i-clipboard"/></svg><b>Clipboard content</b><span>What you copy is never stored; text you paste into the exam editor is (see Exams below).</span></li>
       <li><svg class="i i-lg" aria-hidden="true"><use href="#i-eyeoff"/></svg><b>Screen recordings</b><span>No continuous recording. @if($features['live_view']) Staff can view a screen live @if($features['screenshots']) and save a still as evidence @endif (every view is logged). @endif</span></li>
       <li><svg class="i i-lg" aria-hidden="true"><use href="#i-key"/></svg><b>Passwords</b><span>Credentials are never looked at.</span></li>
     </ul>
+    <h2 id="exams">{{ $lmsNoticeTitle }}</h2>
+    <p style="max-width:68ch">{{ $lmsNotice }}</p>
     <h2>A person decides</h2>
     <blockquote class="quote">XephyGuard only raises a hand. No score can penalise a student on its own, and every flag is checked by a faculty member first.</blockquote>
     @if(!empty($lab?->name))

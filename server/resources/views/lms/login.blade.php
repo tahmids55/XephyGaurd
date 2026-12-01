@@ -8,6 +8,7 @@
 <link rel="icon" href="favicon.ico">
 <script src="js/theme.js"></script>
 <link rel="stylesheet" href="css/xg.css">
+<script defer src="js/lms-time.js?v={{ filemtime(public_path('js/lms-time.js')) }}"></script>
 </head>
 <body>
 <div class="backdrop"><div class="window">
@@ -22,14 +23,16 @@
     <form class="stack" method="post" action="{{ route('lms.login') }}">@csrf
       <label class="field"><span>Exam</span><select class="input" style="height:36px" name="exam_id" required>
         @foreach ($exams as $exam)
-        <option value="{{ $exam->id }}" @selected((string) old('exam_id') === (string) $exam->id)>{{ $exam->title }}</option>
+        <option value="{{ $exam->id }}" data-starts-in="{{ $exam->secondsToStart() }}" @selected((string) old('exam_id') === (string) $exam->id)>{{ $exam->title }}{{ $exam->isOpenSignIn() ? '' : ' (roster students only)' }}</option>
         @endforeach
       </select></label>
-      <label class="field"><span>Student number</span><input class="input" style="height:36px" name="student_number" value="{{ old('student_number') }}" maxlength="32" autocomplete="off" required></label>
+      <div class="small" style="font-weight:600" data-exam-countdown data-started="The exam has started." hidden></div>
+      <label class="field"><span>Roll / student number</span><input class="input" style="height:36px" name="student_number" value="{{ old('student_number') }}" maxlength="32" autocomplete="off" required></label>
       <label class="field"><span>Exam PIN</span><input class="input" style="height:36px" name="pin" type="password" maxlength="64" autocomplete="off" required></label>
       <button class="btn btn-solid btn-block">Enter exam</button>
     </form>
     @endif
+    <div class="note small" role="note"><span><b>{{ $noticeTitle }}.</b> {{ $notice }}</span></div>
     <div class="row small"><a href="{{ route('notice') }}">What does XephyGuard collect?</a></div>
   </div>
 </div></div>
