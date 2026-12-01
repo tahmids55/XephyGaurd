@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- XephyGuard native CCC (Windows, WinSW 2.x), rendered by xephyguard:install; placeholders: ccc-deploy/native/README.md.
+     Logon account: NT SERVICE\xephyguard-runner (set by the installer), never LocalSystem. DECISIONS #41, THREAT_MODEL #54. -->
+<service>
+  <id>xephyguard-runner</id>
+  <name>XephyGuard CCC: code runner</name>
+  <description>LPAC sandboxed code runner on 127.0.0.1:2000 (Piston-compatible)</description>
+  <executable>@@RUNNER@@</executable>
+  <!-- Flags, not env: loopback bind, 8 slots and work-dir cannot be widened. -->
+  <arguments>-addr 127.0.0.1:2000 -slots 8 -work-dir "@@DATA_DIR@@/runner"</arguments>
+  <env name="XG_RUNNER_GCC" value="@@PROGRAM_DIR@@/runner/mingw/bin/gcc.exe"/>
+  <env name="XG_RUNNER_GXX" value="@@PROGRAM_DIR@@/runner/mingw/bin/g++.exe"/>
+  <env name="XG_RUNNER_PYTHON" value="@@PROGRAM_DIR@@/runner/python/python.exe"/>
+  <env name="XG_RUNNER_JAVAC" value="@@PROGRAM_DIR@@/runner/jdk/bin/javac.exe"/>
+  <env name="XG_RUNNER_JAVA" value="@@PROGRAM_DIR@@/runner/jdk/bin/java.exe"/>
+  <startmode>Automatic</startmode>
+  <onfailure action="restart" delay="2 sec"/>
+  <resetfailure>1 hour</resetfailure>
+  <stoptimeout>15 sec</stoptimeout>
+  <logpath>@@DATA_DIR@@/logs</logpath>
+  <log mode="roll-by-size"><sizeThreshold>10240</sizeThreshold><keepFiles>5</keepFiles></log>
+</service>

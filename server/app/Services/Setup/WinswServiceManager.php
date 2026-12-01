@@ -10,17 +10,24 @@ use Illuminate\Support\Facades\Process;
  */
 final class WinswServiceManager implements ServiceManager
 {
+    public const RUNNER_SLOTS = 8;
+
+    public const RUNNER_PROFILE_PREFIX = 'XephyGuard.CodeRunner.Slot';
+
     private const LARAVEL = ['xephyguard-php', 'xephyguard-reverb', 'xephyguard-queue', 'xephyguard-scheduler'];
 
     private const ALL = [...self::LARAVEL, 'xephyguard-mysql', 'xephyguard-nginx', 'xephyguard-analysis',
-        'xephyguard-proxy', 'xephyguard-discovery', 'xephyguard-screen'];
+        'xephyguard-proxy', 'xephyguard-discovery', 'xephyguard-screen', 'xephyguard-runner'];
 
-    /** Data sub-folder => services with Modify rights (NativeRuntime::WRITABLE top level; Linux ReadWritePaths). */
+    /** Data sub-folder => services with Modify rights (NativeRuntime::WRITABLE top level + Windows runner). */
     private const WRITERS = ['mysql' => ['xephyguard-mysql'], 'logs' => self::ALL, 'ca' => self::LARAVEL,
         'net' => [...self::LARAVEL, 'xephyguard-proxy'], 'nginx' => ['xephyguard-nginx'], 'php' => self::LARAVEL,
-        'mitmproxy' => ['xephyguard-proxy'], 'storage' => self::LARAVEL];
+        'mitmproxy' => ['xephyguard-proxy'], 'storage' => self::LARAVEL, 'runner' => ['xephyguard-runner']];
 
-    public function __construct(private string $winswExe, private string $serviceDir) {}
+    /** Bundled runner toolchain folders under programDir granted read/execute to the slot LPAC SIDs (THREAT_MODEL #54). */
+    private const RUNNER_TOOLCHAINS = ['runner/mingw', 'runner/python', 'runner/jdk'];
+
+    public function __construct(private string $winswExe, private string $serviceDir, private ?string $programDir = null) {}
 
     public function kind(): string
     {
@@ -81,6 +88,10 @@ final class WinswServiceManager implements ServiceManager
                 $this->acl(array_filter(["$path/ca.crt"], 'is_file'), ['xephyguard-nginx', 'xephyguard-discovery'], 'R', false);
                 $this->acl(array_filter(["$path/server.crt", "$path/server.key"], 'is_file'), ['xephyguard-nginx'], 'R', false);
             }
+            if ($name === 'runner') {
+                $this->grantRunnerSlots($path);
+                $this->grantRunnerToolchains();
+            }
         }
     }
 
@@ -92,15 +103,65 @@ final class WinswServiceManager implements ServiceManager
         return 'S-1-5-80-'.implode('-', unpack('V5', sha1($utf16, true)));
     }
 
+    /** Windows AppContainer SID (DeriveAppContainerSidFromAppContainerName): S-1-15-2- and 7 little-endian words of SHA-256(lowercase UTF-16LE). */
+    public static function appContainerSid(string $name): string
+    {
+        $utf16 = implode('', array_map(fn ($c) => $c."\0", str_split(strtolower($name))));
+
+        return 'S-1-15-2-'.implode('-', unpack('V7', hash('sha256', $utf16, true)));
+    }
+
+    public static function runnerSlotSid(int $slot): string
+    {
+        return self::appContainerSid(self::RUNNER_PROFILE_PREFIX.".$slot");
+    }
+
+    /** Grants each slot-0..N folder Modify rights to its own LPAC AppContainer SID only (DECISIONS #41, THREAT_MODEL #54). */
+    private function grantRunnerSlots(string $runnerDir): void
+    {
+        for ($i = 0; $i < self::RUNNER_SLOTS; $i++) {
+            $slot = "$runnerDir/slot-$i";
+            if (! is_link($slot) && ! is_dir($slot) && ! @mkdir($slot, 0750, true) && ! is_dir($slot)) {
+                throw new \RuntimeException("Cannot create $slot");
+            }
+            $this->aclSids([$slot], [self::runnerSlotSid($i)], 'M', true);
+        }
+    }
+
+    /** Grants read/execute on bundled toolchain folders (when present) to the runner's slot LPAC SIDs. */
+    private function grantRunnerToolchains(): void
+    {
+        if ($this->programDir === null || $this->programDir === '') {
+            return;
+        }
+        $sids = array_map(self::runnerSlotSid(...), range(0, self::RUNNER_SLOTS - 1));
+        $base = rtrim(str_replace('\\', '/', $this->programDir), '/');
+        if (is_link("$base/runner")) {
+            throw new \RuntimeException("$base/runner is a link; remove it and run setup again");
+        }
+        foreach (self::RUNNER_TOOLCHAINS as $sub) {
+            $dir = "$base/$sub";
+            if (is_link($dir) || is_dir($dir)) {
+                $this->aclSids([$dir], $sids, 'RX', true);
+            }
+        }
+    }
+
     /**
      * icacls with SIDs (the services need not exist yet). A link anywhere in a path is refused: icacls follows it, and
      * a service could plant a junction in its own folder to get rights on a system folder at the next re-run.
      */
     private function acl(array $paths, array $ids, string $right, bool $inherit): void
     {
+        $this->aclSids($paths, array_map(self::sid(...), $ids), $right, $inherit);
+    }
+
+    /** @param  list<string>  $sids */
+    private function aclSids(array $paths, array $sids, string $right, bool $inherit): void
+    {
         foreach ($paths as $path) {
             $this->refuseLinks($path);
-            $grants = array_map(fn ($id) => '*'.self::sid($id).':'.($inherit ? '(OI)(CI)' : '')."($right)", $ids);
+            $grants = array_map(fn ($sid) => '*'.$sid.':'.($inherit ? '(OI)(CI)' : '')."($right)", $sids);
             NativeTemplates::run(['icacls', str_replace('/', '\\', $path), '/grant:r', ...$grants, '/Q']);
         }
     }

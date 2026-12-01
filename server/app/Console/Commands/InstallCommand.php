@@ -24,7 +24,7 @@ use InvalidArgumentException;
 
 /**
  * Native CCC install (DECISIONS #34). Part 1: data-folder `.env` with random secrets. Part 2: render ccc-deploy/native/
- * configs + register and enable the 10 services, MySQL datadir init + start, database + user,
+ * configs + register and enable the native services (10 Linux / 11 Windows), MySQL datadir init + start, database + user,
  * migrate, proxy_only settings, CA + server cert, bootstrap, mitmproxy's own interception CA + start all services. Safe to re-run: finished steps are recorded in
  * `{data_dir}/install-state.json` and skipped, so a failed run resumes where it stopped; EVERY_RUN steps run each time (upgrades). Every run appends to
  * `{data_dir}/install.log` (0600, secrets masked) with a plain-English fix for each error.
@@ -217,7 +217,7 @@ class InstallCommand extends Command
             return $this->laravel->make(ServiceManager::class);
         }
 
-        return PHP_OS_FAMILY === 'Windows' ? new WinswServiceManager($programDir.'/winsw/WinSW-x64.exe', $dataDir.'/services')
+        return PHP_OS_FAMILY === 'Windows' ? new WinswServiceManager($programDir.'/winsw/WinSW-x64.exe', $dataDir.'/services', $programDir)
             : new SystemdServiceManager;
     }
 

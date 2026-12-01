@@ -115,8 +115,13 @@ New Go dependency `golang.org/x/sys` (approved with #41). Linux keeps Piston.
       processes (`CREATE_NO_WINDOW`, cap 64) for `gcc`/`g++` drivers while run blocks them (`DETACHED_PROCESS`,
       `PROCESS_CREATION_CHILD_PROCESS_RESTRICTED`, cap 1); `go vet`, Linux cross-compile check, and Windows LPAC + API
       tests pass; bundled toolchains and virtual service account not yet run (R.3/R.6).
-- [ ] R.2 ccc-deploy/native + server: WinSW template `xephyguard-runner` (11 services), per-slot folders with ACLs
+- [x] R.2 ccc-deploy/native + server: WinSW template `xephyguard-runner` (11 services), per-slot folders with ACLs
       for that slot's container SID only, service account ACLs as #42 (`WinswServiceManager`); tests.
+      Done 2026-12-02: `ccc-deploy/native/winsw/xephyguard-runner.xml.in` (11 Windows services; Linux stays 10),
+      runner + toolchains under `<program-dir>/runner/{mingw,python,jdk}`, per-slot `<data-dir>/runner/slot-0..7`
+      Modify ACLs for each slot's derived AppContainer SID (`S-1-15-2-...`) only, toolchain RX ACLs for the 8 slot
+      SIDs when present, `NT SERVICE\xephyguard-runner` ACLs as #42; `pint --test` and 486/488 server tests pass
+      (2 skipped, 0 failed); `installers/windows-ccc/` service lists deferred to R.3; not yet run against real WinSW/icacls.
 - [ ] R.3 [ASK] installers: `build-exe.sh` toolchain pins in `pins.env` (MinGW-w64 gcc / g++ static, Python
       embeddable, Temurin JDK; SHA-256 after checking the publisher's proof, as 5.1), build the runner as G.2;
       uninstall removes it; test.sh; rebuild the .exe.

@@ -14,7 +14,7 @@ my.cnf and WinSW command lines is quoted. systemd units and php-fpm.conf (Linux,
 | `php/php-fpm.conf.in` (Linux) | `@@DATA_DIR@@/php/php-fpm.conf` |
 | `systemd/xephyguard-*.service.in` (Linux) | `/etc/systemd/system/xephyguard-*.service` |
 | `systemd/xephyguard-.service.d/hardening.conf` (Linux, shared by all 10 units) | `/etc/systemd/system/xephyguard-.service.d/` |
-| `winsw/xephyguard-*.xml.in` (Windows, WinSW 2.x) | `@@DATA_DIR@@/services/xephyguard-*.xml`, beside a WinSW copy named `xephyguard-*.exe` |
+| `winsw/xephyguard-*.xml.in` (Windows, WinSW 2.x, 11 services) | `@@DATA_DIR@@/services/xephyguard-*.xml`, beside a WinSW copy named `xephyguard-*.exe` |
 
 | Placeholder | Linux value (example) |
 |---|---|
@@ -33,10 +33,14 @@ my.cnf and WinSW command lines is quoted. systemd units and php-fpm.conf (Linux,
 | `@@CCC_IP@@`, `@@LAB_NAME@@` (Windows) | `XG_CCC_IP`, `XG_LAB_NAME` from `.env` |
 | `@@SCREEN_GATEWAY@@` | screen gateway binary `@@PROGRAM_DIR@@/screen/xephyguard-screen-gateway` (Windows `.exe`; DECISIONS #37) |
 | `@@SCREEN_SECRET@@` (Windows) | `SCREEN_GATEWAY_SECRET` from `.env`; Linux gets it with the internal token in `@@DATA_DIR@@/screen.env` (0600) |
+| `@@RUNNER@@` (Windows) | native code runner binary `@@PROGRAM_DIR@@/runner/xephyguard-runner.exe` (DECISIONS #41; Linux keeps Piston) |
 
 Windows services (WinSW has no env file, no sandbox): the installer sets each service's logon to its virtual account
 `NT SERVICE\xephyguard-*` (never LocalSystem) and `WinswServiceManager` sets per-account ACLs by SID (data folder lockdown first: `firstrun.ps1`); the rendered analysis, proxy and screen XMLs hold
-secrets, so only Administrators, SYSTEM and that account may read each. Laravel services get `XG_ENV_DIR=@@DATA_DIR@@`;
+secrets, so only Administrators, SYSTEM and that account may read each. The Windows-only `xephyguard-runner` service gets
+`@@DATA_DIR@@/runner` (Modify) while each slot folder `slot-0`..`slot-7` grants Modify to that slot's AppContainer SID only
+(`XephyGuard.CodeRunner.Slot.<n>`), and the bundled toolchains under `@@PROGRAM_DIR@@/runner/{mingw,python,jdk}` grant
+read/execute to the 8 slot SIDs (THREAT_MODEL #54). Laravel services get `XG_ENV_DIR=@@DATA_DIR@@`;
 step 3.4 makes `server/bootstrap/app.php` load `.env` from there. Only 80/443/8443/8080/UDP 47474 get firewall rules
 (lab subnet); mysql, reverb and php-cgi bind 127.0.0.1, analysis binds 0.0.0.0:8090 and relies on the firewall.
 

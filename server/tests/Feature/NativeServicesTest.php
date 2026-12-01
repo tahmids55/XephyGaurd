@@ -82,6 +82,10 @@ class NativeServicesTest extends TestCase
         $nginx = simplexml_load_file("$data/services/xephyguard-nginx.xml");
         $this->assertSame('C:/Program Files/XephyGuard Server/nginx/nginx.exe', (string) $nginx->executable);
         $this->assertSame("-p \"$data/\" -c \"$data/nginx/nginx.conf\"", (string) $nginx->arguments);
+        $runner = simplexml_load_file("$data/services/xephyguard-runner.xml");
+        $this->assertSame('C:/Program Files/XephyGuard Server/runner/xephyguard-runner.exe', (string) $runner->executable);
+        $this->assertSame("-addr 127.0.0.1:2000 -slots 8 -work-dir \"$data/runner\"", (string) $runner->arguments);
+        $this->assertSame('C:/Program Files/XephyGuard Server/runner/mingw/bin/gcc.exe', (string) $runner->xpath('env[@name="XG_RUNNER_GCC"]')[0]['value']);
         $this->assertStringContainsString("datadir=\"$data/mysql\"\n", (string) file_get_contents("$data/mysql.cnf"));
         $this->assertStringContainsString("ssl_client_certificate \"$data/ca/ca.crt\";", (string) file_get_contents("$data/nginx/nginx.conf"));
     }
@@ -131,7 +135,16 @@ class NativeServicesTest extends TestCase
         $v = NativeTemplates::values('winsw', 'C:\\XephyGuard', $data, $this->env);
         NativeTemplates::install(new WinswServiceManager($this->dir.'/WinSW-x64.exe', "$data/services"), $this->root(), $v);
 
-        $this->assertCount(10, glob("$data/services/xephyguard-*.exe"));
+        $this->assertCount(11, glob("$data/services/xephyguard-*.exe"));
+        $runner = simplexml_load_file("$data/services/xephyguard-runner.xml");
+        $this->assertSame('C:/XephyGuard/runner/xephyguard-runner.exe', (string) $runner->executable);
+        $this->assertSame("-addr 127.0.0.1:2000 -slots 8 -work-dir \"$data/runner\"", (string) $runner->arguments);
+        $this->assertSame('C:/XephyGuard/runner/mingw/bin/gcc.exe', (string) $runner->xpath('env[@name="XG_RUNNER_GCC"]')[0]['value']);
+        $this->assertSame('C:/XephyGuard/runner/mingw/bin/g++.exe', (string) $runner->xpath('env[@name="XG_RUNNER_GXX"]')[0]['value']);
+        $this->assertSame('C:/XephyGuard/runner/python/python.exe', (string) $runner->xpath('env[@name="XG_RUNNER_PYTHON"]')[0]['value']);
+        $this->assertSame('C:/XephyGuard/runner/jdk/bin/javac.exe', (string) $runner->xpath('env[@name="XG_RUNNER_JAVAC"]')[0]['value']);
+        $this->assertSame('C:/XephyGuard/runner/jdk/bin/java.exe', (string) $runner->xpath('env[@name="XG_RUNNER_JAVA"]')[0]['value']);
+        Process::assertRan(fn ($p) => $p->command === ['sc.exe', 'config', 'xephyguard-runner', 'obj=', 'NT SERVICE\\xephyguard-runner']);
         $gw = simplexml_load_file("$data/services/xephyguard-screen.xml");
         $this->assertSame('C:/XephyGuard/screen/xephyguard-screen-gateway.exe', (string) $gw->executable);
         $this->assertSame('gw78', (string) $gw->xpath('env[@name="SCREEN_GATEWAY_SECRET"]')[0]['value']);
@@ -173,6 +186,7 @@ class NativeServicesTest extends TestCase
         Process::assertRan(fn ($p) => $p->command === ['systemctl', 'reset-failed', 'xephyguard-mysql']);
         // The service account must be able to enter the data folder, without owning it.
         Process::assertRan(fn ($p) => $p->command === ['chgrp', '--', 'xgtest', $this->dir]);
+        $this->assertDirectoryDoesNotExist($this->dir.'/runner');   // Windows-only native code runner
         clearstatcache();
         $this->assertFileMode('0750', $this->dir);
 
@@ -242,9 +256,51 @@ class NativeServicesTest extends TestCase
         $ran(['icacls', $this->win("$d/.env"), '/grant:r', ...array_map(fn ($id) => $sid($id, '(R)'), ['php', 'reverb', 'queue', 'scheduler']), '/Q']);
         $ran(['icacls', $this->win("$d/mysql.cnf"), '/grant:r', $sid('mysql', '(R)'), '/Q']);
         $ran(['icacls', $this->win("$d/services/xephyguard-analysis.xml"), '/grant:r', $sid('analysis', '(RX)'), '/Q']);
-        Process::assertRan(fn ($p) => $p->command[0] === 'icacls' && $p->command[1] === $this->win("$d/logs") && count($p->command) === 14);
-        Process::assertRan(fn ($p) => $p->command[1] === $this->win($d) && count($p->command) === 14 && $p->command[3] === $sid('php', '(RX)'));
+        Process::assertRan(fn ($p) => $p->command[0] === 'icacls' && $p->command[1] === $this->win("$d/logs") && count($p->command) === 15);
+        Process::assertRan(fn ($p) => $p->command[1] === $this->win($d) && count($p->command) === 15 && $p->command[3] === $sid('php', '(RX)'));
         Process::assertNotRan(fn ($p) => $p->command[1] === $this->win("$d/ca/ca.key"));
+    }
+
+    public function test_windows_appcontainer_sid_matches_windows_derive_output(): void
+    {
+        // Verified against userenv.dll!DeriveAppContainerSidFromAppContainerName (xephyguard-runner -print-sids).
+        $this->assertSame('S-1-15-2-2209117829-3797479929-847492270-3129917471-1799229893-2210273400-4139198265', WinswServiceManager::runnerSlotSid(0));
+        $this->assertSame('S-1-15-2-4131983896-1241644563-3116829160-4192026153-2228953976-3854539801-2739771600', WinswServiceManager::runnerSlotSid(1));
+        $all = array_map(WinswServiceManager::runnerSlotSid(...), range(0, WinswServiceManager::RUNNER_SLOTS - 1));
+        $this->assertCount(WinswServiceManager::RUNNER_SLOTS, array_unique($all));
+    }
+
+    public function test_windows_runner_grants_per_slot_container_sids_and_toolchain_rx(): void
+    {
+        Process::fake();
+        $d = $this->dir.'/data';
+        $prog = $this->dir.'/prog';
+        foreach (["$d/services", "$prog/runner/mingw", "$prog/runner/python", "$prog/runner/jdk"] as $dir) {
+            mkdir($dir, 0750, true);
+        }
+        touch("$d/.env");
+        touch("$prog/WinSW-x64.exe");
+
+        $m = new WinswServiceManager("$prog/WinSW-x64.exe", "$d/services", $prog);
+        NativeRuntime::prepare($m, $d);
+
+        $runnerSvc = '*'.WinswServiceManager::sid('xephyguard-runner');
+        $ran = fn (array $cmd) => Process::assertRan(fn ($p) => $p->command === $cmd);
+        $ran(['icacls', $this->win("$d/runner"), '/grant:r', "$runnerSvc:(OI)(CI)(M)", '/Q']);
+
+        $allSlotRx = [];
+        for ($i = 0; $i < WinswServiceManager::RUNNER_SLOTS; $i++) {
+            $this->assertDirectoryExists("$d/runner/slot-$i");
+            $slotSid = '*'.WinswServiceManager::runnerSlotSid($i);
+            $ran(['icacls', $this->win("$d/runner/slot-$i"), '/grant:r', "$slotSid:(OI)(CI)(M)", '/Q']);
+            $allSlotRx[] = "$slotSid:(OI)(CI)(RX)";
+        }
+        foreach (['runner/mingw', 'runner/python', 'runner/jdk'] as $sub) {
+            $ran(['icacls', $this->win("$prog/$sub"), '/grant:r', ...$allSlotRx, '/Q']);
+        }
+        // xephyguard-runner must never be granted .env or ca/.
+        Process::assertNotRan(fn ($p) => $p->command[1] === $this->win("$d/.env") && in_array("$runnerSvc:(R)", $p->command, true));
+        Process::assertNotRan(fn ($p) => $p->command[1] === $this->win("$d/ca") && in_array("$runnerSvc:(OI)(CI)(M)", $p->command, true));
     }
 
     public function test_windows_acls_refuse_links_and_unknown_folders(): void

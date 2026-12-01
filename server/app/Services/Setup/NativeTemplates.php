@@ -9,8 +9,10 @@ use RuntimeException;
 /** Renders ccc-deploy/native/ templates (placeholders and rules: ccc-deploy/native/README.md) and registers the services. */
 final class NativeTemplates
 {
-    /** nginx, php, mysql, reverb, queue, scheduler, analysis, proxy, discovery (DECISIONS #34) + screen (#37). */
-    public const SERVICES = 10;
+    /** Linux (systemd): 10 services (DECISIONS #34 + screen #37). Windows (WinSW): +1 native code runner (#41). */
+    public const LINUX_SERVICES = 10;
+
+    public const WINDOWS_SERVICES = 11;
 
     /** @return array<string, string> placeholder => value; paths with forward slashes */
     public static function values(string $kind, string $programDir, string $dataDir, array $env): array
@@ -32,6 +34,7 @@ final class NativeTemplates
             'CCC_IP' => (string) ($env['XG_CCC_IP'] ?? ''), 'LAB_NAME' => (string) ($env['XG_LAB_NAME'] ?? ''),
             'SCREEN_GATEWAY' => "$p/screen/xephyguard-screen-gateway".($win ? '.exe' : ''),
             'SCREEN_SECRET' => (string) ($env['SCREEN_GATEWAY_SECRET'] ?? ''),
+            'RUNNER' => "$p/runner/xephyguard-runner.exe",
         ];
     }
 
@@ -90,8 +93,9 @@ final class NativeTemplates
         $win || self::write("$d/screen.env", self::render(
             "SCREEN_GATEWAY_SECRET=@@SCREEN_SECRET@@\nSCREEN_GATEWAY_INTERNAL_TOKEN=@@INTERNAL_TOKEN@@\n", $v), 0600);
         $units = glob("$root/{$m->kind()}/xephyguard-*.in") ?: [];
-        if (count($units) !== self::SERVICES) {
-            throw new RuntimeException('Expected '.self::SERVICES." service templates in $root/{$m->kind()}, found ".count($units));
+        $expected = $win ? self::WINDOWS_SERVICES : self::LINUX_SERVICES;
+        if (count($units) !== $expected) {
+            throw new RuntimeException("Expected $expected service templates in $root/{$m->kind()}, found ".count($units));
         }
         $files = [];
         foreach ($units as $f) {

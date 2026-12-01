@@ -15,13 +15,21 @@ final class NativeRuntime
 
     public static function prepare(ServiceManager $m, string $dataDir): void
     {
-        foreach (self::WRITABLE as $d) {
-            if (! is_dir("$dataDir/$d") && ! @mkdir("$dataDir/$d", 0750, true) && ! is_dir("$dataDir/$d")) {
-                throw new RuntimeException("Cannot create $dataDir/$d");
+        $dirs = self::WRITABLE;
+        if ($m->kind() === 'winsw') {
+            $dirs[] = 'runner';
+            for ($i = 0; $i < WinswServiceManager::RUNNER_SLOTS; $i++) {
+                $dirs[] = "runner/slot-$i";
+            }
+        }
+        foreach ($dirs as $d) {
+            $path = "$dataDir/$d";
+            if (! is_link($path) && ! is_dir($path) && ! @mkdir($path, 0750, true) && ! is_dir($path)) {
+                throw new RuntimeException("Cannot create $path");
             }
         }
         $m->enter($dataDir);
-        $m->grant(array_map(fn ($d) => "$dataDir/$d", array_filter(self::WRITABLE, fn ($d) => ! str_contains($d, '/'))));
+        $m->grant(array_map(fn ($d) => "$dataDir/$d", array_filter($dirs, fn ($d) => ! str_contains($d, '/'))));
     }
 
     /**
