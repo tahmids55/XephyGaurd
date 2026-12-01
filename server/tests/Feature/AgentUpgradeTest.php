@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use App\Models\AuditLog;
 use App\Models\Command;
+use App\Models\Pc;
 use App\Services\CommandBus;
 use App\Services\Ingest\EventSchema;
 use App\Services\ReleaseService;
@@ -231,6 +232,124 @@ class AgentUpgradeTest extends TestCase
         app(SessionManager::class)->start($lab, $this->profile('Test: AI blocked'), 'CS101');
         $this->artisan('xephyguard:upgrade-agents --pc=WIN-01')->assertExitCode(0);
         $this->assertSame(0, Command::where('type', 'upgrade')->count());
+    }
+
+    /** Online Windows PC on 0.1.0, eligible for the staged 0.2.0 .exe. */
+    private function winPc(string $ip, string $name): Pc
+    {
+        [$pc] = $this->enrolledPc($ip, $name);
+        $pc->update(['os' => 'Windows 11', 'mode' => 'always_on', 'last_seen_at' => now()]);
+        $pc->agent->update(['version' => '0.1.0']);
+
+        return $pc;
+    }
+
+    public function test_upgrade_page_is_admin_only(): void
+    {
+        $this->bootLab();
+        $this->stageRelease('0.2.0');
+        $this->winPc('192.168.10.21', 'WIN-01');
+
+        foreach (['assistant', 'instructor'] as $role) {
+            $u = $this->user($role);
+            $this->actingAs($u)->get('/upgrades')->assertForbidden();
+            $this->actingAs($u)->getJson('/upgrades.json')->assertForbidden();
+            $this->actingAs($u)->post('/upgrades/canary', ['pc' => 1, 'version' => '0.2.0'])->assertForbidden();
+            $this->actingAs($u)->post('/upgrades/rollout', ['version' => '0.2.0', 'batch' => 10])->assertForbidden();
+        }
+        $this->assertSame(0, Command::where('type', 'upgrade')->count());
+
+        $admin = $this->user('admin');
+        $this->actingAs($admin)->get('/upgrades')->assertOk()->assertSee('v0.2.0')->assertSee('WIN-01')
+            ->assertSee('XephyGuard-Setup-0.2.0.exe')->assertDontSee($this->stageRelease('0.2.0')['sig']);
+        $this->actingAs($admin)->getJson('/upgrades.json')->assertOk()
+            ->assertJsonPath('version', '0.2.0')->assertJsonPath('rows.0.state', 'none')->assertJsonPath('rows.0.eligible', true);
+    }
+
+    public function test_upgrade_page_without_staged_release_shows_error_and_no_actions(): void
+    {
+        $this->bootLab();
+        $this->actingAs($this->user('admin'))->get('/upgrades')->assertOk()
+            ->assertSee('Staged release manifest not found')->assertDontSee('Upgrade canary PC');
+    }
+
+    public function test_canary_upgrades_one_pc_and_status_follows_command_result_and_heartbeat(): void
+    {
+        $this->bootLab();
+        $this->stageRelease('0.2.0');
+        $canary = $this->winPc('192.168.10.21', 'WIN-01');
+        $this->winPc('192.168.10.22', 'WIN-02');
+        $admin = $this->user('admin');
+
+        $this->actingAs($admin)->post('/upgrades/canary', ['pc' => $canary->id, 'version' => '0.2.0'])
+            ->assertRedirect()->assertSessionHas('status');
+        $cmd = Command::where('type', 'upgrade')->sole();
+        $this->assertSame($canary->id, $cmd->pc_id);
+        $this->assertSame($admin->id, $cmd->user_id);
+
+        // A second click while in flight sends nothing.
+        $this->actingAs($admin)->post('/upgrades/canary', ['pc' => $canary->id, 'version' => '0.2.0'])->assertSessionHas('error');
+        $this->assertSame(1, Command::where('type', 'upgrade')->count());
+
+        $svc = app(ReleaseService::class);
+        $this->assertSame('sent', $svc->rolloutStatus([$canary->fresh('agent')], '0.2.0')[$canary->id]['state']);
+        $cmd->update(['status' => 'ok', 'result' => ['stage' => 'launching', 'version' => '0.2.0']]);
+        $this->assertSame('launching', $svc->rolloutStatus([$canary->fresh('agent')], '0.2.0')[$canary->id]['state']);
+        $canary->agent->update(['version' => '0.2.0']);
+        $this->assertSame('done', $svc->rolloutStatus([$canary->fresh('agent')], '0.2.0')[$canary->id]['state']);
+
+        // Stale in-flight commands become stalled and stop blocking.
+        $cmd->update(['status' => 'sent']);
+        $canary->agent->update(['version' => '0.1.0']);
+        Command::whereKey($cmd->id)->update(['created_at' => now()->subMinutes(ReleaseService::IN_FLIGHT_MINUTES + 1)]);
+        $this->assertSame('stalled', $svc->rolloutStatus([$canary->fresh('agent')], '0.2.0')[$canary->id]['state']);
+
+        // Canary on a test-mode PC is refused with a readable reason.
+        $canary->update(['mode' => 'test']);
+        $this->actingAs($admin)->post('/upgrades/canary', ['pc' => $canary->id, 'version' => '0.2.0'])
+            ->assertSessionHas('error', fn (string $m) => str_contains($m, 'Test mode'));
+        $this->assertSame(1, Command::where('type', 'upgrade')->count());
+    }
+
+    public function test_rollout_sends_batches_waits_for_in_flight_and_halts_on_failures(): void
+    {
+        $this->bootLab();
+        $this->stageRelease('0.2.0');
+        $pcs = collect(range(1, 5))->map(fn (int $i) => $this->winPc("192.168.10.2{$i}", "WIN-0{$i}"));
+        $admin = $this->user('admin');
+        $rollout = fn (array $extra = []) => $this->actingAs($admin)->post('/upgrades/rollout', ['version' => '0.2.0', 'batch' => 2] + $extra);
+
+        // Wrong version (manifest re-staged since the page loaded) is refused.
+        $this->actingAs($admin)->post('/upgrades/rollout', ['version' => '9.9.9', 'batch' => 2])->assertSessionHas('error');
+        $this->assertSame(0, Command::where('type', 'upgrade')->count());
+
+        // Batch 1: two PCs.
+        $rollout()->assertSessionHas('status');
+        $first = Command::where('type', 'upgrade')->orderBy('id')->get();
+        $this->assertCount(2, $first);
+
+        // Batch 2 refused while batch 1 is in flight.
+        $rollout()->assertSessionHas('error', fn (string $m) => str_contains($m, 'still upgrading'));
+        $this->assertSame(2, Command::where('type', 'upgrade')->count());
+
+        // Batch 1 finishes: one upgraded, one failed -> rollout halts (limit 0).
+        Pc::find($first[0]->pc_id)->agent->update(['version' => '0.2.0']);
+        $first[1]->update(['status' => 'failed', 'result' => ['reason' => 'bad_signature']]);
+        $rollout()->assertSessionHas('error', fn (string $m) => str_contains($m, 'halted'));
+        $this->assertSame(2, Command::where('type', 'upgrade')->count());
+        $this->actingAs($admin)->getJson('/upgrades.json')->assertJsonPath('counts.failed', 1)->assertJsonPath('counts.done', 1);
+
+        // Explicit override sends the next batch, never re-sending to the failed PC.
+        $rollout(['continue_after_failures' => '1'])->assertSessionHas('status');
+        $second = Command::where('type', 'upgrade')->where('id', '>', $first[1]->id)->pluck('pc_id');
+        $this->assertCount(2, $second);
+        $this->assertNotContains($first[1]->pc_id, $second->all());
+        $this->assertNotContains($first[0]->pc_id, $second->all());
+
+        $audit = AuditLog::where('action', 'agent.upgrade_dispatch')->get();
+        $this->assertCount(2, $audit);
+        $this->assertSame($admin->email, $audit->last()->details['by']);
+        $this->assertCount(5, $pcs);
     }
 
     public function test_release_service_rejects_corrupted_file_hash_on_disk(): void

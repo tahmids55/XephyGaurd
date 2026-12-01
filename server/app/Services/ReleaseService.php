@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Models\Command;
 use App\Models\Pc;
 use App\Models\User;
 use RuntimeException;
@@ -21,6 +22,9 @@ class ReleaseService
     public const MAX_MANIFEST_BYTES = 16384;
 
     public const MAX_SIG_BYTES = 512;
+
+    /** A sent/launching upgrade older than this no longer blocks the next batch (shown as `stalled`). */
+    public const IN_FLIGHT_MINUTES = 30;
 
     public function __construct(
         private readonly CommandBus $commands,
@@ -314,6 +318,58 @@ class ReleaseService
             'eligible' => $eligible,
             'skipped' => $skipped,
         ];
+    }
+
+    /**
+     * Per-PC rollout state for a target version, from the PC's latest `upgrade` command for that version and the
+     * agent_version its heartbeat reports (docs/plan/agent-remote-upgrade.md Step 6).
+     *
+     * States: `done` (agent reports >= target), `failed` (agent refused, detail.reason kept), `sent` (no
+     * command_result yet), `launching` (agent staged and launched the installer, waiting for the reconnect),
+     * `stalled` (sent/launching for longer than IN_FLIGHT_MINUTES), `none` (no upgrade command for this version).
+     *
+     * @param  iterable<Pc>  $pcs
+     * @return array<int, array{state: string, reason: ?string, command_id: ?int, at: ?string}>
+     */
+    public function rolloutStatus(iterable $pcs, string $version): array
+    {
+        $pcList = collect($pcs)->values();
+        $latest = Command::query()
+            ->whereIn('pc_id', $pcList->pluck('id'))
+            ->where('type', 'upgrade')
+            ->orderByDesc('id')
+            ->get()
+            ->filter(fn (Command $c) => ($c->args['version'] ?? null) === $version)
+            ->unique('pc_id')
+            ->keyBy('pc_id');
+
+        $cutoff = now()->subMinutes(self::IN_FLIGHT_MINUTES);
+        $out = [];
+        foreach ($pcList as $pc) {
+            $current = $pc->agent?->version;
+            $cmd = $latest->get($pc->id);
+            $row = ['state' => 'none', 'reason' => null, 'command_id' => $cmd?->id, 'at' => $cmd?->created_at?->toIso8601String()];
+
+            if (is_string($current) && preg_match(self::VERSION_REGEX, $current) && self::compareSemver($current, $version) >= 0) {
+                $row['state'] = 'done';
+            } elseif ($cmd !== null) {
+                $result = is_array($cmd->result) ? $cmd->result : [];
+                $row['state'] = match ($cmd->status) {
+                    'failed', 'ignored' => 'failed',
+                    'ok' => 'launching',
+                    default => 'sent',
+                };
+                if ($row['state'] === 'failed') {
+                    $reason = $result['reason'] ?? $cmd->status;
+                    $row['reason'] = is_string($reason) ? mb_substr($reason, 0, 64) : $cmd->status;
+                } elseif ($cmd->created_at !== null && $cmd->created_at->lt($cutoff)) {
+                    $row['state'] = 'stalled';
+                }
+            }
+            $out[$pc->id] = $row;
+        }
+
+        return $out;
     }
 
     /**
