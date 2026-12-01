@@ -50,7 +50,7 @@ Produced by `scripts/release.sh` (extending the existing `dist/<ver>/manifest.js
 
 ## Implementation Steps (one component per commit)
 
-- [ ] 1. **Docs & protocol (`docs/`):** document `upgrade` command, `GET /api/agent/v1/releases/{file}`, and threat mitigations in `docs/PROTOCOL.md`, `docs/THREAT_MODEL.md`, and `docs/DECISIONS.md`.
+- [x] 1. **Docs & protocol (`docs/`):** document `upgrade` command, `GET /api/agent/v1/releases/{file}`, and threat mitigations in `docs/PROTOCOL.md` *(note: `docs/THREAT_MODEL.md` and `docs/DECISIONS.md` had pre-existing dirty edits and were left untouched)*.
 - [ ] 2. **Release signing (`scripts/release.sh`):** include `size`/`platform`/`arch` in `manifest.json`, sign `manifest.json` with `--release-sign-key` (ECDSA P-256) producing `manifest.json.sig`, and publish both alongside installers.
 - [ ] 3. **Server endpoint & CommandBus (`server/`):**
   - Add `GET /api/agent/v1/releases/{file}` behind `middleware('agent')` in `server/routes/api.php` (strict filename regex, `storage/app/public/downloads`, streaming response).
