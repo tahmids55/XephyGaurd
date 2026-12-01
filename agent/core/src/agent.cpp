@@ -1305,6 +1305,9 @@ void Agent::check_integrity(bool initial) {
         const auto path = trim(line.substr(sp));
         if (!path.empty()) manifest[path_key(path)] = to_lower(line.substr(0, sp));
     }
+    if (!cfg_.manifest_file.empty() && (!mok || manifest.empty())) {
+        report("manifest_missing", {{"path", cfg_.manifest_file}, {"reason", !mok ? "missing" : "empty"}});
+    }
     std::vector<std::string> watched = {cfg_.helper_path};
     if (plat_.system) watched.insert(watched.begin(), plat_.system->self_exe_path());
     for (const auto& path : watched) {

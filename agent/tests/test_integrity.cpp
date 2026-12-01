@@ -113,3 +113,46 @@ TEST_CASE("check_cert_expiry_warning flags expiring and expired client certifica
     CHECK(expired);
     CHECK(past->find("has expired") != std::string::npos);
 }
+
+TEST_CASE("check_integrity emits manifest_missing tamper when manifest.sha256 is missing or empty (BUG-39)") {
+    const fs::path dir = fs::temp_directory_path() / ("xgi-miss-" + random_hex(4));
+    fs::create_directories(dir);
+    const std::string helper = (dir / "xephyguard-helper.exe").string();
+    REQUIRE(write_file_atomic(helper, "helper binary"));
+
+    auto has_manifest_missing = [](const std::vector<json>& t, const std::string& reason) {
+        for (const auto& d : t)
+            if (d.value("kind", "") == "manifest_missing" && d.value("reason", "") == reason) return true;
+        return false;
+    };
+
+    SECTION("empty manifest reports manifest_missing with reason=empty") {
+        CHECK(has_manifest_missing(tamper_kinds_after_start(dir, helper, "\n   \n"), "empty"));
+    }
+
+    SECTION("missing manifest file reports manifest_missing with reason=missing") {
+        ServicePlatform plat;
+        plat.system = std::make_unique<test::FakeSystem>();
+        Config cfg = Config::defaults();
+        cfg.data_dir = dir.string();
+        cfg.ca_file = (dir / "ca.crt").string();
+        cfg.manifest_file = (dir / "does-not-exist.sha256").string();
+        cfg.helper_path = helper;
+        VectorSink sink;
+        {
+            Agent agent(cfg, (dir / "agent.toml").string(), plat);
+            agent.set_sink_for_tests(&sink);
+            std::atomic<bool> stop{false};
+            std::thread t([&] { agent.run(stop); });
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            stop = true;
+            t.join();
+        }
+        std::vector<json> tampers;
+        for (const auto& e : sink.events)
+            if (e.type == ev::tamper) tampers.push_back(e.data);
+        CHECK(has_manifest_missing(tampers, "missing"));
+    }
+
+    fs::remove_all(dir);
+}
