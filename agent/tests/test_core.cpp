@@ -18,6 +18,7 @@
 #include "xg/isolation.hpp"
 #include "xg/json_read.hpp"
 #include "xg/keystats.hpp"
+#include "xg/log.hpp"
 #include "xg/paste.hpp"
 #include "xg/policy.hpp"
 #include "xg/process_tracker.hpp"
@@ -889,4 +890,34 @@ TEST_CASE("isolation::blocked_ipv6_ranges carves public IPv6 CCC addresses out o
     const auto edge = isolation::blocked_ipv6_ranges({"2000::"});
     REQUIRE(edge.size() == 1);
     CHECK(edge[0] == "2000::1-3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff");
+}
+
+TEST_CASE("log rotation backs off after a failed rename instead of thrashing every write (BUG-41)") {
+    const fs::path dir = fs::temp_directory_path() / ("xg-log41-" + random_hex(4));
+    fs::create_directories(dir);
+    const fs::path log_file = dir / "agent.log";
+    const fs::path blocker_dir = dir / "agent.log.1";
+    // Making agent.log.1 a non-empty directory forces filesystem::rename(file, dir) to fail on Windows & POSIX.
+    fs::create_directories(blocker_dir);
+    write_file_atomic((blocker_dir / "keep").string(), "x");
+
+    log::set_rotation_for_tests(64, 150);
+    log::init(log_file.string(), log::Level::info, false);
+
+    // 20 lines well past 64 bytes: only ONE rename attempt occurs during the 150 ms backoff window.
+    for (int i = 0; i < 20; ++i) log::info("line {}", std::string(40, 'a'));
+    CHECK(log::rotate_attempts_for_tests() == 1);
+
+    // Clear the blocker, wait past backoff, write one more line -> rotation succeeds cleanly.
+    std::error_code ec;
+    fs::remove_all(blocker_dir, ec);
+    std::this_thread::sleep_for(std::chrono::milliseconds(180));
+    log::info("trigger rotation {}", std::string(40, 'b'));
+    CHECK(log::rotate_attempts_for_tests() == 2);
+    CHECK(fs::is_regular_file(blocker_dir, ec));
+
+    // Restore default logger settings before removing temp files.
+    log::init("", log::Level::info, true);
+    log::set_rotation_for_tests(0, 0);
+    fs::remove_all(dir, ec);
 }

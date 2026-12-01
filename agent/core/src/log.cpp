@@ -1,5 +1,6 @@
 #include "xg/log.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <ctime>
@@ -17,7 +18,14 @@ std::ofstream g_file;
 std::string g_path;
 Level g_level = Level::info;
 bool g_stderr = true;
-constexpr std::uintmax_t kMaxBytes = 5 * 1024 * 1024;
+constexpr std::uintmax_t kDefaultMaxBytes = 5 * 1024 * 1024;
+constexpr int64_t kDefaultInitialBackoffMs = 5000;
+constexpr int64_t kMaxRotateBackoffMs = 300'000;
+std::uintmax_t g_max_bytes = kDefaultMaxBytes;
+int64_t g_initial_backoff_ms = kDefaultInitialBackoffMs;
+int64_t g_rotate_backoff_ms = kDefaultInitialBackoffMs;
+int64_t g_rotate_backoff_until_ms = 0;
+int g_rotate_attempts = 0;
 
 const char* name(Level l) {
     switch (l) {
@@ -31,10 +39,22 @@ const char* name(Level l) {
 
 void rotate_if_needed() {
     if (g_path.empty() || !g_file.is_open()) return;
+    const int64_t now = steady_ms();
+    if (g_rotate_backoff_until_ms > now) return;
     std::error_code ec;
-    if (std::filesystem::file_size(g_path, ec) < kMaxBytes || ec) return;
+    if (std::filesystem::file_size(g_path, ec) < g_max_bytes || ec) return;
     g_file.close();
+    ++g_rotate_attempts;
     std::filesystem::rename(g_path, g_path + ".1", ec);
+    if (ec) {
+        // Back off exponentially on failed rename (e.g. .1 locked by a viewer on Windows) so we
+        // don't thrash close/rename/open on every subsequent log line (BUG-41).
+        g_rotate_backoff_until_ms = now + g_rotate_backoff_ms;
+        g_rotate_backoff_ms = std::min<int64_t>(g_rotate_backoff_ms * 2, kMaxRotateBackoffMs);
+    } else {
+        g_rotate_backoff_until_ms = 0;
+        g_rotate_backoff_ms = g_initial_backoff_ms;
+    }
     g_file.open(g_path, std::ios::app);
 }
 }  // namespace
@@ -45,11 +65,28 @@ void init(const std::string& path, Level level, bool also_stderr) {
     g_level = level;
     g_stderr = also_stderr;
     g_path = path;
+    g_rotate_backoff_until_ms = 0;
+    g_rotate_backoff_ms = g_initial_backoff_ms;
+    g_rotate_attempts = 0;
     if (!path.empty()) {
         std::error_code ec;
         std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
         g_file.open(path, std::ios::app);
     }
+}
+
+void set_rotation_for_tests(std::uintmax_t max_bytes, int64_t initial_backoff_ms) {
+    std::lock_guard lk(g_mu);
+    g_max_bytes = max_bytes > 0 ? max_bytes : kDefaultMaxBytes;
+    g_initial_backoff_ms = initial_backoff_ms > 0 ? initial_backoff_ms : kDefaultInitialBackoffMs;
+    g_rotate_backoff_ms = g_initial_backoff_ms;
+    g_rotate_backoff_until_ms = 0;
+    g_rotate_attempts = 0;
+}
+
+int rotate_attempts_for_tests() {
+    std::lock_guard lk(g_mu);
+    return g_rotate_attempts;
 }
 
 void set_level(Level level) { std::lock_guard lk(g_mu); g_level = level; }
