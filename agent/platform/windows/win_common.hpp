@@ -1,6 +1,8 @@
 #pragma once
 #include <windows.h>
 
+#include <map>
+#include <set>
 #include <string>
 
 #include "xg/interfaces.hpp"
@@ -17,6 +19,26 @@ std::string profiles_dir();
 
 std::unique_ptr<IProcessMonitor> make_process_monitor();
 std::unique_ptr<INetworkMonitor> make_network_monitor();
+/// Bounded per-5-tuple TLS SNI table for Windows AI traffic matching (BUG-19 Option A).
+struct SniFlowTable {
+    static constexpr int64_t kTtlMs = 5 * 60 * 1000;
+    static constexpr int64_t kClosedGraceMs = 15 * 1000;
+    static constexpr size_t kMaxEntries = 2048;
+
+    struct Entry {
+        std::string domain;
+        int64_t seen_ms = 0;
+    };
+
+    static std::string make_key(uint16_t local_port, const std::string& remote_ip, uint16_t remote_port);
+    void observe(const std::string& key, const std::string& sni, bool is_ai_domain, int64_t now_ms);
+    std::string match_live(const std::string& key, int64_t now_ms);
+    void prune(const std::set<std::string>& live_keys, int64_t now_ms);
+    size_t size() const { return entries_.size(); }
+
+private:
+    std::map<std::string, Entry> entries_;
+};
 std::unique_ptr<INetworkIsolator> make_network_isolator();
 std::vector<std::string> resolve_ipv4_for_tests(const std::string& host);
 std::unique_ptr<IDeviceMonitor> make_device_monitor();

@@ -605,4 +605,48 @@ TEST_CASE("Windows DisableTaskMgr is written only by SystemInfo (HKLM), never by
     CHECK_FALSE(reg_has_dword(hklm_pol, L"DisableTaskMgr"));
 }
 
+TEST_CASE("Windows SniFlowTable enforces 5-tuple matching, TTL, cap, and port-reuse clearing (BUG-19)") {
+    win::SniFlowTable tbl;
+    const std::string cdn_ip = "104.18.32.47";
+    const std::string k_ai = win::SniFlowTable::make_key(50001, cdn_ip, 443);
+    const std::string k_benign = win::SniFlowTable::make_key(50002, cdn_ip, 443);
+
+    tbl.observe(k_ai, "chatgpt.com", true, 1000);
+    // Exact 5-tuple matches; sibling connection to the same shared CDN IP must NOT match (Option A).
+    CHECK(tbl.match_live(k_ai, 2000) == "chatgpt.com");
+    CHECK(tbl.match_live(k_benign, 2000).empty());
+
+    // Long-lived active socket refreshes TTL past 5 minutes.
+    const int64_t t_mid = 1000 + win::SniFlowTable::kTtlMs - 1000;
+    CHECK(tbl.match_live(k_ai, t_mid) == "chatgpt.com");
+    CHECK(tbl.match_live(k_ai, t_mid + 60000) == "chatgpt.com");
+
+    // Ephemeral port reuse for a benign SNI immediately clears the prior AI entry.
+    tbl.observe(k_ai, "stackoverflow.com", false, t_mid + 61000);
+    CHECK(tbl.match_live(k_ai, t_mid + 62000).empty());
+
+    // Prune drops closed sockets past grace window and expired entries.
+    tbl.observe(k_ai, "claude.ai", true, 10000);
+    tbl.prune({}, 10000 + win::SniFlowTable::kClosedGraceMs - 1);
+    CHECK(tbl.size() == 1);  // still inside handshake grace window
+    tbl.prune({}, 10000 + win::SniFlowTable::kClosedGraceMs + 1);
+    CHECK(tbl.size() == 0);
+
+    // Bounded size cap evicts oldest entries.
+    for (size_t i = 0; i < win::SniFlowTable::kMaxEntries + 25; ++i) {
+        const auto k = win::SniFlowTable::make_key(uint16_t(10000 + (i % 50000)),
+                                                   "198.51.100." + std::to_string(i % 250), 443);
+        tbl.observe(k, "api.openai.com", true, 100000 + int64_t(i));
+    }
+    CHECK(tbl.size() <= win::SniFlowTable::kMaxEntries);
+
+    // NetworkMonitor starts and stops cleanly without closing the raw socket out from under sni_thread_.
+    for (int i = 0; i < 3; ++i) {
+        auto nm = win::make_network_monitor();
+        nm->set_ai_domains({"chatgpt.com"});
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        nm->stop();
+    }
+}
+
 #endif

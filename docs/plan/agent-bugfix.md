@@ -138,13 +138,15 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
     spinning forever at 33 Hz.
   - Reconcile `screen_relay_->set_source()` inside `Agent::check_helpers()` when the active session changes (Fast User
     Switching / RDP reconnect). Add unit tests.
-- [ ] 26. **BUG-19** `agent/platform/windows/network_win.cpp`:
+- [x] 26. **BUG-19** `agent/platform/windows/network_win.cpp`:
   - Switch `DnsQuery_W` to `DNS_QUERY_NO_WIRE_QUERY | DNS_QUERY_CACHE_ONLY`; free `DnsGetCacheDataTable` entries with
     `DnsFree(..., DnsFreeFlat)` instead of `LocalFree`.
   - Add TTL (~5 min) and size cap to `ip_to_domains_`.
   - Fix the SNI raw-socket close-while-in-use race between `stop()` and `sni_thread_` (close socket only after joining
     or synchronize shutdown cleanly).
-  - [ASK] CDN false positives: require SNI / 5-tuple match rather than raw shared-CDN IP mapping.
+  - [ASK] CDN false positives: require SNI / 5-tuple match rather than raw shared-CDN IP mapping. *(Decision: Option A —
+    strict SNI 5-tuple match via bounded 5-min TTL `SniFlowTable` plus `hints_.process_domains` fallback for dedicated AI
+    apps; drop `DnsGetCacheDataTable`/`DnsQuery_W` and raw `ip_to_domains_` completely.)*
 - [ ] 27. **BUG-18** `agent/platform/windows/device_win.cpp`: fix Session 0 USB arrival/removal notifications by using
   `CM_Register_Notification` (`cfgmgr32.dll`, works natively in Session 0 without any window) or
   `RegisterDeviceNotificationW(..., DEVICE_NOTIFY_SERVICE_HANDLE)`; fix early-`stop()` deadlock, unregister handles on
