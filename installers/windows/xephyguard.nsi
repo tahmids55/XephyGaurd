@@ -335,8 +335,11 @@ Section "Agent" SecAgent
     SetErrorLevel 3
   ${EndIf}
   StrCpy $SVC_FAILURE_DISABLED "0"
-  ; only administrators may stop/reconfigure the service
-  nsExec::ExecToLog 'sc.exe sdset XephyGuardAgent "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)"'
+  ; Privilege model (BUG-01): student accounts on lab PCs are strictly standard (non-admin) users.
+  ; LocalSystem (SY) and Built-in Administrators (BA) retain stop/reconfigure rights for admin ops and
+  ; installer upgrades; Interactive/Service Users (IU/SU) get read/query/interrogate rights only
+  ; (no WP stop, RP start, DT pause, DC config, CR user-control, SD delete, or WD/WO DACL/owner).
+  nsExec::ExecToLog 'sc.exe sdset XephyGuardAgent "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLORC;;;IU)(A;;CCLCSWLORC;;;SU)"'
   Pop $0
   ${If} $0 != 0
     DetailPrint "ERROR: sc.exe sdset failed (exit $0)."

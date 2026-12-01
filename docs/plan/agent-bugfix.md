@@ -106,10 +106,13 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
     upgrades even in custom `$INSTDIR`).
 - [x] 20. **BUG-04.3** `installers/windows/xephyguard.nsi`: write `[paths] helper = "$INSTDIR\xephyguard-helper.exe"`
   when creating/updating `agent.toml`.
-- [ ] 21. **BUG-01** [ASK] `agent/platform/windows/system_win.cpp` + `installers/windows/xephyguard.nsi`: decide student
+- [x] 21. **BUG-01** [ASK] `agent/platform/windows/system_win.cpp` + `installers/windows/xephyguard.nsi`: decide student
   privilege model — if students may have local admin rights on lab PCs, harden service stop resistance (drop
   `SERVICE_ACCEPT_STOP` during active sessions, tighten service SDDL, and/or add a watchdog scheduled task); if students
   are strictly standard non-admin users, verify standard users cannot stop or kill `XephyGuardAgent` and document it.
+  *(Decision: Option A — students are strictly standard non-admin users; retain `SERVICE_ACCEPT_STOP` for admins/installer,
+  tighten `IU`/`SU` service SDDL to read-only `CCLCSWLORC`, verify rights, and document requirement in installer README
+  and Windows test checklist.)*
 - [ ] 22. **BUG-05** [ASK] `agent/platform/windows/helper_system_win.cpp` + `installers/windows/xephyguard.nsi`: stop
   writing `DisableTaskMgr` in HKCU (keep HKLM from the `LocalSystem` service only); uninstall clears both HKLM and
   loaded HKCU profiles.

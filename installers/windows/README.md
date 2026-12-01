@@ -28,4 +28,11 @@ parameters would map 1:1 (`ENROLL_KEY`, `CCC_ADDR`).
 | PDQ Deploy | Install step with the silent command line, run as Deploy User (admin) |
 | Imaging | Run the silent install in the task sequence; the agent enrolls on first boot (pending until approved) |
 
+## Student account privilege model
+
+Student accounts on lab PCs **must be standard (non-admin) Windows users** (not members of `BUILTIN\Administrators`).
+`XephyGuardAgent` runs as `LocalSystem` with a service DACL that grants read/query-only access (`CCLCSWLORC`) to
+interactive users (`IU`/`SU`) and full control only to `SYSTEM` and `Administrators`, so standard users cannot stop,
+disable, reconfigure, or terminate `xephyguard-agent.exe` while lab admins and upgrades retain clean `SERVICE_ACCEPT_STOP`.
+
 Test the result with `docs/WINDOWS_TEST_CHECKLIST.md`.
