@@ -9,11 +9,14 @@ use App\Services\Setup\WinswServiceManager;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Process;
 use InvalidArgumentException;
+use Tests\Concerns\AssertsFileMode;
 use Tests\TestCase;
 
 /** Renders the real ccc-deploy/native/ templates into a temp dir; systemctl / sc.exe / WinSW are faked. */
 class NativeServicesTest extends TestCase
 {
+    use AssertsFileMode;
+
     private string $dir;
 
     private array $env = ['DB_USERNAME' => 'xephyguard', 'DB_PASSWORD' => 'ab12', 'DB_DATABASE' => 'xephyguard',
@@ -23,7 +26,8 @@ class NativeServicesTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->dir = sys_get_temp_dir().'/xg-native-'.bin2hex(random_bytes(4));
+        // Forward slashes: the templates write C:/... paths for WinSW and nginx, and the expectations are built from this.
+        $this->dir = str_replace('\\', '/', sys_get_temp_dir()).'/xg-native-'.bin2hex(random_bytes(4));
         mkdir($this->dir);
     }
 
@@ -69,7 +73,7 @@ class NativeServicesTest extends TestCase
 
     public function test_windows_default_folders_with_spaces_render_every_template(): void
     {
-        Process::fake(["*'query'*" => Process::result(exitCode: 1060), '*' => Process::result()]);
+        Process::fake(['*query*' => Process::result(exitCode: 1060), '*' => Process::result()]);
         touch($this->dir.'/WinSW-x64.exe');
         $data = $this->dir.'/Program Data/XephyGuard Server';
         $v = NativeTemplates::values('winsw', 'C:\\Program Files\\XephyGuard Server', $data, $this->env);
@@ -100,16 +104,16 @@ class NativeServicesTest extends TestCase
             (string) file_get_contents($this->dir.'/units/xephyguard-analysis.service'));
         $this->assertSame("XG_DB_URL=mysql://xephyguard:ab12@127.0.0.1:3306/xephyguard\nXG_ANALYSIS_TOKEN=ef56\n",
             file_get_contents("$data/analysis.env"));
-        $this->assertSame('0600', substr(sprintf('%o', fileperms("$data/analysis.env")), -4));
+        $this->assertFileMode('0600', "$data/analysis.env");
         // the proxy gets only the internal token (I-PROXY-13), analysis never sees it (I-ANALYSIS-17)
         $this->assertSame("XG_INTERNAL_TOKEN=cd34\n", file_get_contents("$data/proxy.env"));
-        $this->assertSame('0600', substr(sprintf('%o', fileperms("$data/proxy.env")), -4));
+        $this->assertFileMode('0600', "$data/proxy.env");
         $this->assertStringContainsString("EnvironmentFile=$data/proxy.env\n",
             (string) file_get_contents($this->dir.'/units/xephyguard-proxy.service'));
         Process::assertRan(fn ($p) => $p->command === ['systemctl', 'daemon-reload']);
         // the screen gateway gets only its own key and the internal bearer (DECISIONS #37), never .env
         $this->assertSame("SCREEN_GATEWAY_SECRET=gw78\nSCREEN_GATEWAY_INTERNAL_TOKEN=cd34\n", file_get_contents("$data/screen.env"));
-        $this->assertSame('0600', substr(sprintf('%o', fileperms("$data/screen.env")), -4));
+        $this->assertFileMode('0600', "$data/screen.env");
         $screen = (string) file_get_contents($this->dir.'/units/xephyguard-screen.service');
         $this->assertStringContainsString("ExecStart=/opt/xephyguard/screen/xephyguard-screen-gateway -addr 127.0.0.1:8082 -trusted-proxy 127.0.0.1\n", $screen);
         $this->assertStringContainsString("InaccessiblePaths=-$data/.env -$data/ca/ca.key\n", $screen);
@@ -121,7 +125,7 @@ class NativeServicesTest extends TestCase
 
     public function test_windows_copies_winsw_installs_missing_services_as_virtual_accounts(): void
     {
-        Process::fake(["*'query'*" => Process::result(exitCode: 1060), '*' => Process::result()]);
+        Process::fake(['*query*' => Process::result(exitCode: 1060), '*' => Process::result()]);
         touch($this->dir.'/WinSW-x64.exe');
         $data = $this->dir.'/data';
         $v = NativeTemplates::values('winsw', 'C:\\XephyGuard', $data, $this->env);
@@ -170,7 +174,7 @@ class NativeServicesTest extends TestCase
         // The service account must be able to enter the data folder, without owning it.
         Process::assertRan(fn ($p) => $p->command === ['chgrp', '--', 'xgtest', $this->dir]);
         clearstatcache();
-        $this->assertSame('0750', substr(sprintf('%o', fileperms($this->dir)), -4));
+        $this->assertFileMode('0750', $this->dir);
 
         touch($this->dir.'/mysql/mysql.ibd');
         $this->assertStringStartsWith('datadir already initialized', NativeRuntime::mysql($m, $v, $env, fn () => true));
@@ -247,7 +251,9 @@ class NativeServicesTest extends TestCase
     {
         Process::fake();
         mkdir($this->dir.'/logs');
-        symlink('/', $this->dir.'/logs/sys');
+        if (! @symlink('/', $this->dir.'/logs/sys')) {
+            $this->markTestSkipped('This host may not create symlinks (Windows without admin or Developer Mode); Linux CI runs it.');
+        }
         $m = new WinswServiceManager($this->dir.'/WinSW-x64.exe', $this->dir.'/services');
         $this->assertThrows(fn () => $m->grant([$this->dir.'/logs']), \RuntimeException::class, 'is a link');
         mkdir($this->dir.'/other');

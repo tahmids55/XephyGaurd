@@ -7,9 +7,12 @@ use App\Services\Setup\InstallLog;
 use InvalidArgumentException;
 use PDOException;
 use PHPUnit\Framework\TestCase;
+use Tests\Concerns\AssertsFileMode;
 
 class InstallLogTest extends TestCase
 {
+    use AssertsFileMode;
+
     public function test_log_is_0600_one_line_per_event_and_masks_secrets(): void
     {
         $p = sys_get_temp_dir().'/xg-log-'.bin2hex(random_bytes(4)).'.log';
@@ -18,7 +21,7 @@ class InstallLogTest extends TestCase
         $log->info('[database] ok on 127.0.0.1');
         $log->error("bad s3cretPW\nand base64:abcd", 'do this');
         $lines = file($p, FILE_IGNORE_NEW_LINES);
-        $this->assertSame('0600', substr(sprintf('%o', fileperms($p)), -4));
+        $this->assertFileMode('0600', $p);
         $this->assertCount(3, $lines);
         $this->assertStringContainsString('INFO [database] ok on 127.0.0.1', $lines[0]);
         $this->assertStringEndsWith('ERROR bad *** and ***', $lines[1]);

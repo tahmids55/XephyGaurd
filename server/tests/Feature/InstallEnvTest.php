@@ -4,16 +4,19 @@ namespace Tests\Feature;
 
 use App\Services\Setup\EnvWriter;
 use Illuminate\Testing\PendingCommand;
+use Tests\Concerns\AssertsFileMode;
 use Tests\TestCase;
 
 class InstallEnvTest extends TestCase
 {
+    use AssertsFileMode;
+
     private string $dir;
 
     protected function setUp(): void
     {
         parent::setUp();
-        $this->dir = sys_get_temp_dir().'/xg-install-'.bin2hex(random_bytes(4));
+        $this->dir = str_replace('\\', '/', sys_get_temp_dir()).'/xg-install-'.bin2hex(random_bytes(4));   // as the writer normalizes paths
     }
 
     protected function tearDown(): void
@@ -40,7 +43,7 @@ class InstallEnvTest extends TestCase
     {
         $this->install()->assertSuccessful();
         $e = $this->env();
-        $this->assertSame('0600', substr(sprintf('%o', fileperms($this->dir.'/.env')), -4));
+        $this->assertFileMode('0600', $this->dir.'/.env');
         $this->assertSame('proxy_only', $e['XG_NETWORK_MODE']);
         $this->assertSame('"CSE Lab 3"', $e['XG_LAB_NAME']);
         $this->assertSame($this->dir.'/ca', $e['XG_CA_DIR']);

@@ -11,11 +11,14 @@ use App\Services\Setup\ServiceManager;
 use Dotenv\Dotenv;
 use Illuminate\Testing\PendingCommand;
 use InvalidArgumentException;
+use Tests\Concerns\AssertsFileMode;
 use Tests\TestCase;
 
 /** Install part 2 on SQLite: a pre-seeded `.env` keeps DB_CONNECTION=sqlite (EnvWriter never overwrites values). */
 class InstallStepsTest extends TestCase
 {
+    use AssertsFileMode;
+
     private string $dir;
 
     protected function setUp(): void
@@ -83,7 +86,7 @@ class InstallStepsTest extends TestCase
         $this->install()->expectsOutputToContain('[database] not MySQL; skipped')
             ->doesntExpectOutputToContain('base64:')->assertSuccessful();
         $this->assertSame(['services', 'mysql', 'database', 'migrate', 'proxy_only', 'ca', 'bootstrap', 'interception_ca', 'start'], $this->state());
-        $this->assertSame('0600', substr(sprintf('%o', fileperms($this->dir.'/install-state.json')), -4));
+        $this->assertFileMode('0600', $this->dir.'/install-state.json');
         $this->assertSame('proxy_only', Setting::get('network_mode'));
         $this->assertSame('192.168.10.1', Setting::get('ccc_ip'));
         $this->assertSame('CSE Lab 3', Lab::query()->first()->name);
@@ -91,7 +94,7 @@ class InstallStepsTest extends TestCase
         foreach (['ca.crt', 'ca.key', 'server.crt', 'server.key'] as $f) {
             $this->assertFileExists($this->dir.'/ca/'.$f);
         }
-        $this->assertSame('0600', substr(sprintf('%o', fileperms($this->dir.'/ca/ca.key')), -4));
+        $this->assertFileMode('0600', $this->dir.'/ca/ca.key');
         $net = json_decode((string) file_get_contents($this->dir.'/net/state.json'), true);
         $this->assertSame('proxy_only', $net['network_mode']);
         $this->assertInterceptionCa();
@@ -108,7 +111,7 @@ class InstallStepsTest extends TestCase
         $this->assertStringNotContainsString(trim((string) file_get_contents($this->dir.'/ca/ca.key')), $bundle);
         $this->assertFalse($ca->isLabRootCert($this->dir.'/mitmproxy/mitmproxy-ca.pem'));
         $this->assertTrue(openssl_x509_check_private_key($bundle, openssl_pkey_get_private($bundle)));
-        $this->assertSame('0600', substr(sprintf('%o', fileperms($this->dir.'/mitmproxy/mitmproxy-ca.pem')), -4));
+        $this->assertFileMode('0600', $this->dir.'/mitmproxy/mitmproxy-ca.pem');
         $crt = (string) file_get_contents($this->dir.'/ca/interception-ca.crt');
         $this->assertSame($crt, file_get_contents($this->dir.'/mitmproxy/mitmproxy-ca-cert.pem'));
         $this->assertSame(openssl_x509_fingerprint($bundle, 'sha256'), $ca->interceptionFingerprint());
@@ -181,7 +184,7 @@ class InstallStepsTest extends TestCase
         $log = (string) file_get_contents($this->dir.'/install.log');
         $this->assertMatchesRegularExpression('/ INFO \\[migrate\\] ok\n/', $log);
         $this->assertMatchesRegularExpression('/ ERROR \\[ca\\] .*\n.* FIX Could not create the lab CA/', $log);
-        $this->assertSame('0600', substr(sprintf('%o', fileperms($this->dir.'/install.log')), -4));
+        $this->assertFileMode('0600', $this->dir.'/install.log');
         unlink($this->dir.'/ca');
         $this->install()->expectsOutputToContain('[proxy_only] already done')->expectsOutputToContain('[migrate] ok')->assertSuccessful();
         $this->assertSame(['services', 'mysql', 'database', 'migrate', 'proxy_only', 'ca', 'bootstrap', 'interception_ca', 'start'], $this->state());

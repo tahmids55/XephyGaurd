@@ -16,13 +16,14 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Symfony\Component\Yaml\Yaml;
+use Tests\Concerns\AssertsFileMode;
 use Tests\Concerns\BuildsLab;
 use Tests\TestCase;
 
 /** S-24: the state writer resolves every PC with a fixed query count and writes the file atomically, 0640. */
 class NetworkPolicyWriterTest extends TestCase
 {
-    use BuildsLab, RefreshDatabase;
+    use AssertsFileMode, BuildsLab, RefreshDatabase;
 
     private function pcs(int $from, int $count): void
     {
@@ -173,11 +174,11 @@ class NetworkPolicyWriterTest extends TestCase
         $this->bootLab();
         $path = config('xephyguard.net_state_path');
         $state = app(NetworkPolicyWriter::class)->write();
-        $this->assertSame(0640, fileperms($path) & 0777);
+        $this->assertFileMode('0640', $path);
         $this->assertSame($state['version'], json_decode((string) file_get_contents($path), true)['version']);
         $this->assertSame(['state.json'], array_values(array_diff(scandir(dirname($path)), ['.', '..'])));
         app(NetworkPolicyWriter::class)->write();   // overwrite keeps the mode, leaves no temp file
-        $this->assertSame(0640, fileperms($path) & 0777);
+        $this->assertFileMode('0640', $path);
         $this->assertSame(['state.json'], array_values(array_diff(scandir(dirname($path)), ['.', '..'])));
     }
 }
