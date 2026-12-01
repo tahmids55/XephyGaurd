@@ -2,7 +2,7 @@
 
 The Windows adapters are compile-checked in CI (MinGW syntax check + MSVC build) but their
 **behaviour must be verified on a real Windows 10/11 machine or VM**. Run this list for every release.
-Record results (pass/fail, notes, Windows build) in `eval/results/windows-<ver>.md`.
+Record results (pass/fail, notes, Windows build) in `docs/results/windows-<ver>.md` (`eval/results/` is git-ignored).
 
 Setup: a test CCC, a Windows 11 VM with a standard user `student` and an admin `labadmin`, the release
 installer, and the dashboard open on the live view.
