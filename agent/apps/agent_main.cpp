@@ -84,7 +84,7 @@ int main(int argc, char** argv) {
         o.wait_timeout_s = std::stoi(arg_value(args, "--timeout", "0"));
         o.trust_on_first_use = arg_flag(args, "--trust-on-first-use");
         auto plat = make_service_platform(cfg);
-        return enroll(cfg, config_path, o, *plat->system);
+        return enroll(cfg, config_path, o, *plat->system, plat->trust.get());
     }
 
     if (cmd == "status") {

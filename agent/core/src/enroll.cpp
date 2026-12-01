@@ -43,7 +43,8 @@ void apply_discovery(Config& cfg, const net::DiscoveryResult& d) {
     cfg.api_port = d.api_port;
 }
 
-int enroll(Config& cfg, const std::string& config_path, const EnrollOptions& o, ISystemInfo& sys) {
+int enroll(Config& cfg, const std::string& config_path, const EnrollOptions& o, ISystemInfo& sys,
+           ITrustStore* trust) {
     if (o.key.empty()) {
         std::cerr << "enroll: --key is required (shown on the CCC 'Add a PC' page)\n";
         return 2;
@@ -96,8 +97,13 @@ int enroll(Config& cfg, const std::string& config_path, const EnrollOptions& o, 
                      " or --trust-on-first-use.\n";
         return 5;
     }
-    if (!have_ca) write_file_atomic(cfg.ca_file, ca);
+    if (!have_ca && !write_file_atomic(cfg.ca_file, ca)) {
+        std::cerr << "enroll: cannot write " << cfg.ca_file << " (run as root/administrator)\n";
+        return 8;
+    }
     cfg.ca_fingerprint = *actual;
+    if (trust && !trust->install_lab_ca(ca, *actual))
+        log::warn("enroll: could not install lab CA into system trust store");
 
     // 3. Key + CSR, then register as Pending.
     std::string err;
@@ -154,7 +160,17 @@ int enroll(Config& cfg, const std::string& config_path, const EnrollOptions& o, 
             const int64_t pc_id = jr::i64(pj, "pc_id", 0, 1);
             if (st == "approved" && !cert.empty() && !token.empty() && pc_id > 0) {
                 write_file_atomic(cfg.cert_file, cert);
-                if (const auto ca_pem = jr::str(pj, "ca_pem"); !ca_pem.empty()) write_file_atomic(cfg.ca_file, ca_pem);
+                if (const auto ca_pem = jr::str(pj, "ca_pem"); !ca_pem.empty()) {
+                    if (auto fp_new = crypto::cert_fingerprint(ca_pem)) {
+                        if (write_file_atomic(cfg.ca_file, ca_pem)) {
+                            cfg.ca_fingerprint = *fp_new;
+                            if (trust && *fp_new != *actual && !trust->install_lab_ca(ca_pem, *fp_new))
+                                log::warn("enroll: could not install refreshed lab CA into system trust store");
+                        }
+                    } else {
+                        log::warn("enroll: server sent invalid ca_pem on approval; keeping existing {}", cfg.ca_file);
+                    }
+                }
                 cfg.pc_id = std::to_string(pc_id);
                 cfg.token = token;
                 cfg.poll_token.clear();

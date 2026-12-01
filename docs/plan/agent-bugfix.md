@@ -38,7 +38,7 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
   verified by `enroll`) into `LocalMachine\Root`. [ASK] whether the self-signed code-signing cert should stop going into
   `Root` (import to `TrustedPublisher` only, or drop entirely). *(Decision: import to `TrustedPublisher` only; keep
   uninstall cleanup for both `Root` and `TrustedPublisher`.)*
-- [ ] 4. **BUG-09 (agent)** `agent/core/src/enroll.cpp` + `agent.cpp`: on Windows, after `enroll` downloads/verifies
+- [x] 4. **BUG-09 (agent)** `agent/core/src/enroll.cpp` + `agent.cpp`: on Windows, after `enroll` downloads/verifies
   `ca.crt` and when `on_enroll_approved` writes `ca_pem`, also install the lab CA via `plat_.trust->install(...)` so CLI
   enrolls and CA refreshes trust the lab CA too.
 - [ ] 5. **BUG-14** `agent/platform/windows`: persist what the agent applied (PAC URL, managed extension IDs) under

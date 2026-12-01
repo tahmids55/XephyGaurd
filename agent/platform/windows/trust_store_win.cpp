@@ -33,7 +33,7 @@ public:
         }
         const BOOL ok = CertAddEncodedCertificateToStore(store, X509_ASN_ENCODING, der.data(), len,
                                                          CERT_STORE_ADD_REPLACE_EXISTING, nullptr);
-        if (!ok) log::error("trust: cannot add the interception CA: {}", last_error_text());
+        if (!ok) log::error("trust: cannot add CA certificate: {}", last_error_text());
         CertCloseStore(store, 0);
         return ok != FALSE;
     }

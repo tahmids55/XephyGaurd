@@ -1415,8 +1415,17 @@ void Agent::on_ack(const msg::AckReceived& a) {
 void Agent::on_enroll_approved(const msg::EnrollApproved& e) {
     if (cfg_.enrolled()) return;
     write_file_atomic(cfg_.cert_file, e.cert_pem);
-    if (!e.ca_pem.empty() && write_file_atomic(cfg_.ca_file, e.ca_pem))
-        if (auto fp = crypto::cert_fingerprint(e.ca_pem)) cfg_.ca_fingerprint = *fp;  // keep the pin in step
+    if (!e.ca_pem.empty()) {
+        if (auto fp = crypto::cert_fingerprint(e.ca_pem)) {
+            if (write_file_atomic(cfg_.ca_file, e.ca_pem)) {
+                cfg_.ca_fingerprint = *fp;  // keep the pin in step
+                if (plat_.trust && !plat_.trust->install_lab_ca(e.ca_pem, *fp))
+                    log::warn("enrollment: could not install lab CA into system trust store");
+            }
+        } else {
+            log::warn("enrollment: server sent invalid ca_pem; keeping existing {}", cfg_.ca_file);
+        }
+    }
     cfg_.pc_id = std::to_string(e.pc_id);
     cfg_.token = e.token;
     cfg_.poll_token.clear();

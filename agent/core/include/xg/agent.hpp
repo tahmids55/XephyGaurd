@@ -235,7 +235,8 @@ struct EnrollOptions {
     int wait_timeout_s = 0;     // 0 = forever
     bool trust_on_first_use = false;
 };
-int enroll(Config& cfg, const std::string& config_path, const EnrollOptions& opts, ISystemInfo& sys);
+int enroll(Config& cfg, const std::string& config_path, const EnrollOptions& opts, ISystemInfo& sys,
+           ITrustStore* trust = nullptr);
 /// Takes the CCC address from a discovery reply; never its CA fingerprint.
 void apply_discovery(Config& cfg, const net::DiscoveryResult& d);
 
