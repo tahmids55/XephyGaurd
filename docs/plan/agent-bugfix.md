@@ -119,7 +119,7 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
   HKCU value when disabled and never writes `1`; uninstall clears HKLM and all loaded `HKEY_USERS` hives.)*
 
 ### Wave 3: Networking, screen streaming, and reliability (do before first graded exam)
-- [ ] 23. **BUG-11 + BUG-24.6** `agent/core/src/tls.cpp` + `agent/core/src/websocket.cpp`:
+- [x] 23. **BUG-11 + BUG-24.6** `agent/core/src/tls.cpp` + `agent/core/src/websocket.cpp`:
   - Return `-2` (retry/timeout) from `TlsConnection::read_some()` on `WSAETIMEDOUT` / `EAGAIN` / `SSL_ERROR_WANT_READ`
     so TLS 1.3 `KeyUpdate` / delayed `NewSessionTicket` / fragmented records never drop an idle `ScreenRelay` or
     `PusherClient` WebSocket, and never hold `io_mu_` across a 10 s blocking read.

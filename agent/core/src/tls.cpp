@@ -5,6 +5,7 @@
 #include <openssl/x509v3.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstring>
 
 #include "xg/util.hpp"
@@ -149,11 +150,14 @@ struct TlsConnection::Impl {
     SSL_CTX* ctx = nullptr;
     SSL* ssl = nullptr;
     long long sock = -1;
+    int timeout_ms = 10000;
+    bool nonblocking = false;
     ~Impl() { reset(); }
     void reset() {
         if (ssl) { SSL_shutdown(ssl); SSL_free(ssl); ssl = nullptr; }
         if (ctx) { SSL_CTX_free(ctx); ctx = nullptr; }
         if (sock >= 0) { socket_close(sock); sock = -1; }
+        nonblocking = false;
     }
 };
 
@@ -196,6 +200,7 @@ bool TlsConnection::connect(const std::string& host, uint16_t port, const TlsOpt
     }
     impl_->sock = tcp_connect(host, port, o.timeout_ms, err);
     if (impl_->sock < 0) return false;
+    impl_->timeout_ms = o.timeout_ms;
     impl_->ssl = SSL_new(impl_->ctx);
     SSL_set_fd(impl_->ssl, int(impl_->sock));
     const std::string& vhost = o.expected_host.empty() ? host : o.expected_host;
@@ -217,14 +222,40 @@ bool TlsConnection::connect(const std::string& host, uint16_t port, const TlsOpt
     return true;
 }
 
+static bool wait_socket(sock_t s, bool writable, int ms) {
+    if (ms <= 0) return false;
+#ifdef _WIN32
+    WSAPOLLFD pfd{s, short(writable ? POLLWRNORM : POLLRDNORM), 0};
+    return WSAPoll(&pfd, 1, ms) > 0;
+#else
+    pollfd pfd{s, short(writable ? POLLOUT : POLLIN), 0};
+    int r;
+    do r = ::poll(&pfd, 1, ms);
+    while (r < 0 && errno == EINTR);
+    return r > 0;
+#endif
+}
+
 bool TlsConnection::write_all(const void* data, size_t len) {
     if (!impl_->ssl) return false;
     const char* p = static_cast<const char*>(data);
+    const int64_t deadline = steady_ms() + std::max(impl_->timeout_ms, 1);
     while (len > 0) {
         size_t written = 0;
-        if (SSL_write_ex(impl_->ssl, p, len, &written) != 1) return false;
-        p += written;
-        len -= written;
+        int r = SSL_write_ex(impl_->ssl, p, len, &written);
+        if (r == 1) {
+            p += written;
+            len -= written;
+            continue;
+        }
+        int e = SSL_get_error(impl_->ssl, r);
+        if (e == SSL_ERROR_WANT_WRITE || e == SSL_ERROR_WANT_READ) {
+            const int64_t left = deadline - steady_ms();
+            if (left <= 0 || !wait_socket(static_cast<sock_t>(impl_->sock), e == SSL_ERROR_WANT_WRITE, int(left)))
+                return false;
+            continue;
+        }
+        return false;
     }
     return true;
 }
@@ -232,32 +263,60 @@ bool TlsConnection::write_all(const void* data, size_t len) {
 long TlsConnection::read_some(void* buf, size_t len) {
     if (!impl_->ssl) return -1;
     size_t n = 0;
+#ifdef _WIN32
+    WSASetLastError(0);
+#else
+    errno = 0;
+#endif
     int r = SSL_read_ex(impl_->ssl, buf, len, &n);
     if (r == 1) return long(n);
-    int e = SSL_get_error(impl_->ssl, r);
+#ifdef _WIN32
+    const int sys_err = WSAGetLastError();
+#else
+    const int sys_err = errno;
+#endif
+    const int e = SSL_get_error(impl_->ssl, r);
     if (e == SSL_ERROR_ZERO_RETURN) return 0;
+    if (e == SSL_ERROR_WANT_READ || e == SSL_ERROR_WANT_WRITE) return -2;
+    if (e == SSL_ERROR_SYSCALL) {
+#ifdef _WIN32
+        if (sys_err == WSAETIMEDOUT || sys_err == WSAEWOULDBLOCK || sys_err == WSAEINTR) return -2;
+#else
+        if (sys_err == EAGAIN || sys_err == EWOULDBLOCK || sys_err == EINTR) return -2;
+#endif
+    }
     return -1;
 }
 
 void TlsConnection::set_read_timeout(int ms) {
+    impl_->timeout_ms = ms;
     if (impl_->sock >= 0) set_timeouts(static_cast<sock_t>(impl_->sock), ms);
+}
+
+bool TlsConnection::set_nonblocking(bool nonblocking) {
+    if (impl_->sock < 0) return false;
+#ifdef _WIN32
+    u_long mode = nonblocking ? 1 : 0;
+    if (ioctlsocket(static_cast<SOCKET>(impl_->sock), FIONBIO, &mode) != 0) return false;
+#else
+    int flags = fcntl(int(impl_->sock), F_GETFL, 0);
+    if (flags < 0) return false;
+    if (fcntl(int(impl_->sock), F_SETFL, nonblocking ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK)) != 0)
+        return false;
+#endif
+    impl_->nonblocking = nonblocking;
+    return true;
 }
 
 bool TlsConnection::wait_readable(int ms) {
     if (!impl_->ssl) return false;
-    if (SSL_pending(impl_->ssl) > 0) return true;
-#ifdef _WIN32
-    WSAPOLLFD pfd{static_cast<SOCKET>(impl_->sock), POLLRDNORM, 0};
-    return WSAPoll(&pfd, 1, ms) > 0;
-#else
-    pollfd pfd{int(impl_->sock), POLLIN, 0};
-    return ::poll(&pfd, 1, ms) > 0;
-#endif
+    if (SSL_has_pending(impl_->ssl) != 0) return true;
+    return wait_socket(static_cast<sock_t>(impl_->sock), false, ms);
 }
 
 void TlsConnection::close() { impl_->reset(); }
 bool TlsConnection::is_open() const { return impl_->ssl != nullptr; }
-bool TlsConnection::has_buffered() const { return impl_->ssl && SSL_pending(impl_->ssl) > 0; }
+bool TlsConnection::has_buffered() const { return impl_->ssl && SSL_has_pending(impl_->ssl) != 0; }
 long long TlsConnection::native_handle() const { return impl_->sock; }
 
 }  // namespace xg::net

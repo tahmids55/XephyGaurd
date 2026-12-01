@@ -1,17 +1,25 @@
 #include <catch2/catch_test_macros.hpp>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
+#include <openssl/ssl.h>
 #include <openssl/x509.h>
+#include <openssl/x509v3.h>
 
-#ifndef _WIN32
+#include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <thread>
+
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <unistd.h>
-#include <atomic>
-#include <chrono>
-#include <thread>
 #endif
 
 #include "fakes.hpp"
@@ -440,3 +448,343 @@ TEST_CASE("an interruptible WebSocket receive blocks without polling and interru
 }
 
 #endif
+
+namespace {
+
+struct LocalTlsServerCtx {
+    std::filesystem::path dir;
+    std::string ca_path;
+    SSL_CTX* ctx = nullptr;
+
+    LocalTlsServerCtx() {
+        net::net_init();
+        dir = std::filesystem::temp_directory_path() /
+              ("xg-tls-test-" + crypto::sha256_hex(crypto::random_bytes(8)).substr(0, 12));
+        std::filesystem::create_directories(dir);
+        ca_path = (dir / "ca.crt").string();
+
+        EVP_PKEY* key = EVP_EC_gen("P-256");
+        X509* cert = X509_new();
+        X509_set_version(cert, 2);
+        ASN1_INTEGER_set(X509_get_serialNumber(cert), 1);
+        X509_gmtime_adj(X509_getm_notBefore(cert), -60);
+        X509_gmtime_adj(X509_getm_notAfter(cert), 3600);
+        X509_set_pubkey(cert, key);
+        X509_NAME_add_entry_by_txt(X509_get_subject_name(cert), "CN", MBSTRING_ASC,
+                                   reinterpret_cast<const unsigned char*>("127.0.0.1"), -1, -1, 0);
+        X509_set_issuer_name(cert, X509_get_subject_name(cert));
+        X509V3_CTX v3{};
+        X509V3_set_ctx_nodb(&v3);
+        X509V3_set_ctx(&v3, cert, cert, nullptr, nullptr, 0);
+        auto add_ext = [&](int nid, const char* val) {
+            if (X509_EXTENSION* ex = X509V3_EXT_conf_nid(nullptr, &v3, nid, val)) {
+                X509_add_ext(cert, ex, -1);
+                X509_EXTENSION_free(ex);
+            }
+        };
+        add_ext(NID_basic_constraints, "critical,CA:TRUE");
+        add_ext(NID_subject_alt_name, "IP:127.0.0.1");
+        X509_sign(cert, key, EVP_sha256());
+
+        BIO* bio = BIO_new(BIO_s_mem());
+        PEM_write_bio_X509(bio, cert);
+        char* d = nullptr;
+        long n = BIO_get_mem_data(bio, &d);
+        std::ofstream(ca_path, std::ios::binary).write(d, n);
+        BIO_free(bio);
+
+        ctx = SSL_CTX_new(TLS_server_method());
+        SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION);
+        SSL_CTX_set_num_tickets(ctx, 2);
+        SSL_CTX_use_certificate(ctx, cert);
+        SSL_CTX_use_PrivateKey(ctx, key);
+        X509_free(cert);
+        EVP_PKEY_free(key);
+    }
+
+    ~LocalTlsServerCtx() {
+        if (ctx) SSL_CTX_free(ctx);
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+};
+
+long long bind_loopback_listener(uint16_t* port_out) {
+    net::net_init();
+#ifdef _WIN32
+    SOCKET lfd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (lfd == INVALID_SOCKET) return -1;
+#else
+    int lfd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (lfd < 0) return -1;
+#endif
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    a.sin_port = 0;
+    if (::bind(lfd, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0 || ::listen(lfd, 4) != 0) {
+        net::socket_close(static_cast<long long>(lfd));
+        return -1;
+    }
+    socklen_t al = sizeof a;
+    if (::getsockname(lfd, reinterpret_cast<sockaddr*>(&a), &al) != 0) {
+        net::socket_close(static_cast<long long>(lfd));
+        return -1;
+    }
+    *port_out = ntohs(a.sin_port);
+    return static_cast<long long>(lfd);
+}
+
+bool complete_ws_handshake_ssl(SSL* ssl) {
+    std::string req;
+    char buf[2048];
+    while (req.find("\r\n\r\n") == std::string::npos) {
+        int n = SSL_read(ssl, buf, sizeof buf);
+        if (n <= 0) return false;
+        req.append(buf, size_t(n));
+    }
+    auto pos = req.find("Sec-WebSocket-Key:");
+    if (pos == std::string::npos) return false;
+    auto eol = req.find("\r\n", pos);
+    std::string key = req.substr(pos + 18, eol - (pos + 18));
+    while (!key.empty() && key.front() == ' ') key.erase(key.begin());
+    std::string resp =
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " +
+        net::ws_accept_key(key) + "\r\n\r\n";
+    return SSL_write(ssl, resp.data(), int(resp.size())) == int(resp.size());
+}
+
+}  // namespace
+
+TEST_CASE("TlsConnection::read_some returns -2 on read timeout and non-blocking WANT_READ (BUG-11)") {
+    LocalTlsServerCtx tls;
+    uint16_t port = 0;
+    long long lfd = bind_loopback_listener(&port);
+    REQUIRE(lfd >= 0);
+
+    std::atomic<bool> send_now{false};
+    std::atomic<bool> done{false};
+    std::thread srv([&] {
+        auto cfd = ::accept(static_cast<decltype(::socket(0, 0, 0))>(lfd), nullptr, nullptr);
+        if (static_cast<long long>(cfd) < 0) return;
+        SSL* ssl = SSL_new(tls.ctx);
+        SSL_set_fd(ssl, int(cfd));
+        if (SSL_accept(ssl) == 1) {
+            while (!send_now.load() && !done.load())
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            if (send_now.load()) SSL_write(ssl, "pong", 4);
+            while (!done.load()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        SSL_shutdown(ssl);
+        SSL_free(ssl);
+        net::socket_close(static_cast<long long>(cfd));
+    });
+
+    net::TlsConnection conn;
+    net::TlsOptions opts;
+    opts.ca_file = tls.ca_path;
+    opts.timeout_ms = 2000;
+    std::string err;
+    REQUIRE(conn.connect("127.0.0.1", port, opts, &err));
+
+    // Blocking read timeout returns -2 (not fatal -1).
+    conn.set_read_timeout(80);
+    char buf[32]{};
+    CHECK(conn.read_some(buf, sizeof buf) == -2);
+
+    // Non-blocking read returns -2 immediately, then delivers server payload once sent.
+    REQUIRE(conn.set_nonblocking(true));
+    const int64_t t0 = steady_ms();
+    CHECK(conn.read_some(buf, sizeof buf) == -2);
+    CHECK(steady_ms() - t0 < 200);
+
+    send_now.store(true);
+    REQUIRE(conn.wait_readable(1000));
+    long n = -2;
+    for (int i = 0; i < 20 && n == -2; ++i) {
+        if (!conn.wait_readable(100)) continue;
+        n = conn.read_some(buf, sizeof buf);
+    }
+    REQUIRE(n == 4);
+    CHECK(std::string(buf, size_t(n)) == "pong");
+
+    done.store(true);
+    conn.close();
+    srv.join();
+    net::socket_close(lfd);
+}
+
+TEST_CASE("TLS 1.3 NewSessionTicket and KeyUpdate do not drop or stall idle WebSocketClient (BUG-11)") {
+    LocalTlsServerCtx tls;
+    uint16_t port = 0;
+    long long lfd = bind_loopback_listener(&port);
+    REQUIRE(lfd >= 0);
+
+    std::atomic<bool> send_frame_now{false};
+    std::atomic<bool> done{false};
+    std::string server_received;
+    std::thread srv([&] {
+        auto cfd = ::accept(static_cast<decltype(::socket(0, 0, 0))>(lfd), nullptr, nullptr);
+        if (static_cast<long long>(cfd) < 0) return;
+        SSL* ssl = SSL_new(tls.ctx);
+        SSL_set_fd(ssl, int(cfd));
+        if (SSL_accept(ssl) == 1 && complete_ws_handshake_ssl(ssl)) {
+            // Trigger TLS 1.3 KeyUpdate (non-application record, like NewSessionTicket) while link is idle.
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            SSL_key_update(ssl, SSL_KEY_UPDATE_REQUESTED);
+            SSL_do_handshake(ssl);
+
+            // Wait for client's concurrent binary frame while client receive() is active.
+            std::string in_buf;
+            char b[1024];
+            for (int i = 0; i < 40; ++i) {
+                int n = SSL_read(ssl, b, sizeof b);
+                if (n <= 0) break;
+                in_buf.append(b, size_t(n));
+                size_t used = 0;
+                bool perr = false;
+                if (auto fr = net::ws_decode_frame(in_buf, &used, &perr)) {
+                    if (fr->opcode == net::WsOpcode::binary) {
+                        server_received = fr->payload;
+                        break;
+                    }
+                    in_buf.erase(0, used);
+                }
+            }
+
+            while (!send_frame_now.load() && !done.load())
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            if (send_frame_now.load()) {
+                const uint8_t nomask[4] = {0, 0, 0, 0};
+                auto f = net::ws_encode_frame(net::WsOpcode::binary, "after-keyupdate", false, nomask);
+                SSL_write(ssl, f.data(), int(f.size()));
+            }
+            while (!done.load()) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        SSL_shutdown(ssl);
+        SSL_free(ssl);
+        net::socket_close(static_cast<long long>(cfd));
+    });
+
+    net::WebSocketClient ws;
+    net::TlsOptions opts;
+    opts.ca_file = tls.ca_path;
+    opts.timeout_ms = 5000;
+    std::string err;
+    REQUIRE(ws.connect("127.0.0.1", port, "/screen-gw/agent", opts, &err, {}, true));
+
+    // Concurrent send_binary must not stall behind an idle receive() processing TLS 1.3 post-handshake records.
+    int64_t send_ms = -1;
+    bool sent = false;
+    std::thread sender([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(60));
+        const int64_t t0 = steady_ms();
+        sent = ws.send_binary("client-frame");
+        send_ms = steady_ms() - t0;
+    });
+
+    auto idle = ws.receive(250, true);
+    sender.join();
+    CHECK_FALSE(idle.has_value());
+    CHECK(ws.open());
+    CHECK(sent);
+    CHECK(send_ms >= 0);
+    CHECK(send_ms < 1000);
+
+    send_frame_now.store(true);
+    auto rx = ws.receive(1500, true);
+    REQUIRE(rx.has_value());
+    CHECK(*rx == "after-keyupdate");
+    CHECK(server_received == "client-frame");
+
+    done.store(true);
+    ws.close();
+    srv.join();
+    net::socket_close(lfd);
+}
+
+TEST_CASE("WebSocketClient::raw_wait_readable synchronizes safely with concurrent close and interrupt (BUG-24.6)") {
+    LocalTlsServerCtx tls;
+    std::atomic<bool> churn_stop{false};
+    std::thread churner([&] {
+        while (!churn_stop.load()) {
+            auto s = ::socket(AF_INET, SOCK_STREAM, 0);
+            if (static_cast<long long>(s) >= 0) net::socket_close(static_cast<long long>(s));
+        }
+    });
+
+    for (int round = 0; round < 6; ++round) {
+        const bool use_tls = (round % 2 == 0);
+        const bool use_interrupt = (round % 3 == 0);
+        uint16_t port = 0;
+        long long lfd = bind_loopback_listener(&port);
+        REQUIRE(lfd >= 0);
+
+        std::atomic<bool> srv_done{false};
+        std::thread srv([&] {
+            auto cfd = ::accept(static_cast<decltype(::socket(0, 0, 0))>(lfd), nullptr, nullptr);
+            if (static_cast<long long>(cfd) < 0) return;
+            if (use_tls) {
+                SSL* ssl = SSL_new(tls.ctx);
+                SSL_set_fd(ssl, int(cfd));
+                if (SSL_accept(ssl) == 1 && complete_ws_handshake_ssl(ssl)) {
+                    while (!srv_done.load()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                SSL_free(ssl);
+            } else {
+                std::string req;
+                char buf[2048];
+                while (req.find("\r\n\r\n") == std::string::npos) {
+                    int n = ::recv(cfd, buf, sizeof buf, 0);
+                    if (n <= 0) break;
+                    req.append(buf, size_t(n));
+                }
+                auto pos = req.find("Sec-WebSocket-Key:");
+                if (pos != std::string::npos) {
+                    auto eol = req.find("\r\n", pos);
+                    std::string key = req.substr(pos + 18, eol - (pos + 18));
+                    while (!key.empty() && key.front() == ' ') key.erase(key.begin());
+                    std::string resp =
+                        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                        "Sec-WebSocket-Accept: " +
+                        net::ws_accept_key(key) + "\r\n\r\n";
+                    ::send(cfd, resp.data(), int(resp.size()), 0);
+                    while (!srv_done.load()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+            }
+            net::socket_close(static_cast<long long>(cfd));
+        });
+
+        net::WebSocketClient ws;
+        net::TlsOptions opts;
+        opts.ca_file = tls.ca_path;
+        opts.timeout_ms = 2000;
+        std::string err;
+        REQUIRE(ws.connect("127.0.0.1", port, "/x", opts, &err, {}, use_tls));
+
+        std::optional<std::string> rx;
+        int64_t rcv_ms = -1;
+        std::thread rcv([&] {
+            const int64_t t0 = steady_ms();
+            rx = ws.receive(5000, true);
+            rcv_ms = steady_ms() - t0;
+        });
+
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        if (use_interrupt) ws.interrupt();
+        ws.close();
+        rcv.join();
+
+        CHECK_FALSE(rx.has_value());
+        CHECK_FALSE(ws.open());
+        CHECK(rcv_ms >= 0);
+        CHECK(rcv_ms < 1000);
+
+        srv_done.store(true);
+        srv.join();
+        net::socket_close(lfd);
+    }
+
+    churn_stop.store(true);
+    churner.join();
+}

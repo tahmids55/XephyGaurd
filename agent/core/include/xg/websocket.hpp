@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -54,12 +55,26 @@ private:
     bool raw_write_all(const void* data, size_t len);
     long raw_read_some(void* buf, size_t len);
     bool raw_wait_readable(int timeout_ms);
-    void raw_close_locked();
+    void raw_close_locked(std::unique_lock<std::mutex>& lk);
+    bool init_wake_locked(long long fd);
+    void signal_wake_locked();
+    void close_wake_locked();
 
     TlsConnection conn_;
     long long plain_sock_ = -1;
     bool use_tls_ = true;
+    int timeout_ms_ = 10000;
     mutable std::mutex io_mu_;
+    std::condition_variable wait_cv_;
+    int active_waiters_ = 0;
+    bool closing_ = false;
+#ifdef _WIN32
+    void* sock_ev_ = nullptr;  // WSAEVENT
+    void* wake_ev_ = nullptr;  // WSAEVENT
+    bool peer_closed_ = false;
+#else
+    int wake_pipe_[2] = {-1, -1};
+#endif
     std::string buf_, partial_;
     std::atomic<bool> open_{false};
     size_t max_message_ = 16 * 1024 * 1024;
