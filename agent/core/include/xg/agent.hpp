@@ -212,6 +212,8 @@ private:
     int64_t helper_missing_since_ = 0;
     bool helper_missing_reported_ = false;
     std::map<std::string, std::string> file_hashes_;
+    int last_cert_expiry_state_ = 0;       // 0=ok, 1=expiring_soon, 2=expired (BUG-38)
+    int64_t last_cert_expiry_warn_ms_ = 0;
     int64_t wall_minus_steady_ = 0;
     int64_t started_steady_ = 0;
     uint64_t last_cpu_ms_ = 0;
@@ -269,5 +271,8 @@ int enroll(Config& cfg, const std::string& config_path, const EnrollOptions& opt
            ITrustStore* trust = nullptr);
 /// Takes the CCC address from a discovery reply; never its CA fingerprint.
 void apply_discovery(Config& cfg, const net::DiscoveryResult& d);
+/// Checks a PEM client certificate's remaining lifetime via crypto::cert_seconds_left() (BUG-38).
+std::optional<std::string> check_cert_expiry_warning(const std::string& cert_pem, const std::string& path,
+                                                     bool* expired = nullptr, long warn_threshold_s = 30L * 86400L);
 
 }  // namespace xg

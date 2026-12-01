@@ -1,5 +1,8 @@
 // Install manifest check: paths with spaces ("C:\Program Files\XephyGuard\...", as the NSIS installer writes them).
 #include <catch2/catch_test_macros.hpp>
+#include <openssl/evp.h>
+#include <openssl/pem.h>
+#include <openssl/x509.h>
 #include <atomic>
 #include <filesystem>
 #include <thread>
@@ -67,4 +70,46 @@ TEST_CASE("manifest check finds a replaced binary whose path has spaces") {
     }
 #endif
     fs::remove_all(dir.parent_path().parent_path());
+}
+
+TEST_CASE("check_cert_expiry_warning flags expiring and expired client certificates via cert_seconds_left (BUG-38)") {
+    auto make_cert_with_offset = [](long not_before_off, long not_after_off) {
+        EVP_PKEY* key = EVP_EC_gen("P-256");
+        X509* cert = X509_new();
+        X509_set_version(cert, 2);
+        ASN1_INTEGER_set(X509_get_serialNumber(cert), 1);
+        X509_gmtime_adj(X509_getm_notBefore(cert), not_before_off);
+        X509_gmtime_adj(X509_getm_notAfter(cert), not_after_off);
+        X509_set_pubkey(cert, key);
+        X509_NAME_add_entry_by_txt(X509_get_subject_name(cert), "CN", MBSTRING_ASC,
+                                   reinterpret_cast<const unsigned char*>("lab-pc-1"), -1, -1, 0);
+        X509_set_issuer_name(cert, X509_get_subject_name(cert));
+        X509_sign(cert, key, EVP_sha256());
+        BIO* bio = BIO_new(BIO_s_mem());
+        PEM_write_bio_X509(bio, cert);
+        char* data = nullptr;
+        const long len = BIO_get_mem_data(bio, &data);
+        std::string pem(data, size_t(len));
+        BIO_free(bio);
+        X509_free(cert);
+        EVP_PKEY_free(key);
+        return pem;
+    };
+
+    bool expired = false;
+    // Healthy cert (180 days left) -> no warning.
+    CHECK_FALSE(check_cert_expiry_warning(make_cert_with_offset(-60, 180L * 86400L), "agent.crt", &expired).has_value());
+    CHECK_FALSE(expired);
+
+    // Expiring soon (10 days left) -> warning, not expired.
+    const auto soon = check_cert_expiry_warning(make_cert_with_offset(-60, 10L * 86400L), "agent.crt", &expired);
+    REQUIRE(soon.has_value());
+    CHECK_FALSE(expired);
+    CHECK(soon->find("expires in") != std::string::npos);
+
+    // Expired cert -> error, expired=true.
+    const auto past = check_cert_expiry_warning(make_cert_with_offset(-3600, -60), "agent.crt", &expired);
+    REQUIRE(past.has_value());
+    CHECK(expired);
+    CHECK(past->find("has expired") != std::string::npos);
 }

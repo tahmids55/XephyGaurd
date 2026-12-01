@@ -1262,6 +1262,23 @@ std::vector<std::string> Agent::user_homes() {
 }
 
 // ---------------------------------------------------------------------------------- integrity
+std::optional<std::string> check_cert_expiry_warning(const std::string& cert_pem, const std::string& path,
+                                                     bool* expired, long warn_threshold_s) {
+    if (expired) *expired = false;
+    const auto left = crypto::cert_seconds_left(cert_pem);
+    if (!left) return std::nullopt;
+    if (*left <= 0) {
+        if (expired) *expired = true;
+        return "cert: client certificate " + path + " has expired; re-enrollment is required";
+    }
+    if (*left <= warn_threshold_s) {
+        const long days = (*left + 86399L) / 86400L;
+        return "cert: client certificate " + path + " expires in " + std::to_string(days) +
+               " day(s); plan re-enrollment before expiry";
+    }
+    return std::nullopt;
+}
+
 void Agent::check_integrity(bool initial) {
     auto report = [&](const std::string& kind, json detail) {
         const std::string key = kind + detail.dump();
@@ -1336,6 +1353,26 @@ void Agent::check_integrity(bool initial) {
         } else if (auto it = file_hashes_.find(ica_path); it != file_hashes_.end() && !it->second.empty()) {
             report("ca_removed", {{"path", ica_path}});
             file_hashes_.erase(it);   // once; the next policy with a hash installs it again
+        }
+        // Client certificate expiry warning (BUG-38; auto-renewal tracked as post-rollout enhancement).
+        bool cert_ok = false;
+        const auto cert_pem = read_file(cfg_.cert_file, &cert_ok);
+        if (cert_ok) {
+            bool expired = false;
+            if (auto msg = check_cert_expiry_warning(cert_pem, cfg_.cert_file, &expired)) {
+                const int state = expired ? 2 : 1;
+                const int64_t now_s = steady_ms();
+                constexpr int64_t kWarnIntervalMs = 24LL * 3600 * 1000;
+                if (state != last_cert_expiry_state_ || last_cert_expiry_warn_ms_ == 0 ||
+                    now_s - last_cert_expiry_warn_ms_ >= kWarnIntervalMs) {
+                    last_cert_expiry_state_ = state;
+                    last_cert_expiry_warn_ms_ = now_s;
+                    if (expired) log::error("{}", *msg);
+                    else log::warn("{}", *msg);
+                }
+            } else {
+                last_cert_expiry_state_ = 0;
+            }
         }
     }
     // Clock: wall time moved relative to the monotonic clock.
