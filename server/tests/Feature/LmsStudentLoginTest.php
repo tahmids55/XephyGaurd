@@ -166,6 +166,46 @@ class LmsStudentLoginTest extends TestCase
         $this->get('/lms/login')->assertOk()->assertSee($open->title)->assertDontSee('Closed exam');
     }
 
+    public function test_an_exam_whose_time_is_over_is_hidden_and_refuses_new_rolls(): void
+    {
+        $this->freezeSecond();
+        $exam = $this->exam();   // started a minute ago, 45 min
+        Student::create(['student_number' => '2007002', 'name' => 'Late Student', 'login' => 's2007002']);
+        $this->enter($exam)->assertRedirect('/lms/exam');
+        $this->post('/lms/logout');
+
+        $this->travel(50)->minutes();   // the exam's time and this student's attempt are both over
+        $this->get('/lms/login')->assertOk()->assertDontSee($exam->title)->assertSee('No exam is open');
+        $this->enter($exam, number: '2007002')->assertSessionHasErrors('exam_id');
+        $this->assertStringContainsString('has ended', session('errors')->first('exam_id'));
+        $this->assertSame(1, Attempt::count(), 'no attempt for a roll that arrives after the end');
+
+        // a roll that started may still come back (here: to see that it was submitted)
+        $this->enter($exam)->assertRedirect('/lms/exam');
+    }
+
+    public function test_an_ended_exam_stays_listed_while_a_late_starter_is_still_writing(): void
+    {
+        $this->freezeSecond();
+        $exam = $this->exam();
+        $this->travel(30)->minutes();
+        $this->enter($exam)->assertRedirect('/lms/exam');   // 30 min late: full 45 min, until start + 76 min
+        $this->post('/lms/logout');
+
+        $this->travel(20)->minutes();   // past start + 45: the exam's time is over, this attempt is not
+        $this->get('/lms/login')->assertOk()->assertSee($exam->title);
+        $this->enter($exam)->assertRedirect('/lms/exam');
+        $this->get('/lms/exam')->assertOk();
+    }
+
+    public function test_the_sign_in_page_lists_the_newest_exam_first(): void
+    {
+        Exam::factory()->open()->create(['title' => 'A older exam', 'starts_at' => now()->subMinutes(30)]);
+        Exam::factory()->open()->create(['title' => 'B newer exam', 'starts_at' => now()->subMinutes(5)]);
+
+        $this->get('/lms/login')->assertOk()->assertSeeInOrder(['B newer exam', 'A older exam']);
+    }
+
     public function test_factories_build_every_table_and_deleting_the_exam_removes_it_all(): void
     {
         $option = Option::factory()->correct()->create();

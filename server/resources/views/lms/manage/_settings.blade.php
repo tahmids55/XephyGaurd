@@ -26,7 +26,7 @@
     <option value="{{ $session->id }}" @selected((string) $val('lab_session_id', $exam?->lab_session_id) === (string) $session->id)>{{ $session->course }} · {{ $session->starts_at?->copy()->setTimezone($tz)->format('Y-m-d H:i') }} ({{ $session->status }})</option>
     @endforeach
   </select></label>
-  <label class="field"><span>Starts at ({{ $tz }}; empty = when opened)</span><input class="input" type="datetime-local" name="starts_at" value="{{ $val('starts_at', $exam?->starts_at?->copy()->setTimezone($tz)->format('Y-m-d\TH:i')) }}">@if ($exam && $exam->status !== 'closed' && ! $exam->hasStarted())<span class="small muted" data-starts-in="{{ $exam->secondsToStart() }}"></span>@endif</label>
+  <label class="field"><span title="Lab time ({{ $tz }}). Leave empty to start when the exam is opened.">Starts at (optional)</span><input class="input" type="datetime-local" name="starts_at" value="{{ $val('starts_at', $exam?->starts_at?->copy()->setTimezone($tz)->format('Y-m-d\TH:i')) }}">@if ($exam && $exam->status !== 'closed' && ! $exam->hasStarted())<span class="small muted" data-starts-in="{{ $exam->secondsToStart() }}"></span>@endif</label>
   <label class="field"><span>Who can sign in</span><select class="select" name="sign_in" @disabled($frozen)>
     @foreach (['open' => 'Anyone with the PIN (types a roll number)', 'roster' => 'Roster students only'] as $value => $label)
     <option value="{{ $value }}" @selected($val('sign_in', $exam?->sign_in ?? 'open') === $value)>{{ $label }}</option>
@@ -41,7 +41,7 @@
   </select></label>
   <label class="field" x-show="type !== 'code'" x-cloak><span>Marks lost per wrong MCQ answer</span><input class="input" type="number" name="negative_mark" min="0" max="999" step="0.01" value="{{ $val('negative_mark', $exam?->negative_mark ?? 0) }}" required @disabled($frozen)></label>
   @if ($exam)
-  <label class="field"><span>Status</span><select class="select" name="status" data-original="{{ $exam->status }}">
+  <label class="field"><span>Status</span><select class="select" name="status" data-original="{{ $exam->status }}" data-writing="{{ $writing ?? 0 }}">
     @foreach (['draft' => 'Draft: students cannot sign in', 'open' => 'Open: students can sign in', 'closed' => 'Closed'] as $value => $label)
     <option value="{{ $value }}" @selected($val('status', $exam->status) === $value)>{{ $label }}</option>
     @endforeach

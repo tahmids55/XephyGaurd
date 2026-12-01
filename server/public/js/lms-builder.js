@@ -205,6 +205,14 @@
       note.textContent = 'Nothing to save.';
       return;
     }
+    // Closing submits every attempt still being written (ExamController::update), so ask first.
+    const closingStatus = root.querySelector('form[data-save="settings"] [name="status"]');
+    const writing = closingStatus ? Number(closingStatus.dataset.writing || 0) : 0;
+    if (closingStatus && closingStatus.value === 'closed' && closingStatus.dataset.original !== 'closed' && writing > 0 &&
+        !window.confirm(`${writing} ${writing === 1 ? 'student is' : 'students are'} still writing this exam. ` +
+          'Closing it submits their answers now and they cannot continue.\n\nClose the exam?')) {
+      return;
+    }
     saving = true;
     button.disabled = true;
     note.className = 'small muted';

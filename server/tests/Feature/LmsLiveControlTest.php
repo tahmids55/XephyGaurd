@@ -188,6 +188,47 @@ class LmsLiveControlTest extends TestCase
         $this->postJson("/lms/exams/{$exam->id}/extend", ['minutes' => 241])->assertStatus(422);
     }
 
+    public function test_extend_all_makes_the_whole_exam_longer_at_any_time(): void
+    {
+        $this->freezeSecond();
+        $exam = $this->mcqExam();   // started a minute ago, 30 min
+        $attempt = $this->enter($exam);
+        $deadline = $attempt->deadline_at->copy();
+        $end = $exam->endsAt()->copy();
+        $this->travel(31)->minutes();   // the exam's time is over
+        $this->assertTrue($exam->refresh()->hasEnded());
+
+        // the exam page posts a plain form and goes back with a message
+        $this->actingAs($this->teacher)->from("/lms/exams/{$exam->id}")
+            ->post("/lms/exams/{$exam->id}/extend", ['minutes' => 15])
+            ->assertRedirect("/lms/exams/{$exam->id}")
+            ->assertSessionHas('status', fn ($s) => str_contains($s, 'Exam extended by 15 min') && str_contains($s, '1 student'));
+
+        $exam->refresh();
+        $this->assertSame(45, $exam->duration_min);
+        $this->assertTrue($exam->endsAt()->equalTo($end->copy()->addMinutes(15)));
+        $this->assertFalse($exam->hasEnded(), 'new students may sign in again');
+        $this->assertTrue($attempt->refresh()->deadline_at->equalTo($deadline->copy()->addMinutes(15)));
+        $log = AuditLog::query()->where('action', 'lms.exam.extend')->sole();
+        $this->assertSame(['minutes' => 15, 'duration_from' => 30, 'duration_to' => 45],
+            array_intersect_key($log->details, ['minutes' => 1, 'duration_from' => 1, 'duration_to' => 1]));
+
+        // live view "Extend all" (JSON) does the same; the exam never goes past the longest duration
+        $this->postJson("/lms/exams/{$exam->id}/extend", ['minutes' => 5])->assertOk()->assertJson(['changed' => 1]);
+        $this->assertSame(50, $exam->refresh()->duration_min);
+        $exam->update(['duration_min' => Exam::MAX_DURATION_MIN - 2]);
+        $this->postJson("/lms/exams/{$exam->id}/extend", ['minutes' => 5])->assertStatus(422)->assertJsonValidationErrors('minutes');
+        $this->assertSame(Exam::MAX_DURATION_MIN - 2, $exam->refresh()->duration_min);
+    }
+
+    public function test_the_exam_page_offers_extend_time_only_while_open(): void
+    {
+        $exam = $this->mcqExam();
+        $this->actingAs($this->teacher)->get("/lms/exams/{$exam->id}")->assertOk()->assertSee('Extend time');
+        $exam->update(['status' => 'closed']);
+        $this->get("/lms/exams/{$exam->id}")->assertOk()->assertDontSee('Extend time');
+    }
+
     public function test_force_submit_grades_and_skips_submitted_students(): void
     {
         $exam = $this->mcqExam();

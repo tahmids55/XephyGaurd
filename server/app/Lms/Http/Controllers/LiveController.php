@@ -11,6 +11,7 @@ use App\Lms\Models\Exam;
 use App\Lms\Services\AttemptControl;
 use App\Models\Setting;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;
@@ -46,13 +47,26 @@ class LiveController extends Controller
         return $this->done($exam, $count);
     }
 
-    public function extend(Request $request, Exam $exam): JsonResponse
+    /**
+     * One student: that attempt's deadline. Everyone (live view "Extend all", the exam page's "Extend time"): the
+     * whole exam, at any time (AttemptControl::extendExam). The exam page posts a plain form and goes back.
+     */
+    public function extend(Request $request, Exam $exam): JsonResponse|RedirectResponse
     {
         $data = $request->validate([
             'minutes' => 'required|integer|min:1|max:'.AttemptControl::MAX_EXTEND_MIN,
             'attempt_id' => 'nullable|integer',
         ]);
-        $count = $this->control->extend($exam, $this->only($exam, $data), (int) $data['minutes']);
+        $minutes = (int) $data['minutes'];
+        $only = $this->only($exam, $data);
+        $count = $only ? $this->control->extend($exam, $only, $minutes) : $this->control->extendExam($exam, $minutes);
+        if (! $request->expectsJson()) {
+            $tz = (string) (Setting::get('timezone') ?: config('app.timezone', 'UTC'));
+            $ends = $exam->endsAt()?->copy()->setTimezone($tz)->format('H:i');
+
+            return back()->with('status', "Exam extended by $minutes min".($ends ? ", now ends at $ends" : '')
+                .". $count ".($count === 1 ? 'student' : 'students').' still writing got the extra time.');
+        }
 
         return $this->done($exam, $count);
     }

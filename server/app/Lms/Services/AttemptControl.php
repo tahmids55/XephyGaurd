@@ -10,6 +10,7 @@ use App\Lms\Models\Exam;
 use App\Services\Audit;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 /**
  * The teacher's live controls of an exam (LMS P5): lock or unlock, extend the time, force the submit, for one
@@ -53,6 +54,24 @@ final class AttemptControl
 
             return true;
         });
+    }
+
+    /**
+     * Makes the whole exam `$minutes` longer, at any time: the duration grows (so the exam ends later, students who
+     * sign in from now on get the longer time, and the sign-in page keeps it), and every attempt still being
+     * written gets the same minutes. Submitted attempts stay submitted. Returns how many attempts got the time.
+     */
+    public function extendExam(Exam $exam, int $minutes): int
+    {
+        $from = (int) $exam->duration_min;
+        if ($from + $minutes > Exam::MAX_DURATION_MIN) {
+            throw ValidationException::withMessages(['minutes' => 'An exam can last at most '.Exam::MAX_DURATION_MIN
+                .' minutes; it is '.$from.' now.']);
+        }
+        $exam->update(['duration_min' => $from + $minutes]);
+        Audit::log('lms.exam.extend', $exam, ['minutes' => $minutes, 'duration_from' => $from, 'duration_to' => $exam->duration_min]);
+
+        return $this->extend($exam, null, $minutes);
     }
 
     /**

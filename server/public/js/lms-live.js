@@ -192,7 +192,9 @@
     if (res && res.ok) {
       accept(data);
       const done = { lock: 'locked', unlock: 'unlocked', extend: 'given ' + minutes + ' more min', submit: 'submitted', move: 'free to sign in from another PC' }[action];
-      setNote(data.changed + (data.changed === 1 ? ' student ' : ' students ') + done + '.');
+      // "Extend all" makes the whole exam longer (students who sign in later get it too)
+      const whole = action === 'extend' && !one ? 'Exam extended by ' + minutes + ' min. ' : '';
+      setNote(whole + data.changed + (data.changed === 1 ? ' student ' : ' students ') + done + '.');
     } else {
       render();
       const message = data && (data.message || (data.errors && Object.values(data.errors)[0]));

@@ -7,6 +7,7 @@ namespace App\Lms\Http\Controllers;
 use App\Http\Controllers\Controller;
 use App\Lms\Models\Exam;
 use App\Lms\Models\Question;
+use App\Lms\Services\AttemptControl;
 use App\Models\LabSession;
 use App\Models\Setting;
 use App\Services\Audit;
@@ -53,12 +54,13 @@ class ExamController extends Controller
                 'testCases' => fn ($q) => $q->orderBy('id')])->get(),
             'editable' => $exam->isEditable(),
             'entered' => $exam->attempts()->count(),
+            'writing' => $exam->attempts()->whereNull('submitted_at')->count(),   // closing submits these
             'sessions' => $this->sessions($exam->lab_session_id),
             'tz' => $this->timezone(),
         ]);
     }
 
-    public function update(Request $request, Exam $exam)
+    public function update(Request $request, Exam $exam, AttemptControl $control)
     {
         $data = $request->validate($this->rules() + [
             'type' => ['sometimes', 'required', Rule::in(Exam::TYPES)],
@@ -90,7 +92,12 @@ class ExamController extends Controller
         if ($data['status'] === 'open' && ! $exam->isOpen() && ($problems = $exam->problems()) !== []) {
             throw ValidationException::withMessages(['status' => 'The exam cannot be opened. '.implode(' ', $problems)]);
         }
+        $closing = $data['status'] === 'closed' && $exam->status !== 'closed';
         $exam->status = $data['status'];
+        // "Empty = when opened": the moment it opens is kept, so the exam's end (start + duration) is known.
+        if ($exam->isOpen() && $exam->starts_at === null) {
+            $exam->starts_at = now();
+        }
         if (isset($data['pin'])) {
             $exam->setPin($data['pin']);
         }
@@ -98,8 +105,13 @@ class ExamController extends Controller
         $changed = array_map(fn (string $f) => $f === 'pin_hash' ? 'pin' : $f, array_keys($exam->getDirty()));
         $exam->save();
         Audit::log('lms.exam.update', $exam, ['status' => $exam->status, 'changed' => $changed]);
+        // Closing ends the exam for everyone still writing: submitted and graded now (audited by=teacher), not
+        // left "in progress" until each student's own deadline.
+        $submitted = $closing ? $control->forceSubmit($exam, null) : 0;
 
-        return back()->with('status', 'Exam saved.');
+        return back()->with('status', $submitted > 0
+            ? "Exam closed. $submitted ".($submitted === 1 ? 'student was' : 'students were').' still writing: their answers were submitted.'
+            : 'Exam saved.');
     }
 
     /**
@@ -141,7 +153,7 @@ class ExamController extends Controller
             'title' => 'required|string|max:160',
             'lab_session_id' => 'nullable|integer|exists:lab_sessions,id',
             'starts_at' => 'nullable|date_format:'.self::LOCAL_FORMAT,
-            'duration_min' => 'required|integer|min:1|max:720',
+            'duration_min' => 'required|integer|min:1|max:'.Exam::MAX_DURATION_MIN,
             'paste_policy' => ['required', Rule::in(Exam::PASTE_POLICIES)],
             'sign_in' => ['sometimes', 'required', Rule::in(Exam::SIGN_IN)],
             'shuffle' => 'sometimes|boolean',

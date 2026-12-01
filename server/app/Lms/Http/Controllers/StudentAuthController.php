@@ -29,7 +29,7 @@ class StudentAuthController extends Controller
     public function show()
     {
         return view('lms.login', [
-            'exams' => Exam::query()->where('status', 'open')->orderBy('title')->get(['id', 'title', 'starts_at', 'sign_in']),
+            'exams' => Exam::forSignIn(),
             // shown before the student enters: what the exam editor records (ETHICS "LMS exams")
             'noticeTitle' => LmsNotice::TITLE,
             'notice' => LmsNotice::text(),
@@ -75,6 +75,10 @@ class StudentAuthController extends Controller
                 ? 'The PIN is wrong.' : 'The student number or PIN is wrong.']);
         }
         RateLimiter::clear($key);
+        // Once start + duration has passed only a roll that already started may come back (to finish or see it).
+        if ($exam->hasEnded() && ! Attempt::query()->where('exam_id', $exam->id)->where('roll', $roll)->exists()) {
+            throw ValidationException::withMessages(['exam_id' => 'This exam has ended. Ask your teacher.']);
+        }
 
         $ip = (string) $request->ip();
         $pcId = Pc::query()->active()->where('ip', $ip)->value('id');

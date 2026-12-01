@@ -234,6 +234,36 @@ class LmsExamBuilderTest extends TestCase
         $this->assertSame('closed', $closed->refresh()->status);
     }
 
+    public function test_opening_without_a_start_time_records_when_it_opened(): void
+    {
+        $this->freezeSecond();
+        $this->actingAs($this->teacher);
+        $exam = Exam::factory()->create(['starts_at' => null, 'duration_min' => 30]);
+        $question = $exam->questions()->create(['type' => 'mcq', 'body' => 'Q', 'points' => 1]);
+        $question->options()->createMany([['body' => 'a', 'is_correct' => true], ['body' => 'b']]);
+
+        $this->put("/lms/exams/{$exam->id}", $this->settings(['status' => 'open']))->assertSessionHasNoErrors();
+
+        $this->assertTrue($exam->refresh()->starts_at->equalTo(now()));
+        $this->assertTrue($exam->endsAt()->equalTo(now()->addMinutes(30)));
+    }
+
+    public function test_closing_an_exam_submits_everyone_still_writing(): void
+    {
+        $this->actingAs($this->teacher);
+        $exam = Exam::factory()->open()->create(['duration_min' => 30]);
+        $writing = Attempt::factory()->create(['exam_id' => $exam->id]);
+        $done = Attempt::factory()->create(['exam_id' => $exam->id, 'submitted_at' => now()->subMinute()]);
+        $this->get("/lms/exams/{$exam->id}")->assertOk()->assertSee('data-writing="1"', false);
+
+        $this->put("/lms/exams/{$exam->id}", $this->settings(['status' => 'closed', 'negative_mark' => '0']))
+            ->assertSessionHasNoErrors()->assertSessionHas('status', fn ($s) => str_contains($s, '1 student was still writing'));
+
+        $this->assertNotNull($writing->refresh()->submitted_at);
+        $this->assertTrue($done->refresh()->submitted_at->equalTo($done->getOriginal('submitted_at')));
+        $this->assertSame(1, AuditLog::query()->where('action', 'lms.submit')->where('details->by', 'teacher')->count());
+    }
+
     public function test_the_settings_form_carries_the_lab_offset_for_the_timezone_check(): void
     {
         Setting::put('timezone', 'Asia/Dhaka');
