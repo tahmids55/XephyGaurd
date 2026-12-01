@@ -6,6 +6,7 @@ namespace App\Models;
 
 use App\Observers\AlertSnapshotRecorder;
 use App\Observers\AutoScreenshotRequester;
+use App\Support\LabTime;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -83,7 +84,7 @@ class Alert extends Model
         return [
             'id' => $this->id, 'pc_id' => $this->pc_id, 'pc' => $this->pc?->name, 'rule_id' => $this->rule_id,
             'category' => $this->category, 'severity' => $this->severity, 'title' => $this->title, 'user' => $this->user,
-            'occurred_at' => $this->occurred_at?->format('H:i:s'), 'session_id' => $this->lab_session_id,
+            'occurred_at' => LabTime::fmt($this->occurred_at), 'session_id' => $this->lab_session_id,
         ];
     }
 }

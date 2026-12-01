@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Models;
 
+use App\Support\LabTime;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -68,7 +69,7 @@ class EvidenceCapture extends Model
             'sha256' => $this->sha256,
             'size_bytes' => $this->size_bytes,
             'note' => $this->note,
-            'occurred_at' => $this->occurred_at->format('H:i:s'),
+            'occurred_at' => LabTime::fmt($this->occurred_at),
             'occurred_iso' => $this->occurred_at->toIso8601String(),
             'url' => route('evidence.show', $this),
         ];

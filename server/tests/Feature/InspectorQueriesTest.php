@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Models\Alert;
 use App\Models\Event;
+use App\Models\Setting;
 use App\Services\InspectorQueries;
+use App\Support\LabTime;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Concerns\BuildsLab;
 use Tests\TestCase;
@@ -69,5 +72,30 @@ class InspectorQueriesTest extends TestCase
         $this->assertSame(['ollama'], $d['processes']->pluck('exe')->all());
         $this->assertNotContains('command_result', $d['timeline']->pluck('type')->all());
         $this->assertCount(4, $d['timeline']);
+    }
+
+    /** Stored times are UTC; the inspector, lab feed and alert payload show them in the lab timezone setting. */
+    public function test_times_are_shown_in_the_lab_timezone(): void
+    {
+        $this->bootLab();
+        [$pc] = $this->enrolledPc();
+        $at = now()->subHour()->startOfSecond();
+        Event::create(['pc_id' => $pc->id, 'agent_id' => $pc->agent->id, 'received_at' => $at, 'seq' => 1,
+            'type' => 'process_start', 'occurred_at' => $at, 'data' => ['pid' => 9, 'exe' => 'ollama']]);
+        $alert = Alert::create(['pc_id' => $pc->id, 'rule_id' => 'r1', 'severity' => 'high',
+            'category' => 'tamper', 'title' => 'agent stopped', 'occurred_at' => $at]);
+        Setting::put('timezone', 'Asia/Dhaka');
+        $dhaka = $at->copy()->setTimezone('Asia/Dhaka')->format('H:i:s');
+        $this->assertNotSame($at->format('H:i:s'), $dhaka);
+
+        $d = app(InspectorQueries::class)->forPc($pc, null, false);
+        $this->assertSame($dhaka, $d['timeline'][0]['at']);
+        $this->assertSame($dhaka, $d['processes'][0]['at']);
+        $this->assertSame($dhaka, $d['alerts'][0]['occurred_at']);
+        $this->assertSame($dhaka, $alert->fresh()->broadcastPayload()['occurred_at']);
+        $this->assertSame($dhaka, $this->actingAs($this->user('assistant'))->getJson('/lab/feed')->json('events.0.at'));
+
+        Setting::put('timezone', 'Not/AZone');   // a bad value falls back to app.timezone (UTC) instead of throwing
+        $this->assertSame($at->format('H:i:s'), LabTime::fmt($at));
     }
 }

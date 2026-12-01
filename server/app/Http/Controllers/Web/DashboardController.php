@@ -15,6 +15,7 @@ use App\Models\Seat;
 use App\Services\Audit;
 use App\Services\EventIngestor;
 use App\Services\InspectorQueries;
+use App\Support\LabTime;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -55,6 +56,7 @@ class DashboardController extends Controller
         $pcs = Pc::query()->active()->where('lab_id', $lab->id)->get();
         $names = $pcs->pluck('name', 'id');
         $since = $session?->started_at ?? now()->subHours(24);
+        $tz = LabTime::zone();
         $events = $pcs->isEmpty() ? collect() : Event::query()->whereIn('pc_id', $pcs->pluck('id'))
             ->where('occurred_at', '>=', $since)
             ->whereNotIn('type', self::FEED_SKIP)
@@ -66,7 +68,7 @@ class DashboardController extends Controller
             'alerts' => $this->recentAlerts(),
             'events' => $events->map(fn ($e) => [
                 'id' => $e->id, 'pc_id' => $e->pc_id, 'pc' => $names[$e->pc_id] ?? ('PC-'.$e->pc_id),
-                'type' => $e->type, 'at' => $e->occurred_at->format('H:i:s'), 'user' => $e->user,
+                'type' => $e->type, 'at' => LabTime::fmt($e->occurred_at, $tz), 'user' => $e->user,
                 'summary' => InspectorQueries::summarize($e->type, $e->data ?? []),
             ])->values(),
         ]);

@@ -15,6 +15,7 @@ use App\Models\Pc;
 use App\Models\SessionPc;
 use App\Models\Setting;
 use App\Models\Student;
+use App\Support\LabTime;
 use Illuminate\Support\Carbon;
 
 /** Inspector (PC detail drawer) data: timeline, processes, network log, key-rate chart, paste log. */
@@ -24,6 +25,7 @@ class InspectorQueries
     public function forPc(Pc $pc, ?LabSession $session, bool $withEvidence): array
     {
         $since = $session?->started_at ?? now()->subHours(24);
+        $tz = LabTime::zone();   // shown times are lab-local (stored in UTC)
         // Idle extension rule hits (an installed AI extension nobody is using) stay out of the timeline and AI traffic.
         $idleExtension = fn ($e) => $e->type === 'rule_hit' && (
             ($e->data['category'] ?? '') === 'extension'
@@ -44,7 +46,7 @@ class InspectorQueries
         $keys = KeyStat::query()->where('pc_id', $pc->id)->where('window_start', '>=', $since)->orderBy('window_start')
             ->get(['window_start', 'window_s', 'keys', 'backspaces', 'paste_chords']);
         // Bucket per minute for the key-rate chart.
-        $perMinute = $keys->groupBy(fn ($k) => $k->window_start->format('H:i'))->map(fn ($g) => [
+        $perMinute = $keys->groupBy(fn ($k) => LabTime::fmt($k->window_start, $tz, 'H:i'))->map(fn ($g) => [
             'keys' => $g->sum('keys'), 'backspaces' => $g->sum('backspaces'), 'pastes' => $g->sum('paste_chords'),
         ]);
 
@@ -57,7 +59,7 @@ class InspectorQueries
             ->filter(fn ($e) => ! empty($e->data['context']['domain'] ?? ''))
             ->values()
             ->map(fn ($e) => [
-                'at' => $e->occurred_at->format('H:i:s'),
+                'at' => LabTime::fmt($e->occurred_at, $tz),
                 'rule_id' => $e->data['rule_id'] ?? '',
                 'description' => $e->data['description'] ?? '',
                 'process' => $e->data['context']['process'] ?? ($e->data['context']['ide'] ?? ''),
@@ -74,11 +76,11 @@ class InspectorQueries
                 && in_array($n->category, ['ai', 'ide', 'search_ai'], true))
             ->groupBy(fn ($n) => ($n->host ?: $n->matched ?: '').'|'.$n->action)
             ->values()
-            ->map(function ($group) {
+            ->map(function ($group) use ($tz) {
                 $first = $group->first();
 
                 return [
-                    'at' => $first->occurred_at?->format('H:i:s'),
+                    'at' => LabTime::fmt($first->occurred_at, $tz),
                     'rule_id' => 'proxy.'.($first->category ?? 'ai'),
                     'description' => match ($first->category) {
                         'ide' => 'IDE AI backend',
@@ -104,31 +106,31 @@ class InspectorQueries
                 ->limit(50)->get(['id', 'rule_id', 'severity', 'title', 'occurred_at', 'acknowledged_at'])
                 ->map(fn ($a) => [
                     'id' => $a->id, 'rule_id' => $a->rule_id, 'severity' => $a->severity, 'title' => $a->title,
-                    'occurred_at' => $a->occurred_at?->format('H:i:s'),
-                    'acknowledged_at' => $a->acknowledged_at?->format('H:i:s'),
+                    'occurred_at' => LabTime::fmt($a->occurred_at, $tz),
+                    'acknowledged_at' => LabTime::fmt($a->acknowledged_at, $tz),
                 ]),
-            'timeline' => $events->map(fn ($e) => ['type' => $e->type, 'at' => $e->occurred_at->format('H:i:s'),
+            'timeline' => $events->map(fn ($e) => ['type' => $e->type, 'at' => LabTime::fmt($e->occurred_at, $tz),
                 'summary' => self::summarize($e->type, $e->data), 'user' => $e->user]),
             // `start` as a string: Windows start ticks (~1.3e17) exceed JavaScript's exact integer range (2^53), so a
             // number would reach the browser rounded and the Close button's kill would name the wrong start time.
             'running_processes' => array_map(fn ($p) => is_array($p) && is_int($p['start'] ?? null)
                 ? ['start' => (string) $p['start']] + $p : $p, $latestSnap?->data['list'] ?? []),
-            'processes_updated_at' => $latestSnap?->occurred_at?->format('H:i:s'),
+            'processes_updated_at' => LabTime::fmt($latestSnap?->occurred_at, $tz),
             'extensions' => $latestExt?->data['ai'] ?? [],
             'extensions_total' => $latestExt?->data['count'] ?? 0,
-            'extensions_updated_at' => $latestExt?->occurred_at?->format('H:i:s'),
+            'extensions_updated_at' => LabTime::fmt($latestExt?->occurred_at, $tz),
             'artifacts' => $latestArt?->data['found'] ?? [],
             'artifacts_visited' => $latestArt?->data['files_visited'] ?? 0,
-            'artifacts_updated_at' => $latestArt?->occurred_at?->format('H:i:s'),
+            'artifacts_updated_at' => LabTime::fmt($latestArt?->occurred_at, $tz),
             'browser_tabs' => $this->browserTabs($pc, $since),
             'traffic' => $this->trafficByHost($pc, $since),
             'log_urls' => PrivacySettings::logUrls()['enabled'],
             'ai_traffic' => $agentAiTraffic->concat($proxyAiTraffic)->sortByDesc('at')->values(),
             'processes' => $ofTypes(['process_start', 'process_stop'], 200)
-                ->map(fn ($e) => ['at' => $e->occurred_at->format('H:i:s'), 'type' => $e->type, 'pid' => $e->data['pid'] ?? null, 'exe' => $e->data['exe'] ?? '', 'rule' => $e->data['rule_id'] ?? '']),
+                ->map(fn ($e) => ['at' => LabTime::fmt($e->occurred_at, $tz), 'type' => $e->type, 'pid' => $e->data['pid'] ?? null, 'exe' => $e->data['exe'] ?? '', 'rule' => $e->data['rule_id'] ?? '']),
             'adapters' => Event::query()->where('pc_id', $pc->id)->where('type', 'net_adapter')->latest('occurred_at')
                 ->limit(30)->get(['occurred_at', 'data'])->map(fn ($e) => [
-                    'at' => $e->occurred_at->format('H:i:s'),
+                    'at' => LabTime::fmt($e->occurred_at, $tz),
                     'change' => $e->data['change'] ?? '',
                     'name' => $e->data['name'] ?? '',
                     'description' => $e->data['description'] ?? '',
@@ -141,7 +143,7 @@ class InspectorQueries
                 ]),
             'listening_ports' => $ofTypes(['listening_port'], 100)
                 ->map(fn ($e) => [
-                    'at' => $e->occurred_at->format('H:i:s'),
+                    'at' => LabTime::fmt($e->occurred_at, $tz),
                     'port' => $e->data['port'] ?? 0,
                     'address' => $e->data['address'] ?? '',
                     'process' => $e->data['process'] ?? '',
@@ -151,7 +153,7 @@ class InspectorQueries
                 ]),
             'devices' => $ofTypes(['device'], 100)
                 ->map(fn ($e) => [
-                    'at' => $e->occurred_at->format('H:i:s'),
+                    'at' => LabTime::fmt($e->occurred_at, $tz),
                     'action' => $e->data['action'] ?? '',
                     'class' => $e->data['class'] ?? '',
                     'vendor' => $e->data['vendor'] ?? '',
@@ -161,14 +163,14 @@ class InspectorQueries
                 ]),
             'network' => $netEvents->map(fn ($n) => [
                 'host' => $n->host, 'path' => $n->path, 'layer' => $n->layer, 'action' => $n->action,
-                'category' => $n->category, 'occurred_at' => $n->occurred_at?->format('H:i:s'),
+                'category' => $n->category, 'occurred_at' => LabTime::fmt($n->occurred_at, $tz),
             ]),
             'pastes' => PasteEvent::query()->where('pc_id', $pc->id)->where('occurred_at', '>=', $since)->latest('occurred_at')
                 ->limit(100)->get(['is_copy', 'chars', 'lines', 'looks_like_code', 'source_app', 'target_app', 'occurred_at'])
                 ->map(fn ($p) => [
                     'is_copy' => $p->is_copy, 'chars' => $p->chars, 'lines' => $p->lines,
                     'looks_like_code' => $p->looks_like_code, 'source_app' => $p->source_app,
-                    'target_app' => $p->target_app, 'occurred_at' => $p->occurred_at?->format('H:i:s'),
+                    'target_app' => $p->target_app, 'occurred_at' => LabTime::fmt($p->occurred_at, $tz),
                 ]),
             'keyrate' => ['labels' => $perMinute->keys()->values(), 'series' => $perMinute->values()],
             'evidence' => ! $withEvidence ? [] : EvidenceCapture::query()->with('capturer:id,name')->where('pc_id', $pc->id)
@@ -184,6 +186,8 @@ class InspectorQueries
      */
     private function trafficByHost(Pc $pc, $since)
     {
+        $tz = LabTime::zone();
+
         return NetEvent::query()->where('pc_id', $pc->id)->where('occurred_at', '>=', $since)
             ->selectRaw('host, action, category, COUNT(*) AS n, MAX(occurred_at) AS last_at, MIN(occurred_at) AS first_at')
             ->groupBy('host', 'action', 'category')->orderByDesc('last_at')->limit(200)->get()
@@ -193,8 +197,8 @@ class InspectorQueries
                 'category' => $r->category,
                 'ai' => $r->action === 'observed' || in_array($r->category, ['ai', 'ide', 'search_ai'], true),
                 'count' => (int) $r->n,
-                'at' => Carbon::parse($r->last_at)->format('H:i:s'),
-                'first_at' => Carbon::parse($r->first_at)->format('H:i:s'),
+                'at' => LabTime::fmt(Carbon::parse($r->last_at), $tz),
+                'first_at' => LabTime::fmt(Carbon::parse($r->first_at), $tz),
             ])->values();
     }
 
@@ -205,6 +209,7 @@ class InspectorQueries
      */
     private function browserTabs(Pc $pc, $since)
     {
+        $tz = LabTime::zone();
         $browsers = array_map('strtolower', (array) (Setting::get('signatures.web', [])['browsers'] ?? []));
         $norm = function (string $app): string {
             $b = strtolower(basename(str_replace('\\', '/', $app)));
@@ -220,8 +225,8 @@ class InspectorQueries
             ->filter(fn ($e) => ! $browsers || in_array($norm((string) ($e->data['app'] ?? '')), $browsers, true))
             ->groupBy(fn ($e) => ($e->data['app'] ?? '')."\n".($e->data['title'] ?? ''))
             ->map(fn ($g) => [
-                'at' => $g->first()->occurred_at->format('H:i:s'),
-                'first_at' => $g->last()->occurred_at->format('H:i:s'),
+                'at' => LabTime::fmt($g->first()->occurred_at, $tz),
+                'first_at' => LabTime::fmt($g->last()->occurred_at, $tz),
                 'count' => $g->count(),
                 'active' => $g->first()->id === $latestId,
                 'app' => $g->first()->data['app'] ?? '',
