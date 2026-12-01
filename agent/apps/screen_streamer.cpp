@@ -24,13 +24,118 @@
 namespace xg {
 namespace {
 
-std::shared_ptr<ScreenCapture> platform_capture() {
+// Defers creating and initializing the underlying capture backend until initialize() (on_view_start)
+// and releases it in stop() (on_view_stop). On Windows this keeps D3D11/DXGI closed while idle and
+// retries DXGI on each new view instead of permanently downgrading to GDI after lock-screen startup (BUG-24).
+class LazyCapture final : public ScreenCapture {
+public:
+    using MakeInitialized = std::function<std::shared_ptr<ScreenCapture>()>;
+
+    explicit LazyCapture(MakeInitialized make_initialized) : make_(std::move(make_initialized)) {}
+    ~LazyCapture() override { stop(); }
+
+    bool initialize() override {
+        stop();
+        auto next = make_ ? make_() : nullptr;
+        if (!next) return false;
+        std::lock_guard lk(mu_);
+        backend_ = std::move(next);
+        if (pending_monitor_ != 0) backend_->select_monitor(pending_monitor_);
+        return true;
+    }
+
+    bool start() override {
+        auto b = backend();
+        return b && b->start();
+    }
+
+    CaptureStatus capture(Frame& out) override {
+        auto b = backend();
+        return b ? b->capture(out) : CaptureStatus::Error;
+    }
+
+    void stop() override {
+        std::shared_ptr<ScreenCapture> old;
+        {
+            std::lock_guard lk(mu_);
+            old = std::move(backend_);
+        }
+        if (old) old->stop();
+    }
+
+    void request_full() override {
+        if (auto b = backend()) b->request_full();
+    }
+
+    bool wait_for_change(int timeout_ms) override {
+        auto b = backend();
+        return b && b->wait_for_change(timeout_ms);
+    }
+
+    void interrupt_wait() override {
+        if (auto b = backend()) b->interrupt_wait();
+    }
+
+    bool cursor_position(int& x, int& y) override {
+        auto b = backend();
+        return b && b->cursor_position(x, y);
+    }
+
+    std::vector<MonitorInfo> monitors() override {
+        auto b = backend();
+        return b ? b->monitors() : std::vector<MonitorInfo>{};
+    }
+
+    bool select_monitor(uint16_t id) override {
+        std::lock_guard lk(mu_);
+        pending_monitor_ = id;
+        return backend_ ? backend_->select_monitor(id) : false;
+    }
+
+    bool all_screens_view() const override {
+        auto b = backend();
+        return b && b->all_screens_view();
+    }
+
+private:
+    std::shared_ptr<ScreenCapture> backend() const {
+        std::lock_guard lk(mu_);
+        return backend_;
+    }
+
+    MakeInitialized make_;
+    mutable std::mutex mu_;
+    std::shared_ptr<ScreenCapture> backend_;
+    uint16_t pending_monitor_ = 0;
+};
+
+std::shared_ptr<ScreenCapture> make_platform_live_initialized() {
 #if defined(_WIN32)
     auto dxgi = std::make_shared<WinMultiOutputCapture>();  // every output, one at a time (screen Step 36)
     if (dxgi->initialize()) return dxgi;
-    return std::make_shared<WinGdiCapture>();
+    auto gdi = std::make_shared<WinGdiCapture>();
+    return gdi->initialize() ? gdi : nullptr;
 #else
-    return std::make_shared<X11Capture>();
+    auto x11 = std::make_shared<X11Capture>();
+    return x11->initialize() ? x11 : nullptr;
+#endif
+}
+
+std::shared_ptr<ScreenCapture> make_platform_evidence_initialized(bool live_active) {
+#if defined(_WIN32)
+    // Prefer GDI for one-shot evidence captures so we never open a competing DXGI duplication
+    // alongside an active live view (and static desktops capture immediately without wait timeout).
+    auto gdi = std::make_shared<WinGdiCapture>();
+    if (gdi->initialize()) return gdi;
+    if (!live_active) {
+        auto dxgi = std::make_shared<WinMultiOutputCapture>();
+        if (dxgi->initialize()) return dxgi;
+    }
+    return nullptr;
+#else
+    (void)live_active;
+    auto x11 = std::make_shared<X11Capture>();
+    return x11->initialize() ? x11 : nullptr;
 #endif
 }
 
@@ -67,6 +172,7 @@ std::shared_ptr<PrivacyFilter> make_filter(const WindowSource& src, const std::v
 
 struct ScreenStreamer::Impl {
     CaptureFactory factory;
+    CaptureFactory evidence_factory;
     mutable std::mutex mu;
     std::unique_ptr<AgentStateMachine> sm;
     uint32_t stream_id = 0;
@@ -80,11 +186,21 @@ struct ScreenStreamer::Impl {
     ScreenEncoding encoding;
     double cpu_budget_pct = 8.0;
     std::shared_ptr<FrameOut> out;  // kept so a settings change can rebuild the state machine
-    void make_sm_locked(std::shared_ptr<ScreenCapture> capture) {
+    LazyCapture::MakeInitialized live_maker_locked() const {
+        if (factory) {
+            return [f = factory]() -> std::shared_ptr<ScreenCapture> {
+                auto cap = f();
+                return (cap && cap->initialize()) ? cap : nullptr;
+            };
+        }
+        return make_platform_live_initialized;
+    }
+    void make_sm_locked() {
         EncoderConfig cfg{};
         cfg.codec = encoding.webp ? Codec::Webp : Codec::Jpeg;
         cfg.quality_text = std::clamp(encoding.quality, 10, 100);
         cfg.webp_method = std::clamp(encoding.webp_method, 0, 6);
+        auto capture = std::make_shared<LazyCapture>(live_maker_locked());
         // Called on the capture thread; the IPC client serialises writes with the helper's other messages.
         sm = std::make_unique<AgentStateMachine>(std::move(capture), cfg, [o = out](const std::vector<uint8_t>& d) {
             (*o)(std::string_view(reinterpret_cast<const char*>(d.data()), d.size()));
@@ -108,8 +224,10 @@ struct ScreenStreamer::Impl {
     }
 };
 
-ScreenStreamer::ScreenStreamer(CaptureFactory factory) : impl_(std::make_unique<Impl>()) {
-    impl_->factory = factory ? std::move(factory) : CaptureFactory(platform_capture);
+ScreenStreamer::ScreenStreamer(CaptureFactory factory, CaptureFactory evidence_factory)
+    : impl_(std::make_unique<Impl>()) {
+    impl_->factory = std::move(factory);
+    impl_->evidence_factory = std::move(evidence_factory);
 }
 
 ScreenStreamer::~ScreenStreamer() { stop(); }
@@ -131,8 +249,7 @@ void ScreenStreamer::set_encoding(const ScreenEncoding& enc) {
     if (impl_->encoding == enc) return;
     impl_->encoding = enc;
     if (impl_->sm && !impl_->sm->is_thread_running()) {  // armed, not capturing: rebuild now
-        auto capture = impl_->factory();
-        if (capture) impl_->make_sm_locked(std::move(capture));
+        impl_->make_sm_locked();
     }
 }
 
@@ -158,10 +275,8 @@ bool ScreenStreamer::start(uint32_t stream_id, FrameOut out, std::function<void(
     if (impl_->sm && impl_->stream_id == stream_id) return true;
     impl_->stop_capture_locked();
     impl_->sm.reset();
-    auto capture = impl_->factory();
-    if (!capture) return false;
     impl_->out = std::make_shared<FrameOut>(std::move(out));
-    impl_->make_sm_locked(std::move(capture));
+    impl_->make_sm_locked();
     impl_->stream_id = stream_id;
     impl_->on_viewing_changed = std::move(on_viewing_changed);
     return true;
@@ -196,7 +311,7 @@ void ScreenStreamer::on_gateway_message(std::string_view msg) {
                 impl_->sm->on_view_stop();
                 impl_->sm->on_view_start(impl_->stream_id, impl_->mode);
             }
-            impl_->set_viewing(true);
+            impl_->set_viewing(impl_->sm->is_thread_running());
         }
     }
     impl_->sm->on_incoming_message(bytes, msg.size());
@@ -222,10 +337,14 @@ EvidenceShot ScreenStreamer::evidence_shot(const EvidenceRequest& req) {
     const int quality = std::clamp(req.quality, 30, 95);
     const size_t max_bytes = std::clamp<size_t>(req.max_bytes, 64 * 1024, 4 * 1024 * 1024);
     CaptureFactory factory;
+    CaptureFactory evidence_factory;
+    bool live_active = false;
     std::shared_ptr<PrivacyFilter> filter;
     {
         std::lock_guard lk(impl_->mu);  // copies only: the capture below runs without the streamer lock
         factory = impl_->factory;
+        evidence_factory = impl_->evidence_factory;
+        live_active = impl_->sm && impl_->sm->is_thread_running();
         filter = make_filter(impl_->window_source, impl_->mask_rules);
     }
     auto ms = [] {
@@ -233,8 +352,17 @@ EvidenceShot ScreenStreamer::evidence_shot(const EvidenceRequest& req) {
                                          std::chrono::steady_clock::now().time_since_epoch()).count());
     };
     if (filter->check_masked(ms())) return {Kind::masked, {}, {}};
-    auto cap = factory ? factory() : nullptr;
-    if (!cap || !cap->initialize() || !cap->start()) return {Kind::failed, {}, "capture_unavailable"};
+    std::shared_ptr<ScreenCapture> cap;
+    if (evidence_factory) {
+        auto c = evidence_factory();
+        if (c && c->initialize()) cap = std::move(c);
+    } else if (factory) {
+        auto c = factory();
+        if (c && c->initialize()) cap = std::move(c);
+    } else {
+        cap = make_platform_evidence_initialized(live_active);
+    }
+    if (!cap || !cap->start()) return {Kind::failed, {}, "capture_unavailable"};
     if (cap->all_screens_view()) cap->select_monitor(kAllScreens);  // the whole desktop, every monitor
     cap->request_full();
     Frame f;

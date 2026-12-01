@@ -59,7 +59,7 @@ public:
     /// Makes the capture backend; empty = the platform default (DXGI/GDI on Windows, X11 on Linux).
     using CaptureFactory = std::function<std::shared_ptr<ScreenCapture>()>;
 
-    explicit ScreenStreamer(CaptureFactory factory = {});
+    explicit ScreenStreamer(CaptureFactory factory = {}, CaptureFactory evidence_factory = {});
     ~ScreenStreamer();
 
     ScreenStreamer(const ScreenStreamer&) = delete;

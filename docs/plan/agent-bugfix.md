@@ -125,7 +125,7 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
     `PusherClient` WebSocket, and never hold `io_mu_` across a 10 s blocking read.
   - Fix `WebSocketClient::raw_wait_readable()` so it never polls a closed/recycled socket handle concurrently with
     `send_loop` closing it. Add unit tests.
-- [ ] 24. **BUG-24 (DPI + helper capture)** `agent/packaging/windows/xephyguard-helper.rc` + `agent/apps/screen_streamer.cpp`
+- [x] 24. **BUG-24 (DPI + helper capture)** `agent/packaging/windows/xephyguard-helper.rc` + `agent/apps/screen_streamer.cpp`
   + `agent/apps/helper_main.cpp`:
   - Add Per-Monitor-V2 DPI awareness (`SetProcessDpiAwarenessContext` / manifest) to `xephyguard-helper.exe` so GDI
     capture isn't cropped and DXGI cursor coordinates match on 125%/150% displays.

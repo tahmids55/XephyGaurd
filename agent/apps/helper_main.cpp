@@ -138,6 +138,19 @@ bool linux_screen_ready() {
 int helper_main() {
     log::init("", log::Level::info, true);
 #ifdef _WIN32
+    // Enable Per-Monitor-V2 DPI awareness before any GDI/DXGI/window call so screen capture
+    // is never DPI-cropped and cursor coordinates match DXGI physical pixels (BUG-24).
+    if (HMODULE u32 = GetModuleHandleW(L"user32.dll")) {
+        using SetDpiCtxFn = BOOL(WINAPI*)(HANDLE);
+        auto set_dpi_ctx = reinterpret_cast<SetDpiCtxFn>(
+            GetProcAddress(u32, "SetProcessDpiAwarenessContext"));
+        // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 == ((DPI_AWARENESS_CONTEXT)-4)
+        if (!set_dpi_ctx ||
+            (!set_dpi_ctx(reinterpret_cast<HANDLE>(static_cast<intptr_t>(-4))) &&
+             GetLastError() != ERROR_ACCESS_DENIED)) {
+            SetProcessDPIAware();
+        }
+    }
     // Single instance per Windows login session (Local\ is session-scoped) so an agent restart
     // never leaves duplicate helpers fighting over hooks, tray icon, or DXGI (BUG-04).
     HANDLE inst_mutex = CreateMutexW(nullptr, FALSE, L"Local\\XephyGuardHelper");
@@ -412,6 +425,65 @@ int helper_main() {
         if (!st.mask_known) return std::nullopt;
         return ScreenWindow{st.mask_app, st.mask_title};
     });
+    // Single joinable worker for F123 evidence screenshots so capture/downscale/JPEG never stalls
+    // helper_main's IPC, tray UI, or keystroke ring draining (BUG-24).
+    struct EvidenceWorker {
+        std::function<void(const EvidenceRequest&)> fn;
+        std::mutex mu;
+        std::condition_variable cv;
+        bool stop = false;
+        bool busy = false;
+        std::optional<EvidenceRequest> pending;
+        std::thread th;
+
+        explicit EvidenceWorker(std::function<void(const EvidenceRequest&)> run) : fn(std::move(run)) {
+            th = std::thread([this] { loop(); });
+        }
+        ~EvidenceWorker() {
+            {
+                std::lock_guard lk(mu);
+                stop = true;
+            }
+            cv.notify_one();
+            if (th.joinable()) th.join();
+        }
+        bool enqueue(const EvidenceRequest& req) {
+            {
+                std::lock_guard lk(mu);
+                if (stop || busy || pending.has_value()) return false;
+                pending = req;
+            }
+            cv.notify_one();
+            return true;
+        }
+
+    private:
+        void loop() {
+            while (true) {
+                EvidenceRequest req;
+                {
+                    std::unique_lock lk(mu);
+                    cv.wait(lk, [&] { return stop || pending.has_value(); });
+                    if (stop) return;
+                    req = *pending;
+                    pending.reset();
+                    busy = true;
+                }
+                fn(req);
+                {
+                    std::lock_guard lk(mu);
+                    busy = false;
+                }
+            }
+        }
+    };
+    EvidenceWorker evidence_worker([&screen_streamer, pplat, &send](const EvidenceRequest& req) {
+        const EvidenceShot shot = screen_streamer.evidence_shot(req);
+        if (shot.kind == EvidenceShot::Kind::jpeg && ipc::send_evidence_jpeg(*pplat->ipc, shot.jpeg)) return;
+        if (shot.kind == EvidenceShot::Kind::masked) send({{"t", "evidence_masked"}});
+        else send({{"t", "evidence_failed"},
+                   {"reason", shot.kind == EvidenceShot::Kind::jpeg ? "send_failed" : shot.reason}});
+    });
     // The helper only captures and encodes: frames go to the service over IPC and the service alone talks to
     // the gateway with its mTLS cert (DECISIONS #24). The helper never sees a gateway credential and never
     // reads agent.toml (I-AGENT-2). Settings come only from the service.
@@ -571,11 +643,9 @@ int helper_main() {
                 req.quality = static_cast<int>(std::clamp<int64_t>(int_field("quality", req.quality), 1, 100));
                 req.max_bytes = static_cast<size_t>(std::clamp<int64_t>(
                     int_field("max_bytes", static_cast<int64_t>(req.max_bytes)), 1, static_cast<int64_t>(ipc::kMaxEvidenceJpeg)));
-                const EvidenceShot shot = screen_streamer.evidence_shot(req);
-                if (shot.kind == EvidenceShot::Kind::jpeg && ipc::send_evidence_jpeg(*plat->ipc, shot.jpeg)) continue;
-                if (shot.kind == EvidenceShot::Kind::masked) send({{"t", "evidence_masked"}});
-                else send({{"t", "evidence_failed"},
-                           {"reason", shot.kind == EvidenceShot::Kind::jpeg ? "send_failed" : shot.reason}});
+                if (!evidence_worker.enqueue(req)) {
+                    send({{"t", "evidence_failed"}, {"reason", "busy"}});
+                }
             } else if (t == "paste_probe") {
                 handle_paste_chord(false);
             }
