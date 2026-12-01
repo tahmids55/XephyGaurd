@@ -5,7 +5,7 @@ templates**, a student PC reaches **only** the CCC and the domains in those temp
 A template is a named set of allowed domains (e.g. "Python documentation"). Instructor request 2026-12-01.
 
 Status: **planned**, DECISIONS #40 **approved by the owner 2026-12-01** (with the open-decision answers and the
-contract below). Steps 1-7 (tables, seed templates, seed import, admin pages, profile picker, state-document fields, proxy parsing, Unbound views, proxy host check) are done; DNS and the proxy enforce an allowlist, nftables does not yet (Step 8: a PC that bypasses the proxy in proxy_only mode is not stopped unless the session network lock is on). Before allowlist mode the only network path was the blocklist:
+contract below). Steps 1-8 (tables, seed templates, seed import, admin pages, profile picker, state-document fields, proxy parsing, Unbound views, proxy host check, gateway set and proxy_only lock) are done; DNS, the proxy and the egress rules enforce an allowlist; Steps 9 (UI, notice, ETHICS, refusal logging) and 10 (red team, live run) are open. Before allowlist mode the only network path was the blocklist:
 `data/blocklists/*.txt` → `blocklist_entries` → `NetworkPolicyWriter` (state document) → `proxy/xg_netpolicy`
 (Unbound, nftables, mitmproxy).
 
@@ -24,10 +24,12 @@ contract below). Steps 1-7 (tables, seed templates, seed import, admin pages, pr
 5. **Templates list their own CDNs.** No shared "common CDN" template in v1: each template names the asset hosts its
    sites need, and prefers a site's own asset host over a general CDN (`data/allowlists/README.md`).
 
-Not decided yet (later steps ask): whether refused hosts of allowlist PCs are logged as "blocked website attempts"
-(ETHICS.md row 22 already allows host names in Test and blocking Practice, but an allowlist refuses far more hosts,
-incl. OS background traffic; the notice text must say so), and what an allowlist PC does about OS services (time sync,
-updates, captive-portal checks), which are refused unless a template lists them.
+Decided 2026-12-01 (owner, with Step 8): refused hosts of allowlist PCs are logged as option (c) of the Step 7 note
+(`blocked` events, category `allowlist`, with the host, deduplicated per PC and host, only in a session), built in
+Step 9 together with ETHICS.md (row 22 already allows host names in Test and blocking Practice, but an allowlist refuses
+far more hosts, incl. OS background traffic) and a notice text that says so; until then no event is shipped.
+Not decided yet (later steps ask): what an allowlist PC does about OS services (time sync, updates, captive-portal
+checks), which are refused unless a template lists them.
 
 ## State-document contract (server → proxy/xg_netpolicy, used from Step 4)
 Three new fields in the state document `NetworkPolicyWriter` writes. All existing fields keep their meaning.
@@ -204,11 +206,47 @@ Three new fields in the state document `NetworkPolicyWriter` writes. All existin
   `proxy-stats.json` / the heartbeat; (c) `blocked` events with category `allowlist` and the host, deduplicated per
   PC and host like `allowed`, only in a session, with a notice text that says the refused hosts include background
   traffic of the PC; (d) as (c) but only hosts typed in a browser (Host / CONNECT from a browser user agent), which
-  is a heuristic.
-- [ ] 8 proxy: nftables (gateway) and the session network lock (proxy_only, DECISIONS #23): allowlist PCs get strict
+  is a heuristic. **Answered 2026-12-01 (owner): (c), built in Step 9** with ETHICS.md and the notice text; (a) until
+  then.
+- [x] 8 proxy: nftables (gateway) and the session network lock (proxy_only, DECISIONS #23): allowlist PCs get strict
   egress (only the CCC and the proxy path; QUIC, DoT, IP literals dropped).
-- [ ] 9 server + docs: session page and lab map show "allowlist: <templates>"; student notice names the allowed sites;
-  ETHICS.md (refused-host logging, open question above), THREAT_MODEL.md, FEATURES F135 status.
+  Done 2026-12-01. **Gateway:** `proxy/nftables/xephyguard.nft` declares `allowlist_clients` and drops its forwarded
+  traffic both ways before the established accept, exactly like `test_clients` (a test checks that every
+  `@test_clients` rule has an `@allowlist_clients` twin and that no rule exempts the set); DNS DNAT to the CCC and the
+  80/443 redirect apply to it as to every non-isolated PC, so QUIC, DoT and other ports go nowhere and an IP literal
+  on 80/443 reaches only the proxy, which refuses it (Step 7). `generate.py`: allowlist PCs go into
+  `allowlist_clients`, not `test_clients` (`NFT_SET_OF` removed). **Existing CCCs:** install.sh renders the ruleset
+  once and `xephyguard-ccc update` used to leave it alone, so a CCC installed before Step 8 has a table without the
+  set, and flushing it would fail the whole `sets.nft` (checked: nft 1.0.9 says "No such file or directory"). So
+  with `--apply` in gateway mode the watcher reads the live table (`live_sets`) before writing `sets.nft`: without
+  the set, allowlist PCs go into `test_clients` (the Step 5-7 layout, same rules) with a log warning naming the fix;
+  with it, into `allowlist_clients`. `xephyguard-ccc update` now re-renders the ruleset from `.env` (as install.sh),
+  runs `nft -c`, installs and loads it only when it changed, and loads `sets.nft` / `resolver-sets.nft` again at
+  once (the reload empties every set); netpolicy's resync then sees the new table, rewrites `sets.nft` for it and
+  flushes every restricted PC's flows. `doctor` reports a table without the set. `allowlist_clients` lines are
+  written only while an allowlist PC exists or the live set still has members (an ended session's PCs are removed),
+  so a lab without an allowlist PC gets a byte-identical `sets.nft` (test with the full expected text, with no live
+  table, an empty set and no set). `desired_sets` / `sets_out_of_sync` use the same live table, so the resync
+  compares like with like. **Conntrack:** the watcher tracks `{ip: group}` for test / isolated / allowlist and flushes
+  a PC that is new there or whose group changed (Test → allowlist, also on an old table where the nft set stays the
+  same; also isolated ↔ test, which only adds a flush); `restricted_ips` counts allowlist PCs in both layouts.
+  **proxy_only (owner-approved server change):** the lock is the agent's (`xephyguard_lock` nft table on Linux,
+  firewall rule on Windows; `strict` drops every public destination except the CCC host, LAN stays reachable) and
+  the server picks its level (`PolicyService::resolve`, from the session, default `observe`, `off` possible). Now an
+  allowlist PC in a session gets `strict` whatever the session chose; no agent change. `Profile::picksAllowlist()`
+  (Test / Practice profile with at least one template) is the one test `NetworkPolicyWriter`, `PolicyService` and
+  `proxyPac` use; the PAC has no `DIRECT` fallback for an allowlist PC in a session, also in Practice. Only allowlist
+  PCs get a new policy version. Tests: `proxy/tests/test_allowlist_nft.py`, Step 5's nft assertion moved to the own
+  set, `test_config_check.py` (`nft -c` of ruleset + generated sets with an allowlist PC; its ruleset helper now fills
+  the ports install.sh fixes, so the existing check works too), `AllowlistNetworkLockTest`. Verified: `nft -c -f`
+  with nftables 1.0.9 in WSL inside `unshare -rn` (no root, no Docker); PHP feature tests run on Windows (PHP 8.3).
+  **Not verified:** a real gateway (rules, update reload, conntrack flush), the agent's `strict` lock on a lab PC in
+  an allowlist session; `xephyguard-ccc` only `bash -n` (no shellcheck here). **Left for Steps 9-10:** the sessions
+  page still shows the session's own lock for allowlist PCs; refusal logging (c); `strict` drops only public
+  destinations and depends on a running agent.
+- [ ] 9 server + docs: session page and lab map show "allowlist: <templates>" (and that its PCs are `strict` in
+  proxy_only); student notice names the allowed sites; refusal logging (c) (proxy event, server ingest, report row);
+  ETHICS.md, THREAT_MODEL.md, FEATURES F135 status.
 - [ ] 10 eval: red-team cases (other domain, IP literal, DoH / DoT, QUIC, CDN host of an allowed site, blocklisted
   subdomain of an allowed domain) and a live run on a lab PC per template; record the refused hosts each template
   still needs.

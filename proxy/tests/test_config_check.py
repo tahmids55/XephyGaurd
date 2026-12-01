@@ -29,8 +29,10 @@ def _generated(state_dict, tmp_path):
 
 def _ruleset(state_dict):
     text = (ROOT / "proxy/nftables/xephyguard.nft").read_text()
+    # install.sh renders the ports as fixed values; conftest's state_dict has none
+    ports = {"proxy_port": 8080, "agent_port": 8443}
     for ph, key in PLACEHOLDERS.items():
-        text = text.replace(f"@{ph}@", str(state_dict.get(key, "")))
+        text = text.replace(f"@{ph}@", str(state_dict.get(key, ports.get(key, ""))))
     return text
 
 
@@ -57,6 +59,21 @@ def test_nft_accepts_ruleset_with_generated_sets(state_dict, tmp_path):
     out = _generated(state_dict, tmp_path)
     combined = tmp_path / "xephyguard-with-sets.nft"
     combined.write_text(_ruleset(state_dict) + "\n" + (out / "sets.nft").read_text() + (out / "resolver-sets.nft").read_text())
+    code, msg = _run_checker(["nft", "-c", "-f", str(combined)])
+    assert code == 0, msg
+
+
+@pytest.mark.skipif(not shutil.which("nft"), reason="nft not installed (CI deploy-config checks the ruleset alone)")
+def test_nft_accepts_ruleset_with_allowlist_set(state_dict, tmp_path):
+    """Allowlist Step 8: sets.nft fills allowlist_clients, which the ruleset declares."""
+    state_dict["groups"]["allowlist"] = ["192.168.10.50", "192.168.10.51"]
+    state_dict["allowlists"] = {"p7": ["docs.python.org"]}
+    state_dict["allowlist_clients"] = {"p7": ["192.168.10.50", "192.168.10.51"]}
+    out = _generated(state_dict, tmp_path)
+    sets = (out / "sets.nft").read_text()
+    assert "add element inet xephyguard allowlist_clients { 192.168.10.50, 192.168.10.51 }" in sets
+    combined = tmp_path / "xephyguard-with-allowlist.nft"
+    combined.write_text(_ruleset(state_dict) + "\n" + sets + (out / "resolver-sets.nft").read_text())
     code, msg = _run_checker(["nft", "-c", "-f", str(combined)])
     assert code == 0, msg
 

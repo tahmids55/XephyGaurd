@@ -77,7 +77,8 @@ admin set it on the Settings page (`Setting` `screen.cpu_budget_pct`, integer 1.
 `policy.network_lock` (`off` | `observe` | `strict`, default `off`, DECISIONS #23) is applied only when
 `proxy_mode` is `proxy_only` and the mode is not `always_on`. `observe` drops QUIC (UDP 443) to public
 addresses; `strict` drops every public destination except the CCC. If the local rules disappear the agent
-re-applies them and reports `tamper/network_lock_removed`.
+re-applies them and reports `tamper/network_lock_removed`. A PC whose effective profile picks allowlist
+templates (F135) always gets `strict` in a session, whatever the session chose (allowlist Step 8).
 
 ### `POST /api/agent/v1/events`
 ```json

@@ -150,8 +150,11 @@ class PolicyService
                 ? 'https://'.Setting::get('ccc_ip').'/proxy.pac'  // lab CA: a LAN host cannot swap the PAC (F97)
                 : null,
             // Session egress lock on the PC; only meaningful without a gateway, so gateway policies are unchanged.
+            // An allowlist PC (F135 Step 8) is always `strict` (only the CCC, where the proxy runs), whatever the
+            // session chose: without it a PC that ignores the PAC would bypass the allowlist.
             'network_lock' => ($proxyOnly && $session && $mode !== 'always_on')
-                ? (in_array($session->network_lock, LabSession::NETWORK_LOCKS, true) ? $session->network_lock : 'observe')
+                ? ($profile->picksAllowlist() ? 'strict'
+                    : (in_array($session->network_lock, LabSession::NETWORK_LOCKS, true) ? $session->network_lock : 'observe'))
                 : null,
             // The proxy's interception CA the PC must trust; the PEM comes in the response's `interception_ca` (S-75).
             'interception_ca_sha256' => app(CertificateAuthority::class)->interceptionFingerprint(),

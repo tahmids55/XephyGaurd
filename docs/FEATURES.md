@@ -387,7 +387,8 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 ### F29. Profiles
 - **What:** list of profiles; admin creates, edits and deletes them (mode, collectors, intervals,
   actions, title capture, proxy options, notice text). Test and Practice profiles can pick allowlist templates
-  (`network.allowlist.templates`, F135; written to the network state document, not enforced yet, not sent to agents).
+  (`network.allowlist.templates`, F135; written to the network state document and enforced by the CCC; agents get
+  only the resulting `network_lock: strict` in proxy_only mode, not the slugs).
 - **Trigger:** `GET /profiles` (+ `.html`, instructor and up); `POST /profiles/{profile?}`,
   `DELETE /profiles/{profile}` (admin).
 - **Code:** `S/Http/Controllers/Web/ProfileController.php`, `S/Models/Profile.php`, `PolicyService`.
@@ -774,8 +775,7 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 - **Proxy (Step 5):** `xg_netpolicy.state` reads the fields: precedence exempt, isolated, allowlist, test, block_ai;
   `State.allowlist_for(ip)` gives the allowed domains (empty = CCC only); anything missing or broken for an allowlist
   PC fails closed to CCC only (warning in `skipped`), bad entries inside a list are skipped; a document without the
-  fields reads as before. Until Step 8 nft treats an allowlist PC like a Test PC (`test_clients`, no forwarded
-  egress).
+  fields reads as before.
 - **DNS (Step 6):** Unbound gives each distinct allowed set its own view `xg_allow_<12 hex of SHA-256 of the set>`
   (never the opaque key): `"."` REFUSED, each allowed domain and its subdomains resolved normally, NXDOMAIN for DoH
   (`always_block`) and for blocked domains inside or above an allowed one (the blocklist wins: `google.com` allowed,
@@ -792,26 +792,39 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
   reaches the allowed host or nothing; a non-TLS connection to a bare IP is refused. Refusals by the allowlist ship
   **no event** (whether to log them is still open). A live connection the new policy refuses is closed. Other PCs
   decide exactly as before.
+- **Egress (Step 8):** gateway: allowlist PCs are in their own nft set `allowlist_clients` (not `test_clients`)
+  with Test's egress: DNS DNAT to the CCC, TCP 80/443 to the proxy, nothing forwarded (QUIC, DoT, other ports and
+  IP literals on other ports go nowhere; an IP literal on 80/443 is refused by the proxy). Their flows are flushed
+  from conntrack when they join and when a PC moves between test / isolated / allowlist. A table installed before
+  Step 8 has no such set: netpolicy reads the live table and keeps them in `test_clients` (same rules, log warning)
+  until `xephyguard-ccc update` reloads the ruleset (`doctor` reports it). A lab without an allowlist PC gets a
+  byte-identical `sets.nft`. proxy_only: the agent policy carries `network_lock: strict` for an allowlist PC in a
+  session, whatever the session chose (public destinations except the CCC dropped on the PC, LAN stays reachable),
+  and the PAC has no `DIRECT` fallback for it, also in Practice (`Profile::picksAllowlist`, the test
+  `NetworkPolicyWriter` uses).
 - **Code:** `S/Services/AllowlistService.php` (normalize: IPs and paths refused with a reason; seed import; staff
   create / rename / add / import / toggle / remove), `S/Http/Controllers/Web/AllowlistController.php`,
   `resources/views/allowlists/`, `S/Models/AllowlistTemplate.php`,
   `S/Models/AllowlistEntry.php`, migration `2026_12_01_000400_create_allowlist_tables.php`; imported by
   `Bootstrap::run`. Profile pick: `ProfileController::saveProfile`, `Profile::allowlistTemplates()`,
   `resources/views/profiles/index.blade.php`. State document: `NetworkPolicyWriter::allowlists()`. Proxy:
-  `proxy/xg_netpolicy/state.py` (`allowlist_for`, `_allowlist_*`), `generate.py` (`NFT_SET_OF`, `allowlist_views`),
+  `proxy/xg_netpolicy/state.py` (`allowlist_for`, `_allowlist_*`), `generate.py` (`allowlist_views`,
+  `has_allowlist_set`, `restricted_groups`), `proxy/nftables/xephyguard.nft` (`allowlist_clients`),
+  `ccc-deploy/bin/xephyguard-ccc` (`nft_update`), `Profile::picksAllowlist`, `PolicyService::resolve`
+  (`network_lock`), `PublicController::proxyPac`,
   `proxy_logic.py` (`RESTRICTED`, `allowlist_refusal`, `decide_connect`, `allowlist_upstream`), addon hooks
   `http_connect` / `request` (`hooks_http.py`) and `server_connect` (`hooks_tls.py`).
-- **Status:** planned. Steps 1-7 of 10 done: tables, seed templates, seed import (`AllowlistTest`), the admin
+- **Status:** planned. Steps 1-8 of 10 done: tables, seed templates, seed import (`AllowlistTest`), the admin
   pages (`AllowlistUiTest`), the profile picker with template delete (`ProfileAllowlistTest`), the state-document
   fields (`AllowlistNetStateTest`), the proxy parsing (`proxy/tests/test_allowlist_state.py`), the Unbound views
   (`proxy/tests/test_allowlist_unbound.py`, also run against a real Unbound 1.19.2 in WSL) and the proxy check
-  (`proxy/tests/test_allowlist_proxy.py`, also run through a real mitmproxy 12.3.1 in regular mode on Windows);
-  pages rendered in tests, not looked at in a browser; never run on a gateway (transparent mode untested outside
-  unit tests). **DNS and the proxy enforce an allowlist; nftables does not yet** (Step 8): in gateway mode an
-  allowlist PC is in `test_clients` (no forwarded egress, so QUIC and DoT already go nowhere), in proxy_only mode
-  nothing stops a PC that ignores the PAC unless the session network lock (DECISIONS #23) is on, and the PAC gives
-  a Practice-mode allowlist PC a `DIRECT` fallback. Shared-CDN domain fronting (an allowed SNI, another site's
-  Host inside TLS) is not visible without decryption (Step 10). The profile field is not sent to agents.
+  (`proxy/tests/test_allowlist_proxy.py`, also run through a real mitmproxy 12.3.1 in regular mode on Windows)
+  and the egress (`proxy/tests/test_allowlist_nft.py`, `nft -c` of ruleset + sets with nftables 1.0.9 in WSL;
+  `AllowlistNetworkLockTest`); pages rendered in tests, not looked at in a browser; never run on a gateway
+  (transparent mode and the nft rules untested outside unit tests and `nft -c`), the agent's `strict` lock not
+  run on a lab PC for an allowlist session. Refusals by the allowlist ship no event yet (owner 2026-12-01:
+  `blocked` events with category `allowlist`, built in Step 9 with ETHICS.md and the notice). Shared-CDN domain fronting (an allowed SNI, another site's
+  Host inside TLS) is not visible without decryption (Step 10). The template slugs are not sent to agents (only `network_lock: strict`).
 - **Test:** 1. `php artisan test --filter=Allowlist`. 2. As admin open Plan → Allowlists, open "Python documentation",
   add `peps.python.org`, then try `10.0.0.1`: refused with the reason; the audit log shows `allowlist.add`.
   3. Profiles → "Test: AI blocked": tick "Python documentation", save; the audit log's `profile.save` row lists
@@ -857,7 +870,7 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
   is refused, `nslookup dns.google <ccc-ip>` is NXDOMAIN.
 
 ### F66. nftables gateway rules
-- **What:** forwards lab traffic, redirects HTTP(S) to the proxy, blocks DoH/DoT IPs and QUIC, gives Test-mode PCs no forwarded egress (allowlist PCs, F135, are put into `test_clients` too until allowlist Step 8), and drops VPN/tunnel ports (`vpn_ports` in `data/network/proxy.yaml`) for block_ai PCs only.
+- **What:** forwards lab traffic, redirects HTTP(S) to the proxy, blocks DoH/DoT IPs and QUIC, gives Test-mode PCs and allowlist PCs (F135, own set `allowlist_clients` with the same rules since allowlist Step 8; a table from before falls back to `test_clients`, `xephyguard-ccc update` reloads it) no forwarded egress, and drops VPN/tunnel ports (`vpn_ports` in `data/network/proxy.yaml`) for block_ai PCs only.
   In `forward`, before the established accept, so an earlier tunnel stops too (`forward_drops_vpn_ports_for_block_ai_before_established`); `exempt_clients` is filled but no rule reads it. VPNs on 443/80 are not covered.
 - **Code:** `proxy/nftables/xephyguard.nft`, `xg_netpolicy` (`apply_skips_nft_in_proxy_only_or_without_table`).
 - **Status:** partly working (ruleset syntax checked in CI; never run on a real gateway).
@@ -909,8 +922,9 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
   or foreign-host URL (`trusted_pac_url`).
 - **Status:** working (`proxy_pac_reflects_network_mode_and_policy_carries_pac_url`,
   `proxy_pac_has_no_direct_fallback_for_pcs_in_a_test_session`, `proxy_pac_is_refused_over_plain_http_and_linked_as_https`,
-  `agent pushes proxy_pac_url to helper in proxy_only mode`). Since S-52 plain HTTP gets 404 (nginx :80 redirects to
-  :443); a PC in a Test session or isolated gets no `DIRECT` fallback; other PCs keep `; DIRECT`.
+  `agent pushes proxy_pac_url to helper in proxy_only mode`, `AllowlistNetworkLockTest`). Since S-52 plain HTTP gets
+  404 (nginx :80 redirects to :443); a PC in a Test session, an allowlist PC in a session (F135, also Practice) or an
+  isolated PC gets no `DIRECT` fallback; other PCs keep `; DIRECT`.
 - **Test:** 1. `curl --cacert ca.crt https://<ccc>/proxy.pac`. 2. `curl http://<ccc>/proxy.pac` → 301 to HTTPS.
 
 ---
@@ -1784,7 +1798,7 @@ agent IPC); reads `DISPLAY`, `XDG_SESSION_TYPE`, `DBUS_SESSION_BUS_ADDRESS`, `NO
   `google_udm14`.
 - Other: `work_dirs`, `notice_text`, `session_id`, `signatures_version`, screen config.
 - Not sent to agents (CCC network layers only): `network.allowlist.templates` (F135, allowlist template slugs;
-  Test and Practice profiles only).
+  Test and Practice profiles only); a profile that picks one makes `network_lock` `strict` (proxy_only, in a session).
 
 ### CCC settings (`settings` table, edited on `/settings`)
 `lab_name`, `network_mode`, `ccc_ip`, `retention_days_raw`, `retention_days_reports`, `notice_text`,

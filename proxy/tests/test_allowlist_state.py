@@ -238,18 +238,18 @@ def test_generate_without_allowlist_keeps_every_file(tmp_path, server_doc):
     assert "allowlist" not in (out / "proxy.json").read_text()
 
 
-def test_generate_puts_allowlist_pcs_into_test_clients_and_an_unbound_view(tmp_path, allow_doc):
+def test_generate_puts_allowlist_pcs_into_their_nft_set_and_an_unbound_view(tmp_path, allow_doc):
     allow_doc["groups"]["test"] = ["192.168.10.24"]
     out = _generate(tmp_path, allow_doc)
     nft = (out / "sets.nft").read_text()
-    # the installed table has no allowlist_clients set: flushing it would fail the whole sets.nft
-    assert "allowlist_clients" not in nft
-    assert "add element inet xephyguard test_clients { 192.168.10.21, 192.168.10.23, 192.168.10.24 }" in nft
+    # own set since Step 8 (test_allowlist_nft.py also covers a table without it)
+    assert "add element inet xephyguard allowlist_clients { 192.168.10.21, 192.168.10.23 }" in nft
+    assert "add element inet xephyguard test_clients { 192.168.10.24 }" in nft
     s = State.load(out.parent / "state.json")
     assert generate.restricted_ips(s) == {"192.168.10.21", "192.168.10.23", "192.168.10.24"}   # conntrack flush
-    assert [str(n) for n in generate.desired_sets(s)["test_clients"]] == [
-        "192.168.10.21/32", "192.168.10.23/32", "192.168.10.24/32"]   # compared with live_sets (I-PROXY-5)
-    assert "allowlist_clients" not in generate.desired_sets(s)
+    want = generate.desired_sets(s)   # compared with live_sets (I-PROXY-5)
+    assert [str(n) for n in want["allowlist_clients"]] == ["192.168.10.21/32", "192.168.10.23/32"]
+    assert [str(n) for n in want["test_clients"]] == ["192.168.10.24/32"]
     # Unbound: one view per allowed set since Step 6 (test_allowlist_unbound.py); the interim
     # xg_allowlist view is gone, and the set's view refuses every name it does not allow
     unbound = (out / "unbound-xephyguard.conf").read_text()

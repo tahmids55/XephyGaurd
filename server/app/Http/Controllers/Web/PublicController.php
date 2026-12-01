@@ -156,10 +156,13 @@ class PublicController extends Controller
             $js = "function FindProxyForURL(url, host) {\n  return \"DIRECT\";\n}\n";
         } else {
             $safeHost = addcslashes($host, '\\"');
-            // A PC in a Test session (or isolated) gets no DIRECT fallback: if the proxy is unreachable its
-            // browser fails closed instead of going straight to the Internet (plan alternative F97).
+            // A PC in a Test session, an allowlist PC (F135, also in Practice) or an isolated PC gets no DIRECT
+            // fallback: if the proxy is unreachable its browser fails closed instead of going straight to the
+            // Internet (plan alternative F97).
             $pc = Pc::query()->whereNull('retired_at')->where('ip', $request->ip())->first();
-            $strict = $pc && ($pc->isolated || app(PolicyService::class)->effective($pc)['profile']->mode === 'test');
+            $eff = $pc && ! $pc->isolated ? app(PolicyService::class)->effective($pc) : null;
+            $strict = $pc && ($pc->isolated || $eff['profile']->mode === 'test'
+                || ($eff['session'] && $eff['profile']->picksAllowlist()));
             $fallback = $strict ? '' : '; DIRECT';
             $js = <<<JS
 function FindProxyForURL(url, host) {

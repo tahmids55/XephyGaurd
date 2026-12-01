@@ -38,4 +38,15 @@ class Profile extends Model
 
         return is_array($t) ? array_values(array_filter($t, 'is_string')) : [];
     }
+
+    /**
+     * Whether a PC running this profile in a session is an allowlist PC (F135): a Test or Practice profile
+     * that picks at least one template, whatever the templates hold (an empty or deleted one fails closed
+     * to the CCC only). The one test NetworkPolicyWriter (state document), PolicyService (network lock)
+     * and the PAC use; Always-on never restricts, even with picks stored by hand.
+     */
+    public function picksAllowlist(): bool
+    {
+        return in_array($this->mode, self::ALLOWLIST_MODES, true) && $this->allowlistTemplates() !== [];
+    }
 }

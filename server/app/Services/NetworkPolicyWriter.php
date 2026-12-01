@@ -50,7 +50,7 @@ class NetworkPolicyWriter
             $sessionClients[] = $pc->ip;
             // F135: a Test / Practice profile (also a per-PC override) that picks templates puts the PC in the
             // allowlist group, never in test / block_ai; checked before `exempt`, since an allowlist restricts
-            if (in_array($profile->mode, Profile::ALLOWLIST_MODES, true) && $profile->allowlistTemplates() !== []) {
+            if ($profile->picksAllowlist()) {
                 $allowPcs[$pc->id] = [$pc->ip, $profile, $cats];
                 if ($cats) {
                     $allowBlocks = true;                                  // blocks like a test / block_ai PC
