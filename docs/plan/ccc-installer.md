@@ -153,7 +153,12 @@ New Go dependency `golang.org/x/sys` (approved with #41). Linux keeps Piston.
       account test, Windows 10 test, and `docs/EVALUATION.md` entry.
 
 ### Phase 6: backup, import, docs (Sonnet; Opus for 6.1-6.2)
-- [ ] 6.1 server: `xephyguard:backup` / `restore` (DB dump, CA, `.env`); tests.
+- [x] 6.1 server: `xephyguard:backup` / `restore` (DB dump, CA, `.env`); tests.
+      Done 2026-12-02: `NativeBackup`, `BackupCommand` (`xephyguard:backup`), and `RestoreCommand` (`xephyguard:restore`)
+      write/restore a 0600 zip (`manifest.json`, `db.sql` / `db.sqlite`, `.env`, `ca/`, optional `mitmproxy/`), passing
+      DB password via `MYSQL_PWD` env only (never argv), verifying `-- Dump completed`, rejecting Zip Slip / symlinks /
+      disallowed entries / SQLite paths outside data dir, and requiring `--force` before overwriting; `pint --test` and
+      493/495 server tests pass (2 skipped, 0 failed); not yet run against live MySQL.
 - [ ] 6.2 server: import a Docker `xephyguard-ccc backup` archive (check its format first); tests.
 - [ ] 6.3 uninstall: deb remove keeps data, purge deletes; NSIS asks before deleting data; NSIS removes the firewall
       group `XephyGuard Server` and the lab CA from LocalMachine\Root (firstrun.ps1 adds both).
