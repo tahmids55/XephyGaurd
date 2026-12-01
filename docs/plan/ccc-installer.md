@@ -103,6 +103,27 @@ Gateway mode is not offered (code stays, untouched). The Docker `install.sh` pat
       `-trimpath`) into `screen/`; uninstall removes it; test.sh; rebuild the .exe. Built 0.1.2 .exe + .deb; the Linux
       binary answers /screen-gw/health; Windows not run.
 
+### Phase 5R: native code runner (Opus; owner 2026-12-02, DECISIONS #41)
+Spike (owner, not in the repo): 21/21 tests passed; Windows Defender scans each new .exe for about 2.8 s (so the wall
+clock starts after launch); the Windows job CPU limit is imprecise (so the runner polls job CPU time every 50 ms).
+New Go dependency `golang.org/x/sys` (approved with #41). Linux keeps Piston.
+- [ ] R.1 [ASK folder] runner service (Go, like `xephyguard-screen/`): Piston-compatible `POST /api/v2/execute` on
+      127.0.0.1:2000; LPAC AppContainer with `registryRead` only, registered profile, one container SID per slot;
+      job object (memory, processes, UI); CPU limit by polling every 50 ms; detached processes, no child processes;
+      wall clock from launch; output caps as F132; Go tests; Windows code behind build tags.
+- [ ] R.2 ccc-deploy/native + server: WinSW template `xephyguard-runner` (11 services), per-slot folders with ACLs
+      for that slot's container SID only, service account ACLs as #42 (`WinswServiceManager`); tests.
+- [ ] R.3 [ASK] installers: `build-exe.sh` toolchain pins in `pins.env` (MinGW-w64 gcc / g++ static, Python
+      embeddable, Temurin JDK; SHA-256 after checking the publisher's proof, as 5.1), build the runner as G.2;
+      uninstall removes it; test.sh; rebuild the .exe.
+- [ ] R.4 server: config for the native runner (URL, language versions) and an `xephyguard:doctor` check (runner
+      answers, C / C++ / Python / Java present); tests.
+- [ ] R.5 server: CRLF normalization in grading (`OutputMatch` already maps CRLF to LF in output; cover every
+      compared value with `\r\n` runner output); tests.
+- [ ] R.6 [ASK] Windows: runner under its virtual service account (profiles, slot ACLs, limits) and a Windows 10
+      test (C, C++, Python, Java; time / memory limit; no network). Fixes as follow-up commits; result in
+      docs/EVALUATION.md.
+
 ### Phase 6: backup, import, docs (Sonnet; Opus for 6.1-6.2)
 - [ ] 6.1 server: `xephyguard:backup` / `restore` (DB dump, CA, `.env`); tests.
 - [ ] 6.2 server: import a Docker `xephyguard-ccc backup` archive (check its format first); tests.

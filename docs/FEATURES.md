@@ -43,7 +43,7 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 18. [Background jobs](#18-background-jobs) — F107–F111
 19. [Packaging and deployment tools](#19-packaging-and-deployment-tools) — F112–F118, F124
 20. [Evaluation tools](#20-evaluation-tools) — F119–F122
-21. [LMS exams](#21-lms-exams) — F128–F134
+21. [LMS exams](#21-lms-exams) — F128–F134, F136
 - [Environment variables](#environment-variables)
 - [Config options](#config-options)
 - [Third-party integrations](#third-party-integrations)
@@ -1771,6 +1771,21 @@ MySQL, against a real Piston container or in a real lab exam.
 - **Status:** working in tests (`LmsGradingTest`, 13); pages not yet opened in a browser.
 - **Test:** 1. Submit a code exam with one passing and one failing test case. 2. Results shows the points of the
   passing case. 3. Override with 5 and a comment: the CSV has 5 as the final score.
+
+### F136. Native Windows code runner (planned) ⚠SEC
+- **What:** the code runner for the native Windows CCC (F124), so F132 Run and F134 grading work without Docker:
+  service `xephyguard-runner` on `127.0.0.1:2000` with Piston's `POST /api/v2/execute`. Each job runs in an LPAC
+  AppContainer (capability `registryRead` only, registered profile, one container SID per slot) inside a job object
+  (memory, processes, UI); the runner enforces CPU time by polling the job every 50 ms; processes start detached and
+  cannot create child processes; the wall clock starts after launch. Languages from bundled toolchains: C / C++
+  (MinGW-w64 gcc / g++, static), Python (embeddable), Java (Temurin JDK). Grading normalizes CRLF. Linux keeps
+  Piston (Docker install). DECISIONS #41, THREAT_MODEL #54.
+- **Code:** none in the repo yet; plan `docs/plan/ccc-installer.md` Phase 5R.
+- **Status:** planned. A spike outside the repo passed 21/21 tests; Windows Defender scans each new .exe for about
+  2.8 s; the Windows job CPU limit is imprecise (hence the 50 ms poll). Not built, never run as a service.
+- **Test:** (after Phase 5R) 1. On the native Windows CCC, in a code exam run C, C++, Python and Java programs that
+  print their input `hi`: output `hi`. 2. Run `while True: pass`: a time-limit status after about 3 s. 3. A program
+  that opens a socket to 127.0.0.1:3306 or reads the data folder's `.env` fails.
 
 ---
 
