@@ -175,6 +175,7 @@ private:
     uint64_t suppressed_hits_ = 0;
     bool input_running_ = false;
     bool files_running_ = false;
+    std::vector<std::string> watched_homes_;
     uint32_t paste_chords_ = 0;
     std::set<std::string> probed_ports_;
     std::string last_ext_hash_;

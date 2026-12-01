@@ -83,7 +83,7 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
 - [x] 14. **BUG-16** `agent/platform/windows/helper_win.cpp` + `agent/apps/helper_main.cpp`: guard `g_last_win_app` /
   `g_last_win_title` with a mutex; replace detached paste-probe threads with one joinable worker thread (and avoid
   double-sleeping 50 ms + 20 ms).
-- [ ] 15. **BUG-17** `agent/platform/windows/file_watcher_win.cpp` + `agent/core/src/agent.cpp`: after `CancelIoEx`,
+- [x] 15. **BUG-17** `agent/platform/windows/file_watcher_win.cpp` + `agent/core/src/agent.cpp`: after `CancelIoEx`,
   always wait with `GetOverlappedResult(dir, &ov, &n, TRUE)` before freeing stack `buf`/`ov`; keep a running
   `total_bytes` counter; canonicalize & dedupe watched dirs; cap the initial recursive walk and skip junctions. In
   `agent.cpp`, call `restart_watchers()` when the set of logged-in users changes (not only at boot/policy change).

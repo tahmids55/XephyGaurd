@@ -879,3 +879,53 @@ TEST_CASE("AI browser extensions are blocked by policy only during a Test (F80)"
     h.agent->apply_policy(Policy::default_for(Mode::practice));
     CHECK(sys->blocked_extensions.empty());
 }
+
+TEST_CASE("Agent restarts file watchers when logged-in user sessions change (BUG-17)") {
+    const fs::path dir = fs::temp_directory_path() / ("xga-fw-" + random_hex(4));
+    fs::create_directories(dir);
+    {
+        ServicePlatform plat;
+        plat.processes = std::make_unique<test::FakeProcesses>();
+        plat.network = std::make_unique<test::FakeNetwork>();
+        plat.isolator = std::make_unique<test::FakeIsolator>();
+        plat.extensions = std::make_unique<test::FakeExtensions>();
+        auto files = std::make_unique<test::FakeFiles>();
+        auto* files_ptr = files.get();
+        plat.files = std::move(files);
+        auto sys = std::make_unique<test::FakeSystem>();
+        auto* sys_ptr = sys.get();
+        sys_ptr->sess.clear();  // 0 users at service boot
+        plat.system = std::move(sys);
+        plat.ipc = std::make_unique<test::FakeIpc>();
+
+        Config cfg = Config::defaults();
+        cfg.data_dir = dir.string();
+        Agent a(cfg, (dir / "agent.toml").string(), plat);
+        auto p = Policy::default_for(Mode::test);
+        p.collect.files = true;
+        p.work_dirs = {"~/Lab"};
+        a.apply_policy(p);
+
+        // No user logged in yet: check_helpers does not restart watchers redundantly.
+        a.check_helpers();
+        CHECK(files_ptr->watch_calls == 0);
+
+        // Student logs in: check_helpers detects changed homes and starts watching ~/Lab.
+        sys_ptr->sess = {{"bob", "/home/bob", 1001, ":0", "x11", true}};
+        a.check_helpers();
+        REQUIRE(files_ptr->watch_calls == 1);
+        CHECK(files_ptr->last_dirs == std::vector<std::string>{"/home/bob/Lab"});
+
+        // Unchanged sessions: no redundant restart.
+        a.check_helpers();
+        CHECK(files_ptr->watch_calls == 1);
+
+        // Student logs out: old watcher stopped, watched dirs emptied.
+        sys_ptr->sess.clear();
+        a.check_helpers();
+        CHECK(files_ptr->stop_calls == 1);
+        CHECK(files_ptr->watch_calls == 2);
+        CHECK(files_ptr->last_dirs.empty());
+    }
+    fs::remove_all(dir);
+}

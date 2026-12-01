@@ -6,6 +6,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -393,6 +395,78 @@ TEST_CASE("Windows WindowMonitor and probe_clipboard operate concurrently withou
     stop.store(true);
     prober.join();
     win_mon->stop();
+}
+
+TEST_CASE("Windows FileWatcher deduplicates dirs, tracks running total_bytes, and cancels overlapped IO safely (BUG-17)",
+          "[bug17]") {
+    namespace fs = std::filesystem;
+    const fs::path root = fs::temp_directory_path() / ("xg-fw-test-" + random_hex(6));
+    fs::create_directories(root);
+    // Pre-existing file so initial walk seeds total_bytes = 10.
+    {
+        std::ofstream f(root / "seed.txt", std::ios::binary);
+        f << "0123456789";
+    }
+
+    std::string fwd_slash = root.string();
+    std::replace(fwd_slash.begin(), fwd_slash.end(), '\\', '/');
+    std::string lower_path = to_lower(root.string());
+
+    std::mutex mu;
+    std::vector<FileActivity> events;
+    auto fw = win::make_file_watcher();
+    // Pass 3 equivalent spellings of the same folder; must deduplicate to 1 watcher thread.
+    REQUIRE(fw->watch({root.string(), fwd_slash, lower_path}, [&](const FileActivity& a) {
+        std::lock_guard lk(mu);
+        events.push_back(a);
+    }));
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+
+    // Create a 5-byte file: expect total_bytes == 15 and no duplicate thread doubling events.
+    const fs::path added = root / "work.cpp";
+    {
+        std::ofstream f(added, std::ios::binary);
+        f << "hello";
+    }
+    for (int i = 0; i < 40; ++i) {
+        {
+            std::lock_guard lk(mu);
+            if (!events.empty() && events.back().total_bytes == 15) break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    {
+        std::lock_guard lk(mu);
+        REQUIRE_FALSE(events.empty());
+        CHECK(events.back().total_bytes == 15);
+        int created_count = 0;
+        for (const auto& e : events)
+            if (e.action == "created" && e.file_ext == "cpp") ++created_count;
+        CHECK(created_count == 1);
+    }
+
+    // Delete the file: running total_bytes returns to 10.
+    fs::remove(added);
+    for (int i = 0; i < 40; ++i) {
+        {
+            std::lock_guard lk(mu);
+            if (!events.empty() && events.back().action == "deleted") break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    {
+        std::lock_guard lk(mu);
+        CHECK(events.back().action == "deleted");
+        CHECK(events.back().total_bytes == 10);
+    }
+
+    // Repeated stop/watch cycles exercise CancelIoEx + GetOverlappedResult(..., TRUE) cleanup.
+    for (int i = 0; i < 5; ++i) {
+        fw->stop();
+        REQUIRE(fw->watch({root.string()}, [](const FileActivity&) {}));
+    }
+    fw->stop();
+    fs::remove_all(root);
 }
 
 #endif

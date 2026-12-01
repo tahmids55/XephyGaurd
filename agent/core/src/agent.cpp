@@ -1016,6 +1016,11 @@ void Agent::notify_student(const std::string& title, const std::string& body, bo
 void Agent::check_helpers() {
     if (!plat_.system) return;
     const auto sessions = plat_.system->sessions();
+    std::vector<std::string> homes;
+    for (const auto& s : sessions)
+        if (!s.home.empty() && std::find(homes.begin(), homes.end(), s.home) == homes.end()) homes.push_back(s.home);
+    std::sort(homes.begin(), homes.end());
+    if (homes != watched_homes_) restart_watchers();
     std::vector<uint32_t> connected;
     for (const auto& [id, p] : helpers_) connected.push_back(p.uid);
     if (plat_.helper_launcher) plat_.helper_launcher->ensure_helpers(sessions, connected);
@@ -1098,11 +1103,14 @@ void Agent::apply_network_lock(bool force) {
 // ------------------------------------------------------------------------------- watchers, misc
 void Agent::restart_watchers() {
     const Policy& p = policy_;
+    auto homes = user_homes();
+    std::sort(homes.begin(), homes.end());
+    watched_homes_ = homes;
     if (plat_.files) {
         if (files_running_) { plat_.files->stop(); files_running_ = false; }
         if (p.collect.files && !p.work_dirs.empty()) {
             std::vector<std::string> dirs;
-            for (const auto& h : user_homes())
+            for (const auto& h : homes)
                 for (const auto& d : p.work_dirs) dirs.push_back(expand_path(d, h));
             files_running_ =
                 plat_.files->watch(dirs, [this](const FileActivity& a) { post(msg::FileEvent{a}); });
