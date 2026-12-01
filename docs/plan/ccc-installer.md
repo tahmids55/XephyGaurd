@@ -122,9 +122,15 @@ New Go dependency `golang.org/x/sys` (approved with #41). Linux keeps Piston.
       Modify ACLs for each slot's derived AppContainer SID (`S-1-15-2-...`) only, toolchain RX ACLs for the 8 slot
       SIDs when present, `NT SERVICE\xephyguard-runner` ACLs as #42; `pint --test` and 486/488 server tests pass
       (2 skipped, 0 failed); `installers/windows-ccc/` service lists deferred to R.3; not yet run against real WinSW/icacls.
-- [ ] R.3 [ASK] installers: `build-exe.sh` toolchain pins in `pins.env` (MinGW-w64 gcc / g++ static, Python
+- [x] R.3 [ASK] installers: `build-exe.sh` toolchain pins in `pins.env` (MinGW-w64 gcc / g++ static, Python
       embeddable, Temurin JDK; SHA-256 after checking the publisher's proof, as 5.1), build the runner as G.2;
       uninstall removes it; test.sh; rebuild the .exe.
+      Done 2026-12-02 (owner approved pins): pinned WinLibs MinGW-w64 16.2.0 UCRT (.zip, `.zip.sha256` proof) and
+      Temurin JDK 21.0.13.1+2 (.zip, Adoptium API + `.zip.sha256.txt` proof), reused GPG-verified Python 3.13.17
+      embeddable for clean `runner/python/`, built `runner/xephyguard-runner.exe` (`GO_VERSION=1.27.4`), updated
+      service lists (`firstrun.ps1`, `xephyguard-server.nsi`, working-tree `xephyguard-control.ps1`) to 11 services
+      and uninstaller `RMDir /r "$INSTDIR\runner"`. `bash -n`, PowerShell parse check, and `windows-ccc/test.sh` pass
+      in WSL; installer `.exe` not rebuilt on this PC (no `makensis`/`php8.3`/`unzip`/`go` in WSL).
 - [ ] R.4 server: config for the native runner (URL, language versions) and an `xephyguard:doctor` check (runner
       answers, C / C++ / Python / Java present); tests.
 - [ ] R.5 server: CRLF normalization in grading (`OutputMatch` already maps CRLF to LF in output; cover every

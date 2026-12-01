@@ -8,7 +8,7 @@ CACHE=${XG_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/xephyguard-exe}
 fail=0
 # shellcheck source=pins.env
 . "$HERE/pins.env"
-for n in PHP NGINX MYSQL PYTHON WINSW VCREDIST; do
+for n in PHP NGINX MYSQL PYTHON WINSW VCREDIST MINGW JDK; do
     file=${n}_FILE url=${n}_URL sha=${n}_SHA256
     [[ ${!url} == https://*/"${!file}" ]] || { echo "FAIL: $n URL is not https or does not end in ${!file}"; fail=1; }
     [[ ${!sha} =~ ^[0-9a-f]{64}$ ]] || { echo "FAIL: $n SHA-256 is not 64 hex digits"; fail=1; }
@@ -93,10 +93,11 @@ done
 [ "$(grep -c '^  !insertmacro ForEachService "stop"' "$HERE/xephyguard-server.nsi")" = 1 ] &&
     [ "$(grep -c '^  !insertmacro StopServicesAndWait' "$HERE/xephyguard-server.nsi")" = 2 ] ||
     { echo "FAIL: stop the services with StopServicesAndWait (install and uninstall), not a bare sc.exe stop"; fail=1; }
-# The Go pin for the screen gateway matches go.mod and the Docker builder image.
+# The Go pin for the screen gateway and code runner matches both go.mod files and the Docker builder image.
 gomod=$(sed -n 's/^go //p' "$HERE/../../xephyguard-screen/gateway/go.mod")
+runner_go=$(sed -n 's/^go //p' "$HERE/../../runner/go.mod")
 docker_go=$(sed -n 's/^FROM golang:\([0-9.]*\)-.*/\1/p' "$HERE/../../ccc-deploy/docker/screen-gateway.Dockerfile")
-[ "$GO_VERSION" = "$gomod" ] && [ "$GO_VERSION" = "$docker_go" ] ||
-    { echo "FAIL: GO_VERSION=$GO_VERSION, go.mod $gomod, Dockerfile $docker_go"; fail=1; }
+[ "$GO_VERSION" = "$gomod" ] && [ "$GO_VERSION" = "$runner_go" ] && [ "$GO_VERSION" = "$docker_go" ] ||
+    { echo "FAIL: GO_VERSION=$GO_VERSION, gateway go.mod $gomod, runner go.mod $runner_go, Dockerfile $docker_go"; fail=1; }
 [ "$fail" = 0 ] && echo "windows-ccc tests passed"
 exit "$fail"

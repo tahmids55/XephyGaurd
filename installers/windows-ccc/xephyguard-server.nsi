@@ -83,6 +83,8 @@ Page custom LabPage LabPageLeave
   Pop $R9
   nsExec::ExecToLog 'sc.exe ${ACTION} xephyguard-screen'
   Pop $R9
+  nsExec::ExecToLog 'sc.exe ${ACTION} xephyguard-runner'
+  Pop $R9
   nsExec::ExecToLog 'sc.exe ${ACTION} xephyguard-mysql'
   Pop $R9
 !macroend
@@ -324,6 +326,7 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\winsw"
   RMDir /r "$INSTDIR\redist"
   RMDir /r "$INSTDIR\screen"
+  RMDir /r "$INSTDIR\runner"
   Delete "$INSTDIR\firstrun.ps1"
   Delete "$INSTDIR\xephyguard-server.ps1"
   Delete "$INSTDIR\uninstall.exe"
