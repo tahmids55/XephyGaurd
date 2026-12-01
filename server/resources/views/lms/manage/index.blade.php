@@ -18,7 +18,7 @@
         <td class="num">{{ $exam->questions_count }}</td>
         <td class="num">{{ $exam->attempts_count }}</td>
         <td class="num">{{ $exam->submitted_count }}</td>
-        <td class="nw">@if ($exam->attempts_count > 0)<a class="btn btn-sm" href="{{ route('lms.exams.live', $exam) }}">Live</a>@endif</td>
+        <td class="nw">@if ($exam->attempts_count > 0)<a class="btn btn-sm" href="{{ route('lms.exams.live', $exam) }}">Live</a> <a class="btn btn-sm" href="{{ route('lms.exams.results', $exam) }}">Results</a>@endif</td>
       </tr>
       @empty
       <tr><td colspan="9" class="muted" style="padding:18px 16px">No exams yet. Create one below.</td></tr>

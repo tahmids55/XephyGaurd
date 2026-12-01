@@ -74,6 +74,17 @@ ticks, paste list with text and the part of the final code it came from, run his
 the student's XephyGuard alerts for the same lab session + PC. Teacher override score + comment.
 CSV export of scores.
 **Tests:** grading sums test-case points, override wins, export columns.
+**Done (for P7 docs):** owner decisions 2026-12-01: **every** test case counts (hidden only hides it from students);
+output matches after CRLF→LF, trailing spaces/tabs per line and trailing blank lines are ignored; a run must end
+`ok`. `GradeAttempt` job (queued on a code exam's submit and by "Grade again"; unique per attempt; 50 s slices that
+resume, skipping cases already graded for the same code + language; runner errors retried for 30 min, then
+`lms_attempts.grade_error`); a failed dispatch never fails the submit. New columns: `lms_runs.test_case_id`,
+`passed`, `status`; `lms_attempts.graded_at`, `grade_error`. Pages (assistant and up): `/lms/exams/{exam}/results`,
+`results.csv` (columns in `ResultsController::CSV_COLUMNS` + `q1..qN` + `pastes, flags, comment`; text cells
+starting with = + - @ get a leading '), `/lms/exams/{exam}/review/{attempt}` (every view audited:
+`lms.review.view`), `POST .../review/{attempt}/score` (`lms.score.override`, comment text not in the audit log),
+`POST /lms/exams/{exam}/grade`. Alerts on the review: same PC, in the exam's lab session, else between start and
+submit. Paste trace: pasted lines of 4+ non-space chars looked up among the final code's lines.
 
 ### P7: Docs + ethics
 `ETHICS.md`: separate LMS section (exam editor records every edit and pasted text, only inside the

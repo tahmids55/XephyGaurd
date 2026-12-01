@@ -19,12 +19,12 @@ class Run extends Model
 
     protected $table = 'lms_runs';
 
-    protected $fillable = ['attempt_id', 'question_id', 'language', 'code_hash', 'stdin', 'stdout', 'stderr', 'exit_code',
-        'time_ms', 'kind'];
+    protected $fillable = ['attempt_id', 'question_id', 'test_case_id', 'language', 'code_hash', 'stdin', 'stdout', 'stderr',
+        'exit_code', 'time_ms', 'status', 'kind', 'passed'];
 
     protected $attributes = ['kind' => 'student'];
 
-    protected $casts = ['exit_code' => 'integer', 'time_ms' => 'integer'];
+    protected $casts = ['exit_code' => 'integer', 'time_ms' => 'integer', 'passed' => 'boolean', 'test_case_id' => 'integer'];
 
     protected static function newFactory(): RunFactory
     {
@@ -41,5 +41,11 @@ class Run extends Model
     public function question(): BelongsTo
     {
         return $this->belongsTo(Question::class);
+    }
+
+    /** @return BelongsTo<CodeTestCase, $this> */
+    public function testCase(): BelongsTo
+    {
+        return $this->belongsTo(CodeTestCase::class, 'test_case_id');
     }
 }

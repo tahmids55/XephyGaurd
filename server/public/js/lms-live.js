@@ -101,6 +101,10 @@
       }
       tr.appendChild(flags);
       const actions = el('td', 'nw');
+      const review = el('a', 'btn btn-sm btn-quiet', 'Review');
+      review.href = root.dataset.reviewBase + encodeURIComponent(a.attempt_id);
+      actions.appendChild(review);
+      actions.appendChild(document.createTextNode(' '));
       if (!a.submitted) {
         actions.appendChild(a.locked ? actionButton('Unlock', 'unlock', a) : actionButton('Lock', 'lock', a));
         actions.appendChild(document.createTextNode(' '));

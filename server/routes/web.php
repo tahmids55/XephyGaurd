@@ -21,6 +21,7 @@ use App\Lms\Http\Controllers\ExamController;
 use App\Lms\Http\Controllers\LiveController;
 use App\Lms\Http\Controllers\OptionController;
 use App\Lms\Http\Controllers\QuestionController;
+use App\Lms\Http\Controllers\ResultsController;
 use App\Lms\Http\Controllers\StudentAuthController;
 use App\Lms\Http\Controllers\StudentBroadcastController;
 use App\Lms\Http\Controllers\StudentExamController;
@@ -129,6 +130,12 @@ Route::group([], function () {
                 Route::post('/exams/{exam}/lock', [LiveController::class, 'lock'])->name('exams.lock');
                 Route::post('/exams/{exam}/extend', [LiveController::class, 'extend'])->name('exams.extend');
                 Route::post('/exams/{exam}/force-submit', [LiveController::class, 'submit'])->name('exams.force_submit');
+                // evaluation and review (P6): results, CSV, one attempt's review, override, grade again
+                Route::get('/exams/{exam}/results', [ResultsController::class, 'index'])->name('exams.results');
+                Route::get('/exams/{exam}/results.csv', [ResultsController::class, 'csv'])->name('exams.results.csv');
+                Route::post('/exams/{exam}/grade', [ResultsController::class, 'regrade'])->name('exams.grade');
+                Route::get('/exams/{exam}/review/{attempt}', [ResultsController::class, 'show'])->whereNumber('attempt')->name('exams.review');
+                Route::post('/exams/{exam}/review/{attempt}/score', [ResultsController::class, 'override'])->whereNumber('attempt')->name('exams.score');
             });
         });
 

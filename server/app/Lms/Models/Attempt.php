@@ -21,12 +21,12 @@ class Attempt extends Model
     protected $table = 'lms_attempts';
 
     protected $fillable = ['exam_id', 'student_id', 'pc_id', 'started_at', 'deadline_at', 'submitted_at', 'locked',
-        'score', 'teacher_score', 'comment'];
+        'score', 'graded_at', 'grade_error', 'teacher_score', 'comment'];
 
     protected $attributes = ['locked' => false];
 
     protected $casts = ['started_at' => 'datetime', 'deadline_at' => 'datetime', 'submitted_at' => 'datetime',
-        'locked' => 'boolean', 'score' => 'float', 'teacher_score' => 'float'];
+        'graded_at' => 'datetime', 'locked' => 'boolean', 'score' => 'float', 'teacher_score' => 'float'];
 
     protected static function newFactory(): AttemptFactory
     {
@@ -56,6 +56,12 @@ class Attempt extends Model
     public function acceptsAnswers(): bool
     {
         return $this->submitted_at === null && ! $this->isOverdue();
+    }
+
+    /** The score that counts: the teacher's override when there is one, else the automatic one (P6). */
+    public function finalScore(): ?float
+    {
+        return $this->teacher_score ?? $this->score;
     }
 
     public function remainingSeconds(): int

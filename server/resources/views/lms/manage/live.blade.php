@@ -8,8 +8,9 @@
   data-lock-url="{{ route('lms.exams.lock', $exam, false) }}"
   data-extend-url="{{ route('lms.exams.extend', $exam, false) }}"
   data-submit-url="{{ route('lms.exams.force_submit', $exam, false) }}"
+  data-review-base="{{ url('/lms/exams/'.$exam->id.'/review') }}/"
   data-live-channel="lms.exam.{{ $exam->id }}"
-  data-tz="{{ $tz }}"><div class="optbar"><a class="btn btn-sm btn-quiet" href="{{ route('lms.exams.show', $exam) }}"><svg class="i i-sm" aria-hidden="true"><use href="#i-back"/></svg> Exam</a><span class="otitle">{{ $exam->title }}</span><span class="chip {{ ['draft' => 'plain', 'open' => 'ok', 'closed' => 'info'][$exam->status] ?? 'plain' }}">{{ ucfirst($exam->status) }}</span><span class="osub" data-live-summary></span></div><div class="canvas ">
+  data-tz="{{ $tz }}"><div class="optbar"><a class="btn btn-sm btn-quiet" href="{{ route('lms.exams.show', $exam) }}"><svg class="i i-sm" aria-hidden="true"><use href="#i-back"/></svg> Exam</a><span class="otitle">{{ $exam->title }}</span><span class="chip {{ ['draft' => 'plain', 'open' => 'ok', 'closed' => 'info'][$exam->status] ?? 'plain' }}">{{ ucfirst($exam->status) }}</span><span class="osub" data-live-summary></span><a class="btn btn-sm" style="margin-left:auto" href="{{ route('lms.exams.results', $exam) }}"><svg class="i i-sm" aria-hidden="true"><use href="#i-report"/></svg> Results</a></div><div class="canvas ">
   <section class="panel">
     <div class="panel-head" style="flex-wrap:wrap;gap:8px">
       <h2 class="h2" style="margin-right:auto">Students</h2>

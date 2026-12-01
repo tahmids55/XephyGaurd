@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Lms\Services;
 
 use App\Lms\Events\AttemptChanged;
+use App\Lms\Jobs\GradeAttempt;
 use App\Lms\Models\Attempt;
 use App\Services\Audit;
 use Illuminate\Support\Facades\DB;
@@ -12,7 +13,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * Closes an attempt and auto-grades its MCQ answers. A correct option earns the question's points, a wrong
  * one loses the exam's negative mark, no answer counts 0; the total never goes below 0. Code questions are
- * not graded here (their auto_score stays null); their last saved code is kept as final_code.
+ * not graded here: their last saved code is kept as final_code and GradeAttempt runs their test cases in the
+ * background (P6); until it finishes, graded_at stays null.
  */
 final class AttemptSubmitter
 {
@@ -51,6 +53,7 @@ final class AttemptSubmitter
             $locked->update([
                 'submitted_at' => $locked->isOverdue() ? $locked->deadline_at : now(),
                 'score' => max(0.0, round($total, 2)),
+                'graded_at' => $locked->exam->isCode() ? null : now(),
             ]);
             Audit::log('lms.submit', $locked, ['by' => $by, 'score' => $locked->score]);
             $submitted = true;
@@ -59,6 +62,9 @@ final class AttemptSubmitter
         });
         if ($submitted) {
             AttemptChanged::send($result);
+            if ($result->exam->isCode()) {
+                GradeAttempt::dispatchSafely($result->id);
+            }
         }
 
         return $result;
