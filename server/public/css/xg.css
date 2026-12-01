@@ -81,6 +81,7 @@ a:hover{text-decoration:underline;text-underline-offset:2px}
 button{font:inherit;color:inherit;cursor:pointer}
 code,pre,.mono{font-family:var(--f-mono);font-size:.92em}
 [x-cloak]{display:none!important}
+[hidden]{display:none!important}
 :focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 ::selection{background:var(--accent-soft)}
 ::-webkit-scrollbar{width:12px;height:12px}
