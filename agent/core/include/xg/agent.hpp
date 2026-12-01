@@ -79,6 +79,7 @@ public:
     std::shared_ptr<const UplinkView> view() const { return view_.get(); }
     void publish_view();
     void check_helpers();
+    uint64_t screen_source() const;
     void set_helper_grace_for_tests(int64_t ms) { helper_grace_ms_ = ms; }
     void set_helper_silent_for_tests(int64_t ms) { helper_silent_ms_ = ms; }
     /// IPC thread (thread-safe): accepts one evidence JPEG record, only from the helper the core asked
@@ -117,6 +118,8 @@ private:
     void wake_uplink() { uplink_->wake(); }
     /// The connection of the active session's helper that can take an evidence screenshot, or 0.
     uint64_t evidence_helper() const;
+    /// Aligns screen_relay_'s source with the currently active session's streaming-capable helper (BUG-24).
+    void reconcile_screen_source(const std::vector<UserSession>& sessions);
     void cancel_evidence(const char* why);
     /// Asks the active session's helper for one evidence screenshot, or returns why not (`disabled`, `busy`,
     /// `rate_limited`, `no_helper`). `local`: raised by our own rule hit (the upload waits for that event's ack).
@@ -222,8 +225,9 @@ private:
     std::map<std::string, int64_t> next_run_;
     // Steady-clock deadline of the CCC's process lease (Programs tab open): process_snapshot every 2 s until then.
     int64_t proc_lease_until_ = 0;
-    // Auto evidence (F123): helpers whose screen_caps say `evidence`, the one request in flight, the last request.
+    // Auto evidence (F123) and live streaming: helpers whose screen_caps advertise `evidence` / `ipc_stream`.
     std::set<uint64_t> evidence_helpers_;
+    std::set<uint64_t> stream_helpers_;
     struct PendingEvidence {
         std::string cmd_id, nonce;
         std::string label;  // for the log: "alert 7", or "rule <id>" on the local path (the CCC links it by nonce)

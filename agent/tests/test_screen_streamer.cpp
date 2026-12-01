@@ -467,3 +467,57 @@ TEST_CASE("evidence shot calls initialize() once and does not conflict with an a
     CHECK(s.is_capturing());
     s.stop();
 }
+
+TEST_CASE("AgentStateMachine reinitializes capture with backoff on CaptureStatus::Error (BUG-24)", "[screen]") {
+    struct FlakyCapture : FakeCapture {
+        std::atomic<int> inits{0};
+        std::atomic<int> stops{0};
+        std::atomic<int> captures{0};
+        std::atomic<bool> permanent_error{false};
+        FlakyCapture() : FakeCapture(320, 240) {}
+        bool initialize() override {
+            const int n = ++inits;
+            if (permanent_error.load()) return false;
+            // First reinit (n == 2) fails so we exercise exponential backoff (100 ms -> 200 ms), then n == 3 succeeds.
+            if (n == 2) return false;
+            return FakeCapture::initialize();
+        }
+        void stop() override {
+            ++stops;
+            FakeCapture::stop();
+        }
+        CaptureStatus capture(Frame& out) override {
+            ++captures;
+            if (permanent_error.load()) return CaptureStatus::Error;
+            // Fail until reinit #3 succeeds.
+            if (inits.load() < 3) return CaptureStatus::Error;
+            return FakeCapture::capture(out);
+        }
+    };
+
+    auto cap = std::make_shared<FlakyCapture>();
+    std::atomic<int> frames{0};
+    AgentStateMachine sm(cap, EncoderConfig{}, [&](const std::vector<uint8_t>&) { ++frames; });
+
+    const auto t0 = std::chrono::steady_clock::now();
+    REQUIRE(sm.on_view_start(55, "live"));
+    REQUIRE(Rig::eventually([&] { return frames.load() > 0; }));
+    const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now() - t0)
+                                .count();
+
+    CHECK(cap->inits.load() >= 3);      // initial + failed reinit + recovered reinit
+    CHECK(cap->stops.load() >= 2);
+    CHECK(elapsed_ms >= 250);           // 100 ms + 200 ms backoff (not a 33 Hz spin)
+    CHECK(cap->captures.load() < 15);   // backed off instead of spinning 33 times/sec
+
+    // Even under permanent CaptureStatus::Error (longer backoff), on_view_stop wakes immediately.
+    cap->permanent_error.store(true);
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    const auto stop_t0 = std::chrono::steady_clock::now();
+    REQUIRE(sm.on_view_stop());
+    const auto stop_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now() - stop_t0)
+                             .count();
+    CHECK(stop_ms < 500);
+}

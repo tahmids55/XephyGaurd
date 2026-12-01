@@ -1086,3 +1086,72 @@ TEST_CASE("resolve_windows_helper_path prefers sibling of self_exe even in custo
 
     fs::remove_all(base);
 }
+
+TEST_CASE("Agent::check_helpers reconciles screen_relay source on Fast User Switching and RDP reconnect (BUG-24)") {
+    const fs::path dir = fs::temp_directory_path() / ("xga-fsu-" + random_hex(4));
+    fs::create_directories(dir);
+    {
+        ServicePlatform plat;
+        plat.processes = std::make_unique<test::FakeProcesses>();
+        plat.network = std::make_unique<test::FakeNetwork>();
+        plat.isolator = std::make_unique<test::FakeIsolator>();
+        plat.extensions = std::make_unique<test::FakeExtensions>();
+        auto sys = std::make_unique<test::FakeSystem>();
+        auto* sys_ptr = sys.get();
+        plat.system = std::move(sys);
+        plat.ipc = std::make_unique<test::FakeIpc>();
+
+        Config cfg = Config::defaults();
+        cfg.data_dir = dir.string();
+        cfg.screen_enabled = true;
+        Agent a(cfg, (dir / "agent.toml").string(), plat);
+
+        const IIpcServer::Peer alice{10, 1000, 101, "alice"};
+        const IIpcServer::Peer bob{20, 1001, 202, "bob"};
+
+        // Both Alice (active) and Bob (inactive) are logged in with streaming-capable helpers.
+        sys_ptr->sess = {
+            {"alice", "/home/alice", 1000, "console", "console", true},
+            {"bob", "/home/bob", 1001, "rdp", "rdp", false},
+        };
+        a.post(msg::HelperConn{alice, true});
+        a.post(msg::HelperConn{bob, true});
+        a.drain();
+        a.on_helper_message(alice, R"({"t":"screen_caps","ipc_stream":true,"evidence":true})");
+        a.on_helper_message(bob, R"({"t":"screen_caps","ipc_stream":true,"evidence":true})");
+        CHECK(a.screen_source() == 10);
+
+        // Fast User Switching to Bob: neither helper reconnects, check_helpers() reconciles source to Bob.
+        sys_ptr->sess = {
+            {"alice", "/home/alice", 1000, "console", "console", false},
+            {"bob", "/home/bob", 1001, "rdp", "rdp", true},
+        };
+        a.check_helpers();
+        CHECK(a.screen_source() == 20);
+
+        // RDP disconnect (no active session): relay source clears to 0 so inactive desktop is not streamed.
+        sys_ptr->sess = {
+            {"alice", "/home/alice", 1000, "console", "console", false},
+            {"bob", "/home/bob", 1001, "rdp", "rdp", false},
+        };
+        a.check_helpers();
+        CHECK(a.screen_source() == 0);
+
+        // RDP reconnect back to Alice: check_helpers() restores Alice's already-connected helper as source.
+        sys_ptr->sess = {
+            {"alice", "/home/alice", 1000, "console", "console", true},
+            {"bob", "/home/bob", 1001, "rdp", "rdp", false},
+        };
+        a.check_helpers();
+        CHECK(a.screen_source() == 10);
+
+        // Switching to a user whose helper is not connected yet clears source to 0.
+        sys_ptr->sess = {
+            {"alice", "/home/alice", 1000, "console", "console", false},
+            {"carol", "/home/carol", 1002, "console", "console", true},
+        };
+        a.check_helpers();
+        CHECK(a.screen_source() == 0);
+    }
+    fs::remove_all(dir);
+}

@@ -753,6 +753,7 @@ void Agent::on_helper_conn(const IIpcServer::Peer& peer, bool connected) {
         helper_last_msg_.erase(peer.conn_id);
         peer_budget_.erase(peer.conn_id);
         evidence_helpers_.erase(peer.conn_id);
+        stream_helpers_.erase(peer.conn_id);
         if (evidence_pending_ && evidence_pending_->conn == peer.conn_id) cancel_evidence("helper disconnected");
         if (screen_relay_->source() == peer.conn_id) screen_relay_->set_source(0);
     }
@@ -867,17 +868,13 @@ void Agent::on_helper_message(const IIpcServer::Peer& peer, const std::string& l
             {"secure_desktop", jr::boolean(j, "secure_desktop")},
         };
         // A helper that streams over IPC (screen Step 61) becomes the relay source, but only for the active
-        // session: another logged-in user's helper must not feed this PC's stream.
-        uint32_t active_uid = 0;
-        bool have_active = false;
-        if (plat_.system)
-            for (const auto& s : plat_.system->sessions())
-                if (s.active) { active_uid = s.uid; have_active = true; break; }
-        const bool may_stream = cfg_.screen_enabled && jr::boolean(j, "ipc_stream") && have_active && peer.uid == active_uid;
-        if (may_stream) screen_relay_->set_source(peer.conn_id);
-        else if (screen_relay_->source() == peer.conn_id) screen_relay_->set_source(0);
+        // session: another logged-in user's helper must not feed this PC's stream (reconciled on session
+        // switches in check_helpers(), BUG-24).
+        if (jr::boolean(j, "ipc_stream")) stream_helpers_.insert(peer.conn_id);
+        else stream_helpers_.erase(peer.conn_id);
         if (jr::boolean(j, "evidence")) evidence_helpers_.insert(peer.conn_id);
         else evidence_helpers_.erase(peer.conn_id);
+        if (plat_.system) reconcile_screen_source(plat_.system->sessions());
     } else if (t == "evidence_masked" || t == "evidence_failed") {
         // Only the helper that was asked; the masked notice carries no image (the privacy mask hid the screen).
         if (!evidence_pending_ || evidence_pending_->conn != peer.conn_id) return;
@@ -896,6 +893,26 @@ void Agent::on_helper_message(const IIpcServer::Peer& peer, const std::string& l
 }
 
 // --------------------------------------------------------------------------- auto evidence (F123)
+uint64_t Agent::screen_source() const { return screen_relay_ ? screen_relay_->source() : 0; }
+
+void Agent::reconcile_screen_source(const std::vector<UserSession>& sessions) {
+    if (!screen_relay_) return;
+    uint64_t want = 0;
+    if (cfg_.screen_enabled) {
+        for (const auto& s : sessions) {
+            if (!s.active) continue;
+            for (auto it = helpers_.rbegin(); it != helpers_.rend(); ++it) {
+                if (it->second.uid == s.uid && stream_helpers_.contains(it->first)) {
+                    want = it->first;
+                    break;
+                }
+            }
+            break;
+        }
+    }
+    if (screen_relay_->source() != want) screen_relay_->set_source(want);
+}
+
 uint64_t Agent::evidence_helper() const {
     if (!plat_.system) return 0;
     for (const auto& s : plat_.system->sessions()) {
@@ -1049,10 +1066,12 @@ void Agent::check_helpers() {
         helper_last_msg_.erase(id);
         peer_budget_.erase(id);
         evidence_helpers_.erase(id);
+        stream_helpers_.erase(id);
         if (evidence_pending_ && evidence_pending_->conn == id) cancel_evidence("helper unresponsive");
         if (screen_relay_->source() == id) screen_relay_->set_source(0);
         lost_helpers_.try_emplace(peer.uid, LostHelper{now, peer.user});
     }
+    reconcile_screen_source(sessions);
     std::vector<uint32_t> connected;
     for (const auto& [id, p] : helpers_) connected.push_back(p.uid);
     if (plat_.helper_launcher) plat_.helper_launcher->ensure_helpers(sessions, connected);

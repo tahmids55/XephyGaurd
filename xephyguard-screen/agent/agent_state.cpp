@@ -334,6 +334,7 @@ void AgentStateMachine::capture_loop() {
   // Never sleep while holding mutex_: std::recursive_mutex is not fair, so the loop would re-take it at once and
   // starve state(), on_incoming_message() and set_privacy_filter() for seconds while masked or paused.
   bool asked_full = false;  // request_full() sent and no frame has come back yet
+  int error_backoff_ms = 0;  // exponential backoff for CaptureStatus::Error reinit (BUG-24)
   set_current_thread_idle_priority();  // capture + encode run only on CPU time nobody else wants (best effort)
   // The budget covers this thread, the encode thread and the encoder's helper threads (worker_cpu_seconds).
   auto gov_cpu_now = [this] {
@@ -403,20 +404,49 @@ void AgentStateMachine::capture_loop() {
     CaptureStatus status = capture_->capture(frame);
 
     if (status == CaptureStatus::Lost) {
+      bool reinit_ok = false;
       {
         std::lock_guard<std::recursive_mutex> lock(mutex_);
         capture_->stop();
-        capture_->initialize();
-        capture_->start();
-        if (flow_) flow_->reset();
-        if (tracker_) tracker_->force_all_pending();
-        wall_sent_ = false;
+        reinit_ok = capture_->initialize() && capture_->start();
+        if (reinit_ok) {
+          if (flow_) flow_->reset();
+          if (tracker_) tracker_->force_all_pending();
+          wall_sent_ = false;
+        }
       }
-      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      if (reinit_ok) error_backoff_ms = 0;
+      {
+        std::unique_lock<std::recursive_mutex> lock(mutex_);
+        wake_cv_.wait_for(lock, std::chrono::milliseconds(50), [&] { return !running_.load(); });
+      }
+      continue;
+    }
+
+    if (status == CaptureStatus::Error) {
+      // Exponential backoff (100 ms -> 200 -> 400 -> ... -> 5000 ms) + reinitialize so GPU resets
+      // or transient capture failures recover instead of spinning forever at 33 Hz (BUG-24).
+      error_backoff_ms = (error_backoff_ms == 0) ? 100 : std::min(error_backoff_ms * 2, 5000);
+      {
+        std::unique_lock<std::recursive_mutex> lock(mutex_);
+        wake_cv_.wait_for(lock, std::chrono::milliseconds(error_backoff_ms), [&] { return !running_.load(); });
+      }
+      if (!running_.load()) break;
+      {
+        std::lock_guard<std::recursive_mutex> lock(mutex_);
+        capture_->stop();
+        if (capture_->initialize() && capture_->start()) {
+          if (flow_) flow_->reset();
+          if (tracker_) tracker_->force_all_pending();
+          wall_sent_ = false;
+        }
+      }
+      asked_full = false;
       continue;
     }
 
     if (status == CaptureStatus::SecureDesktop) {
+      error_backoff_ms = 0;
       {
         std::lock_guard<std::recursive_mutex> lock(mutex_);
         const bool entering = state_ != AgentState::PausedSecure;
@@ -435,6 +465,7 @@ void AgentStateMachine::capture_loop() {
     }
 
     if (status == CaptureStatus::NoChange) {
+      error_backoff_ms = 0;
       // Nothing on screen changed. A viewer that still needs a picture (keyframe request, lifted mask, reconnect)
       // gets one by asking the capture for the whole screen; otherwise block until the screen changes. The wait
       // is bounded so the privacy check at the top of the loop keeps running a few times per second.
@@ -470,6 +501,7 @@ void AgentStateMachine::capture_loop() {
     asked_full = false;
 
     if (status == CaptureStatus::Ok) {
+      error_backoff_ms = 0;
       std::vector<uint8_t> wire_data;
       bool is_snapshot = false;
       bool is_wall = false;

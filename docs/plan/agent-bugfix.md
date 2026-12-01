@@ -133,7 +133,7 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
     permanently downgrade to GDI on startup lock-screen).
   - Run `evidence_shot()` off `helper_main`'s event loop, stop calling `initialize()` twice, and avoid conflicting with
     an active live-view DXGI duplication.
-- [ ] 25. **BUG-24 (`xephyguard-screen` + core)** `xephyguard-screen/agent/agent_state.cpp` + `agent/core/src/agent.cpp`:
+- [x] 25. **BUG-24 (`xephyguard-screen` + core)** `xephyguard-screen/agent/agent_state.cpp` + `agent/core/src/agent.cpp`:
   - Reinitialize capture with backoff on `CaptureStatus::Error` in `AgentStateMachine::capture_loop()` instead of
     spinning forever at 33 Hz.
   - Reconcile `screen_relay_->set_source()` inside `Agent::check_helpers()` when the active session changes (Fast User
