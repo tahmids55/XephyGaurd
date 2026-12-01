@@ -96,6 +96,15 @@ public:
         ccc_ips_cache_.clear();
         ccc_ips_at_ms_ = 0;
     }
+    /// Test seams for signed remote upgrade (BUG-08.1).
+    using UpgradeDownloader =
+        std::function<net::DownloadResult(const std::string& url_path, const std::string& dest_path, size_t max_bytes,
+                                          const std::atomic<bool>& stop)>;
+    void set_release_public_key_for_tests(std::string pem) { release_pubkey_override_ = std::move(pem); }
+    void set_version_for_tests(std::string ver) { version_override_ = std::move(ver); }
+    void set_upgrade_downloader_for_tests(UpgradeDownloader fn) { upgrade_downloader_ = std::move(fn); }
+    /// Blocks until any in-flight upgrade worker job finishes and drains its completion message (tests).
+    void wait_upgrade_for_tests();
 
     static constexpr int64_t kEvidenceGapMs = 30000;    // at most one auto screenshot per 30 s (DECISIONS #32)
     static constexpr int64_t kEvidenceReplyMs = 10000;  // the helper must answer within this
@@ -112,6 +121,8 @@ private:
     void on_key(int64_t t_ms, bool backspace, bool paste_chord);
     void on_artifacts_scanned(const ArtifactScanResult& res);
     void on_probe_done(const msg::ProbeDone& p);
+    void handle_upgrade_command(const protocol::Command& cmd);
+    void on_upgrade_done(const msg::UpgradeDone& u);
     void report_port(const ListeningSocket& s, const RuleHit& hit, bool probed);
     void maybe_start_artifact_scan(int64_t now_steady);
     void command_result(const std::string& id, const std::string& status, const json& detail);
@@ -160,10 +171,15 @@ private:
     std::unique_ptr<Uplink> uplink_;
     std::unique_ptr<Realtime> realtime_;
     std::unique_ptr<ScreenRelay> screen_relay_;  // helper frames -> gateway over mTLS (DECISIONS #24)
-    Worker worker_;        // artifact walks
-    Worker probe_worker_;  // LLM API port probes (F74)
+    Worker worker_;          // artifact walks
+    Worker probe_worker_;    // LLM API port probes (F74)
+    Worker upgrade_worker_;  // signed remote agent upgrade downloads (BUG-08.1)
     std::vector<std::thread> threads_;
     bool running_ = false;
+    bool upgrade_in_progress_ = false;
+    std::string release_pubkey_override_;
+    std::string version_override_;
+    UpgradeDownloader upgrade_downloader_;
 
     // Core-owned state (no locks: only the core thread touches it).
     RuleEngine rules_;

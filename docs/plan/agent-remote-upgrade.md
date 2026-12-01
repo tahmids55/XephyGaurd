@@ -57,11 +57,11 @@ Produced by `scripts/release.sh` (extending the existing `dist/<ver>/manifest.js
   - Add `'upgrade'` to `CommandBus::TYPES` with strict validation rules (`admin` role only, never `instructor`).
   - Add `ReleaseService` to read/validate staged `manifest.json` + `manifest.json.sig` from downloads dir and `php artisan xephyguard:upgrade-agents [--release=] [--batch=10] [--delay=0] [--pc=] [--dry-run]`.
   - Add Laravel feature tests (`server/tests/Feature/AgentUpgradeTest.php`) and run Pint.
-- [ ] 4. **Agent verification & downloader (`agent/core/`):**
+- [x] 4. **Agent verification & downloader (`agent/core/`):**
   - Add pinned release-signing public key + semver comparison + `verify_upgrade_manifest(manifest, sig, version, file, sha256)` in `agent/core/`.
   - Add streaming mTLS download helper in `HttpsClient` (capped size, e.g. 64 MB, streamed to disk while hashing SHA-256—never holding full installer in RAM).
   - Handle `cmd.type == "upgrade"` in `Agent::handle_command()` on a dedicated worker (never blocking core loop), rejecting `Mode::test`, downgrades, bad signatures, or hash mismatches, and emitting `command_result` before launch.
-  - Unit tests in `agent/tests/test_agent.cpp` and `agent/tests/test_integrity.cpp`.
+  - Unit tests in `agent/tests/test_upgrade.cpp` and `agent/tests/test_net.cpp`.
 - [ ] 5. **Platform upgrader adapters (`agent/platform/windows/` + `agent/platform/linux/`):**
   - **Windows:** verify `%ProgramData%\XephyGuard\updates` is not a reparse point with SYSTEM/Admins-only ACLs, write verified `.exe`, emit `command_result`, and spawn detached `XephyGuard-Setup-<ver>.exe /S` (`CREATE_BREAKAWAY_FROM_JOB | DETACHED_PROCESS`, zero user credentials needed because service runs as `LocalSystem`).
   - **Linux:** write verified `.deb` into `/var/lib/xephyguard/updates` (`0700` root), verify SHA-256, and launch detached `systemd-run --unit=xephyguard-upgrade dpkg -i <deb>` so stopping `xephyguard-agent.service` during `postinst` never kills the upgrade process.

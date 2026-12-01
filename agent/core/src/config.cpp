@@ -56,6 +56,7 @@ Config Config::load(const std::string& path, bool* ok, std::string* err) {
     str("paths", "helper", c.helper_path);
     str("paths", "manifest", c.manifest_file);
     str("paths", "ipc", c.ipc_path);
+    str("paths", "release_public_key", c.release_public_key_file);
     str("logging", "level", c.log_level);
     if (const char* eh = std::getenv("XG_CCC_HOST"); eh && *eh) c.ccc_host = eh;
     if (const char* ep = std::getenv("XG_HTTP_PORT"); ep && *ep) {
@@ -78,7 +79,8 @@ bool Config::save(const std::string& path) const {
                                  {"poll_token", poll_token}}},
         {"paths", toml::table{{"data_dir", data_dir}, {"log_dir", log_dir}, {"ca_file", ca_file},
                               {"cert_file", cert_file}, {"key_file", key_file}, {"helper", helper_path},
-                              {"manifest", manifest_file}, {"ipc", ipc_path}}},
+                              {"manifest", manifest_file}, {"ipc", ipc_path},
+                              {"release_public_key", release_public_key_file}}},
         {"logging", toml::table{{"level", log_level}}},
     };
     std::ostringstream ss;

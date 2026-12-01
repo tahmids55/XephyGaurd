@@ -42,12 +42,20 @@ struct ArtifactsScanned { ArtifactScanResult result; };
 struct ProbeDone { ListeningSocket sock; std::string path; std::optional<RuleHit> rule; };
 /// The evidence JPEG record from the helper that was asked for it (F123). Size checked by the IPC framing.
 struct EvidenceJpeg { IIpcServer::Peer peer; std::string jpeg; };
+/// Result of the background download + hash check for a signed remote agent upgrade (BUG-08.1).
+struct UpgradeDone {
+    std::string command_id;
+    std::string version;
+    bool ok = false;
+    std::string reason;          // error code on !ok (docs/PROTOCOL.md)
+    std::string installer_path;  // verified staged installer on ok
+};
 }  // namespace msg
 
 using AgentMessage = std::variant<msg::ProcessExec, msg::NetworkChanged, msg::DeviceEvent, msg::HelperLine,
                                   msg::HelperConn, msg::FileEvent, msg::KeyEvent, msg::CommandMsg, msg::PolicyFetched,
                                   msg::AckReceived, msg::EnrollApproved, msg::ArtifactsScanned, msg::ProbeDone,
-                                  msg::EvidenceJpeg>;
+                                  msg::EvidenceJpeg, msg::UpgradeDone>;
 
 /// Everything the uplink and realtime threads may read. Published by the core, never mutated in place.
 struct UplinkView {

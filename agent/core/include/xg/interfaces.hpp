@@ -244,6 +244,20 @@ public:
     }
 };
 
+/// Stages and launches a verified self-upgrade package (BUG-08.1).
+/// Implemented per-OS in platform/windows/upgrader_win.cpp and platform/linux/upgrader_linux.cpp.
+class IAgentUpgrader {
+public:
+    virtual ~IAgentUpgrader() = default;
+    /// Validates/creates the privileged staging directory (rejecting symlinks/reparse points and weak ACLs),
+    /// cleans stale installers, and returns the directory path in `dir_out`.
+    virtual bool prepare_staging_dir(std::string& dir_out, std::string& err_out) = 0;
+    /// Spawns the detached OS installer (`XephyGuard-Setup-<ver>.exe /S` or `systemd-run ... dpkg -i <deb>`)
+    /// so stopping the agent service during upgrade never terminates the installer.
+    virtual bool launch_upgrade(const std::string& installer_path, const std::string& version,
+                                std::string& err_out) = 0;
+};
+
 /// Everything the service process needs from the OS.
 struct ServicePlatform {
     std::unique_ptr<IProcessMonitor> processes;
@@ -259,6 +273,7 @@ struct ServicePlatform {
     std::unique_ptr<IHelperLauncher> helper_launcher;
     std::unique_ptr<IIpcServer> ipc;
     std::unique_ptr<ITrustStore> trust;   // interception CA; nullptr = only the agent's own copy is kept
+    std::unique_ptr<IAgentUpgrader> upgrader;  // signed remote self-upgrade (BUG-08.1); nullptr = unsupported
 };
 
 /// Per-user OS settings the helper applies inside the session (adapters only, never in apps/).

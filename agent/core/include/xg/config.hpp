@@ -34,6 +34,7 @@ struct Config {
     std::string helper_path;
     std::string manifest_file;         // expected SHA-256 of installed binaries
     std::string ipc_path;              // Unix socket path / named pipe name
+    std::string release_public_key_file;  // optional PEM override for offline release-signing public key (BUG-08.1)
 
     std::string log_level = "info";
 

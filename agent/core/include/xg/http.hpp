@@ -1,4 +1,6 @@
 #pragma once
+#include <atomic>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <string>
@@ -16,6 +18,14 @@ struct HttpResponse {
     bool ok() const { return status >= 200 && status < 300; }
 };
 
+struct DownloadResult {
+    int status = 0;
+    uint64_t bytes = 0;
+    std::string sha256;
+    std::string error;
+    bool ok() const { return status >= 200 && status < 300 && error.empty(); }
+};
+
 /// Minimal HTTP/1.1 client over TLS with keep-alive, Content-Length and chunked bodies.
 class HttpsClient {
 public:
@@ -23,6 +33,11 @@ public:
     ~HttpsClient();
     HttpResponse request(const std::string& method, const std::string& path, const std::string& body = {},
                          const std::map<std::string, std::string>& headers = {});
+    /// Streams a GET response directly to `dest_path` while hashing SHA-256 (capped at `max_bytes`).
+    /// Never holds the body in RAM; removes partial files on any error or cancellation.
+    DownloadResult download_to_file(const std::string& path, const std::string& dest_path,
+                                    size_t max_bytes = 64ULL * 1024ULL * 1024ULL,
+                                    const std::atomic<bool>* stop = nullptr);
     void set_bearer(std::string token) { bearer_ = std::move(token); }
     void reset();
 

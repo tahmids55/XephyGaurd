@@ -804,3 +804,92 @@ TEST_CASE("format_host_header brackets bare IPv6 literals and CSR handles UTF-8 
     CHECK(csr->find("BEGIN CERTIFICATE REQUEST") != std::string::npos);
     CHECK(key_pem.find("BEGIN PRIVATE KEY") != std::string::npos);
 }
+
+TEST_CASE("HttpsClient::download_to_file streams Content-Length, chunked, and enforces caps (BUG-08.1)") {
+    LocalTlsServerCtx tls;
+
+    auto run_one = [&](const std::string& raw_response, size_t max_bytes, const std::string& filename) {
+        uint16_t port = 0;
+        long long lfd = bind_loopback_listener(&port);
+        REQUIRE(lfd >= 0);
+
+        std::string req_seen;
+        std::thread srv([&] {
+            auto cfd = ::accept(static_cast<decltype(::socket(0, 0, 0))>(lfd), nullptr, nullptr);
+            if (static_cast<long long>(cfd) < 0) return;
+            SSL* ssl = SSL_new(tls.ctx);
+            SSL_set_fd(ssl, int(cfd));
+            if (SSL_accept(ssl) == 1) {
+                char b[2048];
+                while (req_seen.find("\r\n\r\n") == std::string::npos) {
+                    int n = SSL_read(ssl, b, sizeof b);
+                    if (n <= 0) break;
+                    req_seen.append(b, size_t(n));
+                }
+                size_t sent = 0;
+                while (sent < raw_response.size()) {
+                    const int chunk = int(std::min<size_t>(4096, raw_response.size() - sent));
+                    int w = SSL_write(ssl, raw_response.data() + sent, chunk);
+                    if (w <= 0) break;
+                    sent += size_t(w);
+                }
+            }
+            SSL_shutdown(ssl);
+            SSL_free(ssl);
+            net::socket_close(static_cast<long long>(cfd));
+        });
+
+        net::TlsOptions opts;
+        opts.ca_file = tls.ca_path;
+        opts.timeout_ms = 5000;
+        net::HttpsClient client("127.0.0.1", port, opts);
+        client.set_bearer("secret-tok");
+        const std::string dest = (tls.dir / filename).string();
+        auto res = client.download_to_file("/api/agent/v1/releases/" + filename, dest, max_bytes);
+        srv.join();
+        net::socket_close(lfd);
+        return std::tuple{res, dest, req_seen};
+    };
+
+    SECTION("Content-Length streams exact payload and computes SHA-256") {
+        std::string payload(50000, '\0');
+        for (size_t i = 0; i < payload.size(); ++i) payload[i] = char((i * 31) & 0xff);
+        const std::string resp = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: " +
+                                 std::to_string(payload.size()) + "\r\n\r\n" + payload;
+        auto [res, dest, req_seen] = run_one(resp, 1024 * 1024, "XephyGuard-Setup-0.2.0.exe");
+        REQUIRE(res.ok());
+        CHECK(res.status == 200);
+        CHECK(res.bytes == payload.size());
+        CHECK(res.sha256 == crypto::sha256_hex(payload));
+        CHECK(req_seen.find("Authorization: Bearer secret-tok\r\n") != std::string::npos);
+        CHECK(crypto::sha256_file_hex(dest).value_or("") == res.sha256);
+    }
+
+    SECTION("chunked transfer-encoding streams and hashes correctly") {
+        const std::string resp =
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+            "5\r\nHello\r\n7;ext=1\r\n, world\r\n0\r\n\r\n";
+        auto [res, dest, _] = run_one(resp, 1024, "chunked.bin");
+        REQUIRE(res.ok());
+        CHECK(res.bytes == 12);
+        CHECK(res.sha256 == crypto::sha256_hex("Hello, world"));
+        CHECK(read_file(dest) == "Hello, world");
+    }
+
+    SECTION("oversized body is refused and partial file is removed") {
+        const std::string payload(2048, 'Z');
+        const std::string resp = "HTTP/1.1 200 OK\r\nContent-Length: 2048\r\n\r\n" + payload;
+        auto [res, dest, _] = run_one(resp, 1024, "too-big.bin");
+        CHECK_FALSE(res.ok());
+        CHECK(res.error == "response too large");
+        CHECK_FALSE(std::filesystem::exists(dest));
+    }
+
+    SECTION("non-200 status fails cleanly without creating destination file") {
+        const std::string resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\nnot found";
+        auto [res, dest, _] = run_one(resp, 1024, "missing.bin");
+        CHECK_FALSE(res.ok());
+        CHECK(res.status == 404);
+        CHECK_FALSE(std::filesystem::exists(dest));
+    }
+}

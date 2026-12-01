@@ -13,6 +13,7 @@
 #include "xg/json_read.hpp"
 #include "xg/log.hpp"
 #include "xg/pusher.hpp"
+#include "xg/upgrade.hpp"
 #include "xg/util.hpp"
 #include "xg/worker.hpp"
 
@@ -47,7 +48,8 @@ Agent::Agent(Config cfg, std::string config_path, ServicePlatform& plat)
     sink_ = queue_.get();
     uplink_ = std::make_unique<Uplink>(queue_.get(), view_, mailbox_, status_);
     evidence_out_ = [this](EvidenceUpload u) { uplink_->queue_evidence(std::move(u)); };
-    probe_worker_.start();  // idle until scan_ports hands it candidates
+    probe_worker_.start();    // idle until scan_ports hands it candidates
+    upgrade_worker_.start();  // idle until an admin-triggered upgrade arrives (BUG-08.1)
     realtime_ = std::make_unique<Realtime>(view_, mailbox_, status_);
     screen_relay_ = std::make_unique<ScreenRelay>(view_, plat_.ipc.get(), mtls_screen_link_factory());
     policy_ = Policy::default_for(Mode::always_on);
@@ -97,7 +99,11 @@ Agent::Agent(Config cfg, std::string config_path, ServicePlatform& plat)
     publish_view();
 }
 
-Agent::~Agent() = default;
+Agent::~Agent() {
+    upgrade_worker_.stop();
+    probe_worker_.stop();
+    worker_.stop();
+}
 
 // ------------------------------------------------------------------------------------- policy
 void Agent::apply_policy(const Policy& p) {
@@ -1335,6 +1341,14 @@ void Agent::check_integrity(bool initial) {
         if (!initial && !prev.empty() && prev != *h) report("config_changed", {{"path", config_path_}});
         prev = *h;
     }
+    if (!cfg_.release_public_key_file.empty()) {
+        if (auto h = crypto::sha256_file_hex(cfg_.release_public_key_file)) {
+            auto& prev = file_hashes_[cfg_.release_public_key_file];
+            if (!initial && !prev.empty() && prev != *h)
+                report("config_changed", {{"path", cfg_.release_public_key_file}});
+            prev = *h;
+        }
+    }
     // CA certificate presence / identity.
     bool ca_ok = false;
     const auto ca = read_file(cfg_.ca_file, &ca_ok);
@@ -1663,12 +1677,166 @@ void Agent::handle_command(const protocol::Command& cmd) {
             command_result(cmd.id, "ignored", {{"reason", refuse}});
         else
             command_result(cmd.id, "ok", {{"requested", true}});
+    } else if (cmd.type == "upgrade") {
+        handle_upgrade_command(cmd);
     } else if (cmd.type == "flush" || cmd.type == "ping") {
         wake_uplink();
         command_result(cmd.id, "ok", {{"pong", now_ms()}});
     } else {
         command_result(cmd.id, "ignored", json::object());
     }
+}
+
+void Agent::handle_upgrade_command(const protocol::Command& cmd) {
+    if (policy_.mode == Mode::test) {
+        log::warn("upgrade: refusing command {} while in test mode", cmd.id);
+        command_result(cmd.id, "error", {{"reason", "blocked_in_test_mode"}});
+        return;
+    }
+    if (!plat_.upgrader) {
+        log::warn("upgrade: no platform upgrader available for command {}", cmd.id);
+        command_result(cmd.id, "error", {{"reason", "unsupported"}});
+        return;
+    }
+    if (!cfg_.enrolled() || cfg_.ccc_host.empty()) {
+        log::warn("upgrade: refusing command {} while unenrolled", cmd.id);
+        command_result(cmd.id, "error", {{"reason", "not_enrolled"}});
+        return;
+    }
+
+    UpgradeRequest req;
+    req.command_id = cmd.id;
+    req.version = jr::str(cmd.args, "version");
+    req.file = jr::str(cmd.args, "file");
+    req.sha256 = jr::str(cmd.args, "sha256");
+    req.manifest = jr::str(cmd.args, "manifest");
+    req.manifest_sig = jr::str(cmd.args, "manifest_sig");
+
+    const std::string pubkey = release_pubkey_override_.empty() ? load_release_public_key_pem(cfg_)
+                                                                : release_pubkey_override_;
+    const std::string current_ver = version_override_.empty() ? std::string(XG_VERSION) : version_override_;
+#ifdef _WIN32
+    constexpr bool kForWindows = true;
+#else
+    constexpr bool kForWindows = false;
+#endif
+
+    std::string reason;
+    uint64_t expected_size = 0;
+    if (!verify_upgrade_request(req, current_ver, pubkey, kForWindows, reason, &expected_size)) {
+        log::error("upgrade: rejected command {} (v{}, {}): {}", cmd.id, req.version, req.file, reason);
+        command_result(cmd.id, "error", {{"reason", reason}});
+        return;
+    }
+
+    if (upgrade_in_progress_ || upgrade_worker_.busy()) {
+        log::warn("upgrade: rejecting command {} because another upgrade is in progress", cmd.id);
+        command_result(cmd.id, "error", {{"reason", "busy"}});
+        return;
+    }
+
+    upgrade_in_progress_ = true;
+    const std::string host = cfg_.ccc_host;
+    const uint16_t port = cfg_.api_port;
+    const std::string ca_file = cfg_.ca_file;
+    const std::string cert_file = cfg_.cert_file;
+    const std::string key_file = cfg_.key_file;
+    const std::string token = cfg_.token;
+    auto downloader = upgrade_downloader_;
+
+    const bool queued = upgrade_worker_.submit(
+        [this, req = std::move(req), expected_size, host, port, ca_file, cert_file, key_file, token,
+         downloader = std::move(downloader)](const std::atomic<bool>& stop) {
+            auto fail = [&](std::string r) {
+                if (!stop) post(msg::UpgradeDone{req.command_id, req.version, false, std::move(r), {}});
+            };
+
+            std::string staging_dir, err;
+            if (!plat_.upgrader->prepare_staging_dir(staging_dir, err)) {
+                log::error("upgrade: staging dir rejected: {}", err);
+                fail("unsafe_staging_dir");
+                return;
+            }
+            const std::string dest_path = (fs::path(staging_dir) / req.file).string();
+            const std::string url_path = "/api/agent/v1/releases/" + req.file;
+
+            net::DownloadResult dl;
+            if (downloader) {
+                dl = downloader(url_path, dest_path, kMaxUpgradeBytes, stop);
+            } else {
+                net::TlsOptions opts;
+                opts.ca_file = ca_file;
+                opts.cert_file = cert_file;
+                opts.key_file = key_file;
+                opts.timeout_ms = 60000;
+                net::HttpsClient client(host, port, opts);
+                client.set_bearer(token);
+                dl = client.download_to_file(url_path, dest_path, kMaxUpgradeBytes, &stop);
+            }
+
+            if (!dl.ok()) {
+                std::error_code ec;
+                fs::remove(dest_path, ec);
+                log::error("upgrade: download of {} failed (status {}): {}", url_path, dl.status, dl.error);
+                fail("download_failed");
+                return;
+            }
+            const auto disk_sha = crypto::sha256_file_hex(dest_path);
+            if ((expected_size > 0 && dl.bytes != expected_size) || dl.sha256 != req.sha256 || !disk_sha ||
+                *disk_sha != req.sha256) {
+                std::error_code ec;
+                fs::remove(dest_path, ec);
+                log::error("upgrade: SHA-256 or size mismatch for {} (expected {}, got {})", req.file, req.sha256,
+                           dl.sha256);
+                fail("sha256_mismatch");
+                return;
+            }
+            if (stop) {
+                std::error_code ec;
+                fs::remove(dest_path, ec);
+                return;
+            }
+            post(msg::UpgradeDone{req.command_id, req.version, true, {}, dest_path});
+        });
+
+    if (!queued) {
+        upgrade_in_progress_ = false;
+        command_result(cmd.id, "error", {{"reason", "busy"}});
+    }
+}
+
+void Agent::on_upgrade_done(const msg::UpgradeDone& u) {
+    upgrade_in_progress_ = false;
+    if (!u.ok) {
+        command_result(u.command_id, "error", {{"reason", u.reason}});
+        return;
+    }
+    if (policy_.mode == Mode::test) {
+        std::error_code ec;
+        fs::remove(u.installer_path, ec);
+        log::warn("upgrade: aborting launch of v{} because PC entered test mode during download", u.version);
+        command_result(u.command_id, "error", {{"reason", "blocked_in_test_mode"}});
+        return;
+    }
+    if (!plat_.upgrader) {
+        std::error_code ec;
+        fs::remove(u.installer_path, ec);
+        command_result(u.command_id, "error", {{"reason", "unsupported"}});
+        return;
+    }
+    std::string err;
+    if (!plat_.upgrader->launch_upgrade(u.installer_path, u.version, err)) {
+        log::error("upgrade: failed to launch {}: {}", u.installer_path, err);
+        command_result(u.command_id, "error", {{"reason", "launch_failed"}});
+        return;
+    }
+    log::info("upgrade: launched detached installer for v{} ({})", u.version, u.installer_path);
+    command_result(u.command_id, "ok", {{"stage", "launching"}, {"version", u.version}});
+}
+
+void Agent::wait_upgrade_for_tests() {
+    while (upgrade_worker_.busy()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    drain();
 }
 
 // --------------------------------------------------------------------------------- artifacts
@@ -1803,6 +1971,7 @@ void Agent::dispatch(AgentMessage& m) {
                    [&](msg::ArtifactsScanned& e) { on_artifacts_scanned(e.result); },
                    [&](msg::ProbeDone& e) { on_probe_done(e); },
                    [&](msg::EvidenceJpeg& e) { on_evidence_jpeg(e.peer, std::move(e.jpeg)); },
+                   [&](msg::UpgradeDone& u) { on_upgrade_done(u); },
                },
                m);
 }
@@ -1945,6 +2114,7 @@ int Agent::run(std::atomic<bool>& stop) {
     screen_relay_->request_stop();
     worker_.stop();
     probe_worker_.stop();
+    upgrade_worker_.stop();
     for (auto& t : threads_) t.join();
     threads_.clear();
     mailbox_.close();

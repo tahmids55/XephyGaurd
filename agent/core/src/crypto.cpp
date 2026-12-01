@@ -68,6 +68,31 @@ std::optional<std::string> sha256_file_hex(const std::string& path) {
     return hex_encode(md, len);
 }
 
+struct Sha256Hasher::Impl {
+    MdCtxPtr ctx{EVP_MD_CTX_new()};
+    bool ok = false;
+    Impl() { ok = ctx && EVP_DigestInit_ex(ctx.get(), EVP_sha256(), nullptr) == 1; }
+};
+
+Sha256Hasher::Sha256Hasher() : impl_(std::make_unique<Impl>()) {}
+Sha256Hasher::~Sha256Hasher() = default;
+
+bool Sha256Hasher::update(const void* data, size_t len) {
+    if (!impl_ || !impl_->ok) return false;
+    if (len == 0) return true;
+    impl_->ok = EVP_DigestUpdate(impl_->ctx.get(), data, len) == 1;
+    return impl_->ok;
+}
+
+std::string Sha256Hasher::finish_hex() {
+    if (!impl_ || !impl_->ok) return {};
+    unsigned char md[EVP_MAX_MD_SIZE];
+    unsigned int len = 0;
+    const bool ok = EVP_DigestFinal_ex(impl_->ctx.get(), md, &len) == 1;
+    impl_->ok = false;
+    return ok ? hex_encode(md, len) : std::string{};
+}
+
 std::string sha1_raw(const std::string& data) {
     unsigned char md[SHA_DIGEST_LENGTH];
     SHA1(reinterpret_cast<const unsigned char*>(data.data()), data.size(), md);
@@ -120,6 +145,26 @@ bool verify_signature(const std::string& data, const std::string& sig_b64, const
     if (!key) return false;
     MdCtxPtr ctx(EVP_MD_CTX_new());
     if (EVP_DigestVerifyInit(ctx.get(), nullptr, EVP_sha256(), nullptr, key.get()) != 1) return false;
+    return EVP_DigestVerify(ctx.get(), reinterpret_cast<const unsigned char*>(sig->data()), sig->size(),
+                            reinterpret_cast<const unsigned char*>(data.data()), data.size()) == 1;
+}
+
+bool verify_signature_pubkey(const std::string& data, const std::string& sig_b64,
+                             const std::string& pubkey_or_cert_pem) {
+    auto sig = base64_decode(sig_b64);
+    if (!sig || sig->empty() || pubkey_or_cert_pem.empty()) return false;
+    PkeyPtr key;
+    {
+        BioPtr bio(BIO_new_mem_buf(pubkey_or_cert_pem.data(), int(pubkey_or_cert_pem.size())));
+        if (bio) key.reset(PEM_read_bio_PUBKEY(bio.get(), nullptr, nullptr, nullptr));
+    }
+    if (!key) {
+        auto cert = load_cert(pubkey_or_cert_pem);
+        if (cert) key.reset(X509_get_pubkey(cert.get()));
+    }
+    if (!key) return false;
+    MdCtxPtr ctx(EVP_MD_CTX_new());
+    if (!ctx || EVP_DigestVerifyInit(ctx.get(), nullptr, EVP_sha256(), nullptr, key.get()) != 1) return false;
     return EVP_DigestVerify(ctx.get(), reinterpret_cast<const unsigned char*>(sig->data()), sig->size(),
                             reinterpret_cast<const unsigned char*>(data.data()), data.size()) == 1;
 }
