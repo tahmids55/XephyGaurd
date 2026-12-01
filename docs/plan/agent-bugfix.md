@@ -29,7 +29,7 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
   only XephyGuard-added Firefox search entries rather than `RegDeleteTreeW` on all of `SearchEngines`). Never delete
   installer baseline values: Chrome `GenAiDefaultSettings`/`GeminiSettings`/`HelpMeWriteSettings`, Chrome+Edge
   `QuicAllowed`/`DnsOverHttpsMode`, Firefox `DNSOverHTTPS`. Drop the `keep_transport_hardening` juggling.
-- [ ] 2. **BUG-08.2** `installers/windows/xephyguard.nsi`: on upgrade keep an existing `agent.toml` (only create it on
+- [x] 2. **BUG-08.2** `installers/windows/xephyguard.nsi`: on upgrade keep an existing `agent.toml` (only create it on
   a fresh install, or update `[ccc]` without wiping `[identity]`/`[paths]`); skip `enroll` when `agent.crt` exists and
   `agent.toml` already has a `token`. Do not disable `sc.exe failure` until ready to replace files, and always restore it
   even if an error aborts install.

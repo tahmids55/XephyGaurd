@@ -33,6 +33,7 @@ Unicode true
 !ifndef CCC_DISCOVERY_PORT
   !define CCC_DISCOVERY_PORT "47474"
 !endif
+!define SVC_FAILURE_ARGS 'reset= 60 actions= restart/0/restart/0/restart/5000'
 
 Name "XephyGuard Agent ${VERSION}"
 OutFile "XephyGuard-Setup-${VERSION}.exe"
@@ -56,6 +57,8 @@ VIAddVersionKey "OriginalFilename" "XephyGuard-Setup-${VERSION}.exe"
 Var KEY
 Var CCC
 Var CAFP
+Var ALREADY_ENROLLED
+Var SVC_FAILURE_DISABLED
 
 ; Dialog control handles
 Var Dialog
@@ -63,6 +66,7 @@ Var Hwnd_CCC
 Var Hwnd_KEY
 Var Hwnd_CAFP
 
+!define MUI_CUSTOMFUNCTION_ABORT RestoreServiceFailure
 !insertmacro MUI_PAGE_LICENSE "notice.txt"
 Page custom ServerConfigPage ServerConfigPageLeave
 !insertmacro MUI_PAGE_INSTFILES
@@ -70,12 +74,64 @@ Page custom ServerConfigPage ServerConfigPageLeave
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
+; Sets $ALREADY_ENROLLED to "1" when agent.crt exists and agent.toml [identity] has a non-empty token.
+Function CheckAlreadyEnrolled
+  StrCpy $ALREADY_ENROLLED "0"
+  ${IfNot} ${FileExists} "$COMMONPROGRAMDATA\XephyGuard\agent.crt"
+    Return
+  ${EndIf}
+  ${IfNot} ${FileExists} "$COMMONPROGRAMDATA\XephyGuard\agent.toml"
+    Return
+  ${EndIf}
+  System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_INST_CFGDIR", t "$COMMONPROGRAMDATA\XephyGuard")'
+  nsExec::ExecToStack `powershell.exe -NoProfile -NonInteractive -Command "$$t = Join-Path $$env:XG_INST_CFGDIR 'agent.toml'; $$inId = $$false; foreach ($$l in [IO.File]::ReadAllLines($$t)) { $$s = $$l.Trim(); if ($$s -match '^\[([^\]]+)\]') { $$inId = ($$matches[1].Trim() -eq 'identity'); continue }; if ($$inId -and $$s -match '^token\s*=\s*(?:\x22([^\x22]*)\x22|\x27([^\x27]*)\x27)') { if (($$matches[1] + $$matches[2]).Length -gt 0) { exit 0 }; exit 1 } }; exit 1"`
+  Pop $0
+  Pop $1
+  System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_INST_CFGDIR", i 0)'
+  ${If} $0 == 0
+    StrCpy $ALREADY_ENROLLED "1"
+  ${EndIf}
+FunctionEnd
+
+; Update host and/or ca_fingerprint under [ccc] in an existing agent.toml without wiping [identity] or [paths].
+Function UpdateAgentTomlCcc
+  ${If} $CCC == ""
+  ${AndIf} $CAFP == ""
+    Return
+  ${EndIf}
+  System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_INST_CFGDIR", t "$COMMONPROGRAMDATA\XephyGuard")'
+  System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_INST_CCC", t "$CCC")'
+  System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_INST_CAFP", t "$CAFP")'
+  nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -Command "$$p = Join-Path $$env:XG_INST_CFGDIR 'agent.toml'; $$tmp = $$p + '.tmp'; $$ccc = $$env:XG_INST_CCC; $$fp = $$env:XG_INST_CAFP; $$q = [string][char]34; $$fmt = { param($$k, $$v) $$k + ' = ' + $$q + $$v.Replace('\', '\\').Replace($$q, ('\' + $$q)) + $$q }; $$out = [Collections.Generic.List[string]]::new(); $$inCcc = $$false; $$sawCcc = $$false; $$wH = $$false; $$wF = $$false; foreach ($$l in [IO.File]::ReadAllLines($$p)) { $$s = $$l.Trim(); if ($$s -match '^\[([^\]]+)\]') { if ($$inCcc) { if ($$ccc -and -not $$wH) { $$out.Add((& $$fmt 'host' $$ccc)); $$wH = $$true }; if ($$fp -and -not $$wF) { $$out.Add((& $$fmt 'ca_fingerprint' $$fp)); $$wF = $$true } }; $$inCcc = ($$matches[1].Trim() -eq 'ccc'); if ($$inCcc) { $$sawCcc = $$true }; $$out.Add($$l); continue }; if ($$inCcc) { if ($$ccc -and $$s -match '^host\s*=') { if (-not $$wH) { $$out.Add((& $$fmt 'host' $$ccc)); $$wH = $$true }; continue }; if ($$fp -and $$s -match '^ca_fingerprint\s*=') { if (-not $$wF) { $$out.Add((& $$fmt 'ca_fingerprint' $$fp)); $$wF = $$true }; continue } }; $$out.Add($$l) }; if ($$inCcc) { if ($$ccc -and -not $$wH) { $$out.Add((& $$fmt 'host' $$ccc)) }; if ($$fp -and -not $$wF) { $$out.Add((& $$fmt 'ca_fingerprint' $$fp)) } } elseif (-not $$sawCcc) { $$out.Add(''); $$out.Add('[ccc]'); if ($$ccc) { $$out.Add((& $$fmt 'host' $$ccc)) }; $$out.Add('api_port = ${CCC_API_PORT}'); $$out.Add('discovery_port = ${CCC_DISCOVERY_PORT}'); if ($$fp) { $$out.Add((& $$fmt 'ca_fingerprint' $$fp)) } }; [IO.File]::WriteAllLines($$tmp, $$out, [Text.UTF8Encoding]::new($$false)); [IO.File]::Replace($$tmp, $$p, [NullString]::Value)"`
+  Pop $0
+  System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_INST_CFGDIR", i 0)'
+  System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_INST_CCC", i 0)'
+  System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_INST_CAFP", i 0)'
+FunctionEnd
+
+Function RestoreServiceFailure
+  ${If} $SVC_FAILURE_DISABLED == "1"
+    DetailPrint "Restoring XephyGuardAgent service recovery settings..."
+    nsExec::ExecToLog 'sc.exe failure XephyGuardAgent ${SVC_FAILURE_ARGS}'
+    Pop $0
+    nsExec::ExecToLog 'sc.exe failureflag XephyGuardAgent 1'
+    Pop $0
+    StrCpy $SVC_FAILURE_DISABLED "0"
+  ${EndIf}
+FunctionEnd
+
+Function .onInstFailed
+  Call RestoreServiceFailure
+FunctionEnd
+
 Function .onInit
   ${IfNot} ${RunningX64}
     MessageBox MB_ICONSTOP "XephyGuard requires 64-bit Windows." /SD IDOK
     Abort
   ${EndIf}
   SetRegView 64
+  StrCpy $SVC_FAILURE_DISABLED "0"
+  Call CheckAlreadyEnrolled
   StrCpy $KEY "${DEFAULT_KEY}"
   StrCpy $CCC "${DEFAULT_CCC}"
   StrCpy $CAFP "${DEFAULT_CAFP}"
@@ -100,9 +156,13 @@ Function .onInit
 FunctionEnd
 
 Function ServerConfigPage
-  ; If running silently with key supplied, skip UI page
+  ; If running silently with key supplied (or already enrolled), skip UI page
   ${If} ${Silent}
   ${AndIf} $KEY != ""
+    Abort
+  ${EndIf}
+  ${If} ${Silent}
+  ${AndIf} $ALREADY_ENROLLED == "1"
     Abort
   ${EndIf}
 
@@ -121,7 +181,11 @@ Function ServerConfigPage
   Pop $Hwnd_CCC
 
   ; Label and Edit for Enrollment Key
-  ${NSD_CreateLabel} 0 34u 100% 12u "Lab Enrollment Key (required):"
+  ${If} $ALREADY_ENROLLED == "1"
+    ${NSD_CreateLabel} 0 34u 100% 12u "Lab Enrollment Key (already enrolled; leave blank to keep):"
+  ${Else}
+    ${NSD_CreateLabel} 0 34u 100% 12u "Lab Enrollment Key (required):"
+  ${EndIf}
   Pop $0
   ${NSD_CreateText} 0 48u 100% 12u "$KEY"
   Pop $Hwnd_KEY
@@ -141,32 +205,50 @@ Function ServerConfigPageLeave
   ${NSD_GetText} $Hwnd_CAFP $CAFP
 
   ${If} $KEY == ""
+  ${AndIf} $ALREADY_ENROLLED != "1"
     MessageBox MB_ICONEXCLAMATION "Lab Enrollment Key is required (see the CCC 'Downloads' or 'Add a PC' page)."
     Abort
   ${EndIf}
 FunctionEnd
 
 Section "Agent" SecAgent
-  DetailPrint "Stopping existing XephyGuard service and processes..."
-  ; Disable auto-restart before killing processes so Windows SCM does not respawn them mid-install
-  nsExec::ExecToLog 'sc.exe failure XephyGuardAgent reset= 0 actions= ""'
-  nsExec::ExecToLog 'sc.exe stop XephyGuardAgent'
-  nsExec::ExecToLog 'taskkill /F /T /IM xephyguard-agent.exe'
-  nsExec::ExecToLog 'taskkill /F /T /IM xephyguard-helper.exe'
-  Sleep 2000
-  nsExec::ExecToLog 'taskkill /F /T /IM xephyguard-agent.exe'
-  nsExec::ExecToLog 'taskkill /F /T /IM xephyguard-helper.exe'
-
   CreateDirectory "$INSTDIR"
   CreateDirectory "$COMMONPROGRAMDATA\XephyGuard"
   CreateDirectory "$COMMONPROGRAMDATA\XephyGuard\data"
   CreateDirectory "$COMMONPROGRAMDATA\XephyGuard\logs"
 
-  ; Ensure Administrators and SYSTEM have full write permissions before extracting files
+  ; Ensure Administrators and SYSTEM have full write permissions before replacing files
   nsExec::ExecToLog 'icacls "$INSTDIR" /grant "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"'
+  Pop $0
   nsExec::ExecToLog 'icacls "$COMMONPROGRAMDATA\XephyGuard" /grant "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"'
+  Pop $0
   nsExec::ExecToLog 'attrib -R -S -H "$INSTDIR\*.*" /S'
+  Pop $0
   nsExec::ExecToLog 'attrib -R -S -H "$COMMONPROGRAMDATA\XephyGuard\*.*" /S'
+  Pop $0
+
+  ; Only disable service auto-restart right before stopping and replacing binaries; .onInstFailed and
+  ; MUI_CUSTOMFUNCTION_ABORT restore it if an error aborts install before service configuration finishes.
+  DetailPrint "Stopping existing XephyGuard service and processes..."
+  nsExec::ExecToStack 'sc.exe query XephyGuardAgent'
+  Pop $0
+  Pop $1
+  ${If} $0 == 0
+    nsExec::ExecToLog 'sc.exe failure XephyGuardAgent reset= 0 actions= ""'
+    Pop $0
+    StrCpy $SVC_FAILURE_DISABLED "1"
+    nsExec::ExecToLog 'sc.exe stop XephyGuardAgent'
+    Pop $0
+  ${EndIf}
+  nsExec::ExecToLog 'taskkill /F /T /IM xephyguard-agent.exe'
+  Pop $0
+  nsExec::ExecToLog 'taskkill /F /T /IM xephyguard-helper.exe'
+  Pop $0
+  Sleep 2000
+  nsExec::ExecToLog 'taskkill /F /T /IM xephyguard-agent.exe'
+  Pop $0
+  nsExec::ExecToLog 'taskkill /F /T /IM xephyguard-helper.exe'
+  Pop $0
 
   ; Move any locked executables out of the way so File extraction never fails with sharing violation
   Delete /REBOOTOK "$INSTDIR\xephyguard-agent.exe.old"
@@ -228,8 +310,12 @@ Section "Agent" SecAgent
     ${EndIf}
   ${EndIf}
   nsExec::ExecToLog 'sc.exe description XephyGuardAgent "Lab AI-use monitoring (see the XephyGuard notice)."'
-  nsExec::ExecToLog 'sc.exe failure XephyGuardAgent reset= 60 actions= restart/0/restart/0/restart/5000'
+  Pop $0
+  nsExec::ExecToLog 'sc.exe failure XephyGuardAgent ${SVC_FAILURE_ARGS}'
+  Pop $0
   nsExec::ExecToLog 'sc.exe failureflag XephyGuardAgent 1'
+  Pop $0
+  StrCpy $SVC_FAILURE_DISABLED "0"
   ; only administrators may stop/reconfigure the service
   nsExec::ExecToLog 'sc.exe sdset XephyGuardAgent "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)"'
 
@@ -264,22 +350,30 @@ Section "Agent" SecAgent
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Policies\System" "legalnoticecaption" "This computer is monitored by XephyGuard"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Policies\System" "legalnoticetext" "During lab sessions AI-tool use is recorded and, in tests, blocked. Programs, websites and typing/paste statistics are recorded, never what you type or your clipboard text. Lab staff can view this screen live and may save a screenshot as evidence; every view is logged."
 
-  ; write deploy-time CCC parameters into agent.toml before enrollment
-  FileOpen $2 "$COMMONPROGRAMDATA\XephyGuard\agent.toml" w
-  FileWrite $2 "# XephyGuard agent configuration. Managed by the agent; edit only with administrator rights.$\r$\n"
-  FileWrite $2 "[ccc]$\r$\n"
-  ${If} $CCC != ""
-    FileWrite $2 'host = "$CCC"$\r$\n'
+  ; write deploy-time CCC parameters into agent.toml on fresh install; on upgrade preserve [identity]/[paths]
+  ${IfNot} ${FileExists} "$COMMONPROGRAMDATA\XephyGuard\agent.toml"
+    FileOpen $2 "$COMMONPROGRAMDATA\XephyGuard\agent.toml" w
+    FileWrite $2 "# XephyGuard agent configuration. Managed by the agent; edit only with administrator rights.$\r$\n"
+    FileWrite $2 "[ccc]$\r$\n"
+    ${If} $CCC != ""
+      FileWrite $2 'host = "$CCC"$\r$\n'
+    ${EndIf}
+    FileWrite $2 "api_port = ${CCC_API_PORT}$\r$\n"
+    FileWrite $2 "discovery_port = ${CCC_DISCOVERY_PORT}$\r$\n"
+    ${If} $CAFP != ""
+      FileWrite $2 'ca_fingerprint = "$CAFP"$\r$\n'
+    ${EndIf}
+    FileClose $2
+  ${Else}
+    DetailPrint "Preserving existing agent.toml (updating [ccc] only if parameters were supplied)."
+    Call UpdateAgentTomlCcc
   ${EndIf}
-  FileWrite $2 "api_port = ${CCC_API_PORT}$\r$\n"
-  FileWrite $2 "discovery_port = ${CCC_DISCOVERY_PORT}$\r$\n"
-  ${If} $CAFP != ""
-    FileWrite $2 'ca_fingerprint = "$CAFP"$\r$\n'
-  ${EndIf}
-  FileClose $2
 
-  ; enrollment (parameters passed at deploy time via /ENROLLKEY=, /CAFP=, /CCC= or interactive dialog)
-  ${If} $KEY != ""
+  ; Re-check enrollment state after ACLs are ensured; skip re-enrollment when already enrolled.
+  Call CheckAlreadyEnrolled
+  ${If} $ALREADY_ENROLLED == "1"
+    DetailPrint "Existing enrollment detected (agent.crt and identity token present); skipping enrollment."
+  ${ElseIf} $KEY != ""
     StrCpy $1 ""
     ${If} $CCC != ""
       StrCpy $1 "$1 --ccc $\"$CCC$\""
