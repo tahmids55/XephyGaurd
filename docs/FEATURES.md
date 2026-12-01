@@ -1499,7 +1499,10 @@ MySQL, against a real Piston container or in a real lab exam.
   started on; another PC is refused ("ask your teacher", audited `lms.login.refused`) until the teacher uses **Move
   to another PC** (F133); then the next PC takes the attempt over and the old PC's session ends. Failures throttled
   5 per 5 min per exam and PC address (not per number, the PIN is shared); unknown number and wrong PIN answer alike.
-  Draft, closed and not-yet-started exams refused. One attempt per student and exam: the first entry sets
+  Draft, closed and not-yet-started exams refused. Once the exam's time is over (start + duration) a roll with no
+  attempt is refused ("This exam has ended"); a roll that already started may still sign back in. The page lists open
+  exams newest first and hides one whose time is over unless a late starter is still writing it (so an old exam left
+  open cannot be picked by mistake). One attempt per student and exam: the first entry sets
   `deadline_at` (server time, entry + duration) and the PC (`pcs.ip` = request address); a later entry re-enters the
   same attempt. Every entry audited (`lms.login` with roll, student, PC and address). No student account: the session
   holds the one attempt (`lms.attempt_id`, set after a session id change), so it never reaches a staff route;
@@ -1508,7 +1511,7 @@ MySQL, against a real Piston container or in a real lab exam.
   from the server's seconds (`js/lms-time.js`); signing in early is refused with the minutes left.
 - **Code:** `Lms/Http/Controllers/StudentAuthController.php`, `Lms/Http/Middleware/EnsureStudentAttempt.php`,
   `Attempt::enter`, `resources/views/lms/login.blade.php`, `App\Lms\LmsNotice`.
-- **Status:** working in tests (`LmsStudentLoginTest` 11, `LmsOpenSignInTest` 8).
+- **Status:** working in tests (`LmsStudentLoginTest` 14, `LmsOpenSignInTest` 8).
 - **Test:** 1. Open an exam with a PIN. 2. On a lab PC sign in with a roster number: the exam opens; a wrong PIN five
   times locks that PC out for 5 min.
 
@@ -1523,10 +1526,13 @@ MySQL, against a real Piston container or in a real lab exam.
   at once whatever start time was set; a draft is opened with the usual checks, a closed exam is refused; audited
   `lms.exam.start` with the previous status and start time. A start time still ahead shows a countdown on the exam
   page and list. The start time is typed in the lab timezone (Settings); the form warns when the computer's timezone
-  differs.
+  differs. An exam opened with an empty start time records the moment it opened, so its end (start + duration) is
+  known; an open exam past its end shows "Time over: no new sign-ins". Setting an exam to **Closed** submits and
+  grades every attempt still being written (audited `lms.submit` by=teacher), after a confirm that says how many
+  students are writing.
 - **Code:** `ExamController`, `QuestionController`, `OptionController`, `TestCaseController`,
   `resources/views/lms/manage/{index,show,_settings,_question}.blade.php`, `public/js/lms-builder.js`.
-- **Status:** working in tests (`LmsExamBuilderTest` 9, `LmsQuestionWithChildrenTest` 4, `LmsExamTypeTest` 6); page
+- **Status:** working in tests (`LmsExamBuilderTest` 11, `LmsQuestionWithChildrenTest` 4, `LmsExamTypeTest` 6); page
   rendered in headless Chrome, Save all and Start now not used by hand.
 - **Test:** 1. Create an MCQ exam with two questions. 2. Open it. 3. Editing a question after a student entered is
   refused.
@@ -1580,7 +1586,11 @@ MySQL, against a real Piston container or in a real lab exam.
 - **What:** `/lms/exams/{exam}/live` (+ `live.json`, polled every 5 s): every student who entered, with PC, state,
   time left, last activity, paste count and flags by kind. Lock / unlock, extend time (1–240 min) and force submit,
   for one student (`attempt_id`) or everyone still writing; submitted attempts are never touched; each change audited
-  per attempt (`lms.attempt.lock|unlock|extend`, `lms.submit` by=teacher). Open exams: **Move to another PC**
+  per attempt (`lms.attempt.lock|unlock|extend`, `lms.submit` by=teacher). Extending everyone (live view **Extend
+  all**, or **Extend time** on the exam page while it is open, at any time) makes the whole exam longer: the duration
+  grows by the minutes (at most 720 in all), so the exam ends later and students who sign in afterwards get the time
+  too, plus every attempt still being written (`lms.exam.extend` with the old and new duration). An attempt that was
+  already submitted is not reopened. Open exams: **Move to another PC**
   (`POST /lms/exams/{exam}/move`, one attempt) frees the roll from its PC (`lms.attempt.move`). Rows show the roll,
   the roster name when linked, and the PC (or its address when the CCC does not know it). While locked the server refuses answers,
   events, runs, language changes and the student's own submit (423); a lock does not stop the clock. Changes pushed as
@@ -1589,9 +1599,9 @@ MySQL, against a real Piston container or in a real lab exam.
   fails the action.
 - **Code:** `LiveController`, `Services/AttemptControl.php`, `Events/AttemptChanged.php`, `StudentBroadcastController`,
   `routes/channels.php`, `public/js/lms-live.js`, `resources/views/lms/manage/live.blade.php`, `lms/_lock.blade.php`.
-- **Status:** working in tests (`LmsLiveControlTest`, 9); not run with Reverb in a browser.
+- **Status:** working in tests (`LmsLiveControlTest`, 11); not run with Reverb in a browser.
 - **Test:** 1. Two students in an exam. 2. Lock one: their page shows the lock within 5 s and a run is refused.
-  3. Extend everyone by 5 min: both timers move.
+  3. Extend everyone by 5 min: both timers move, and the exam page shows the later end.
 
 ### F134. Grading, results, review and CSV
 - **What:** code exams are graded by the `GradeAttempt` job on submit and on **Grade again**: every test case
