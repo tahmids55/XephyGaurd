@@ -5,7 +5,7 @@ templates**, a student PC reaches **only** the CCC and the domains in those temp
 A template is a named set of allowed domains (e.g. "Python documentation"). Instructor request 2026-12-01.
 
 Status: **planned**, DECISIONS #40 **approved by the owner 2026-12-01** (with the open-decision answers and the
-contract below). Steps 1-4 (tables, seed templates, seed import, admin pages, profile picker, state-document fields) are done; nothing enforces an allowlist yet. Today XephyGuard has only the blocklist path:
+contract below). Steps 1-5 (tables, seed templates, seed import, admin pages, profile picker, state-document fields, proxy parsing) are done; nothing enforces an allowlist yet: since Step 5 an allowlist PC gets the blocking of a Test PC for its categories, not the allowlist itself. Today XephyGuard has only the blocklist path:
 `data/blocklists/*.txt` → `blocklist_entries` → `NetworkPolicyWriter` (state document) → `proxy/xg_netpolicy`
 (Unbound, nftables, mitmproxy).
 
@@ -106,8 +106,31 @@ Three new fields in the state document `NetworkPolicyWriter` writes. All existin
   already did. Tests: `AllowlistNetStateTest`, `NetworkPolicyWriterTest`. **Gap until Step 5:** today's proxy
   ignores `groups.allowlist` (not in `GROUP_PRECEDENCE`), so an allowlist PC gets no network blocking at all, not even
   its AI categories; Steps 5-8 should land before any deployment with an allowlist profile in use.
-- [ ] 5 proxy: `xg_netpolicy.state` parses and validates the new fields (missing = today, fail closed, precedence);
+- [x] 5 proxy: `xg_netpolicy.state` parses and validates the new fields (missing = today, fail closed, precedence);
   tests with server-shaped documents.
+  Done 2026-12-01. `GROUPS` gains `allowlist`, `GROUP_PRECEDENCE` = exempt, isolated, allowlist, test, block_ai
+  (`_disjoint`, `group_of`); `groups.allowlist` IPs are checked like the other groups. New `State.allowlists` /
+  `State.allowlist_clients` (None = not in the document) and `State.allowlist_for(ip)`: None = not an allowlist PC,
+  else the allowed `DomainSet` (subdomains match), **empty = CCC only**. A document without the allowlist fields gives
+  exactly the State it gave before (no `groups.allowlist` key is added; `BASE_GROUPS` are the four that always exist).
+  Fail closed (the PC stays in `groups.allowlist` with an empty set, warning in `skipped`): an IP with no key, a key
+  with no list, a list that is not a list, an IP under two keys (its other keys' PCs keep their lists). A client IP
+  that `groups.allowlist` does not list is added to it (restricted) and precedence decides (exempt / isolated still
+  win). Bad entries inside a list are skipped: non-strings and anything that is not a plain domain name (a scheme,
+  port, path or `*.` prefix is skipped, not trimmed, so a bad entry only allows less). `allowlists` /
+  `allowlist_clients` that are not objects fail closed for every allowlist PC instead of rejecting the document
+  (I-PROXY-19 rejects other wrong types): a rejected document keeps the last good one, in which the PCs of a
+  just-started allowlist session may have had open internet. A wrong `groups.allowlist` or
+  `group_categories.allowlist` type still rejects the document. Keys are opaque. `in_session`'s fallback counts
+  allowlist PCs. Closing the Step 4 gap (owner-approved, same commit): `generate.py` puts allowlist PCs into the nft
+  `test_clients` set (`NFT_SET_OF`; the installed ruleset has no `allowlist_clients` set and flushing a missing set
+  would fail the whole `sets.nft`), so they get no forwarded egress, and their conntrack entries are flushed when they
+  join; Unbound gets an `xg_allowlist` view (NXDOMAIN for `group_categories.allowlist` + `always_block`), written only
+  while an allowlist PC exists; `proxy.json` carries the cleaned `allowlists` / `allowlist_clients` only when present;
+  `proxy_logic` treats `allowlist` like `test` (TLS without SNI refused, selective inspection and path-rule hosts,
+  udm14 rewrite). A lab without an allowlist PC gets byte-identical Unbound, nft and proxy files. Tests:
+  `proxy/tests/test_allowlist_state.py`. **Still not enforced:** the allowed set is not used yet, so an allowlist PC
+  reaches every non-blocked host through the proxy (Steps 6-8).
 - [ ] 6 proxy: Unbound view per allowlist key: answer only allowed names (and CCC names), refuse the rest; blocklist
   categories still win.
 - [ ] 7 proxy: mitmproxy SNI / Host check for allowlist clients (passthrough only allowed, not blocked hosts; no new

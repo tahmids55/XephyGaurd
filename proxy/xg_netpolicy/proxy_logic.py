@@ -22,6 +22,12 @@ from typing import Any
 from .domains import DomainSet, InspectHosts, PathRules, never_inspect
 from .state import GROUPS, State
 
+# Groups whose PCs get selective inspection, path rules and the udm14 rewrite, and (RESTRICTED_NO_SNI)
+# have TLS without SNI refused. allowlist PCs (F135, allowlist Step 5) get what Test PCs get until
+# allowlist Step 7 adds the allowed-host check: never less blocking than test / block_ai.
+RESTRICTED = ("test", "block_ai", "allowlist")
+RESTRICTED_NO_SNI = ("test", "allowlist")
+
 log = logging.getLogger("xg-proxy")
 
 # AI-endpoint signatures (I-PROXY-21). They live in data/network/proxy.yaml (google_search_hosts,
@@ -319,13 +325,13 @@ class PolicyCache:
         if group == "isolated":
             return TlsDecision("block", "isolated", sni, "PC is isolated")
         if not sni:
-            if group == "test":
+            if group in RESTRICTED_NO_SNI:
                 return TlsDecision("block", "no_sni", None, "TLS without SNI is not allowed in Test mode")
             return TlsDecision("pass")
         hit = self.blocked(group).matches(sni)
         if hit:
             return TlsDecision("block", self.state.category_of(hit), hit, "domain blocklist")
-        restricted = group in ("test", "block_ai")
+        restricted = group in RESTRICTED
         if (
             restricted or (self.wants_google_rewrite(client_ip) and self.search_ai.is_search_host(sni))
         ) and self._inspect.matches(sni):
@@ -384,8 +390,8 @@ class PolicyCache:
         if "udm14_clients" in self.state.google and isinstance(self.state.google.get("udm14_clients"), list):
             if ip in self.state.google["udm14_clients"]:
                 return True
-            return group in ("test", "block_ai") and bool(self.state.google.get("force_udm14", False))
-        return group in ("test", "block_ai") and bool(self.state.google.get("force_udm14", True))
+            return group in RESTRICTED and bool(self.state.google.get("force_udm14", False))
+        return group in RESTRICTED and bool(self.state.google.get("force_udm14", True))
 
 
 def loggable_path(path: str, limit: int = 512) -> str:

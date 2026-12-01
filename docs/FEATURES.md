@@ -771,18 +771,27 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
   profile whose templates are gone or have no enabled entry gets `[]` (CCC only). The new keys are written only while
   an allowlist PC exists. Every template change (create, rename, add, import, toggle, remove, template delete) and
   every profile save rewrites the state.
+- **Proxy (Step 5):** `xg_netpolicy.state` reads the fields: precedence exempt, isolated, allowlist, test, block_ai;
+  `State.allowlist_for(ip)` gives the allowed domains (empty = CCC only); anything missing or broken for an allowlist
+  PC fails closed to CCC only (warning in `skipped`), bad entries inside a list are skipped; a document without the
+  fields reads as before. Until Steps 6-8 an allowlist PC is blocked like a Test PC for its own categories: nft
+  `test_clients` (no forwarded egress), Unbound view `xg_allowlist` (its categories + DoH), proxy as for test
+  (domains, no-SNI refusal, selective inspection, path rules, udm14).
 - **Code:** `S/Services/AllowlistService.php` (normalize: IPs and paths refused with a reason; seed import; staff
   create / rename / add / import / toggle / remove), `S/Http/Controllers/Web/AllowlistController.php`,
   `resources/views/allowlists/`, `S/Models/AllowlistTemplate.php`,
   `S/Models/AllowlistEntry.php`, migration `2026_12_01_000400_create_allowlist_tables.php`; imported by
   `Bootstrap::run`. Profile pick: `ProfileController::saveProfile`, `Profile::allowlistTemplates()`,
-  `resources/views/profiles/index.blade.php`. State document: `NetworkPolicyWriter::allowlists()`.
-- **Status:** planned. Steps 1-4 of 10 done: tables, seed templates, seed import (`AllowlistTest`), the admin
-  pages (`AllowlistUiTest`), the profile picker with template delete (`ProfileAllowlistTest`) and the state-document
-  fields (`AllowlistNetStateTest`); pages rendered in tests, not looked at in a browser. **Nothing enforces an
-  allowlist yet**: the profile field is not sent to agents, and the proxy ignores the new fields until Step 5, so
-  until Steps 5-8 an allowlist PC is in no group the proxy knows and gets **no network blocking at all** (also not its
-  AI categories); do not deploy a CCC with an allowlist profile in use before then.
+  `resources/views/profiles/index.blade.php`. State document: `NetworkPolicyWriter::allowlists()`. Proxy:
+  `proxy/xg_netpolicy/state.py` (`allowlist_for`, `_allowlist_*`), `generate.py` (`NFT_SET_OF`, `xg_allowlist`),
+  `proxy_logic.py` (`RESTRICTED`).
+- **Status:** planned. Steps 1-5 of 10 done: tables, seed templates, seed import (`AllowlistTest`), the admin
+  pages (`AllowlistUiTest`), the profile picker with template delete (`ProfileAllowlistTest`), the state-document
+  fields (`AllowlistNetStateTest`) and the proxy parsing (`proxy/tests/test_allowlist_state.py`); pages rendered in
+  tests, not looked at in a browser; proxy side tested with generated files only, never on a gateway. **Nothing
+  enforces an allowlist yet**: the profile field is not sent to agents, and the allowed set is parsed but not used,
+  so until Steps 6-8 an allowlist PC gets the blocking of a Test PC for its profile's categories (no forwarded
+  egress, its categories and DoH blocked by DNS and proxy) and reaches every other host through the proxy.
 - **Test:** 1. `php artisan test --filter=Allowlist`. 2. As admin open Plan → Allowlists, open "Python documentation",
   add `peps.python.org`, then try `10.0.0.1`: refused with the reason; the audit log shows `allowlist.add`.
   3. Profiles → "Test: AI blocked": tick "Python documentation", save; the audit log's `profile.save` row lists
@@ -812,7 +821,7 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 
 ### F65. DNS sinkhole with per-PC views (Unbound)
 - **What:** PCs in a blocking session get NXDOMAIN/sinkhole for blocklisted domains; others resolve
-  normally.
+  normally. Allowlist PCs (F135) get view `xg_allowlist` (their categories + DoH) until allowlist Step 6.
 - **Trigger:** Docker service `netpolicy`; reads net state.
 - **Code:** `proxy/xg_netpolicy/` (`generate.py`, `domains.py`, `state.py`), `proxy/dns/unbound.conf`,
   `ccc-deploy/docker/netpolicy-run.sh`.
@@ -822,7 +831,7 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 - **Test:** 1. Start a Test session. 2. On the PC `nslookup chatgpt.com <ccc-ip>` is blocked.
 
 ### F66. nftables gateway rules
-- **What:** forwards lab traffic, redirects HTTP(S) to the proxy, blocks DoH/DoT IPs and QUIC, gives Test-mode PCs no forwarded egress, and drops VPN/tunnel ports (`vpn_ports` in `data/network/proxy.yaml`) for block_ai PCs only.
+- **What:** forwards lab traffic, redirects HTTP(S) to the proxy, blocks DoH/DoT IPs and QUIC, gives Test-mode PCs no forwarded egress (allowlist PCs, F135, are put into `test_clients` too until allowlist Step 8), and drops VPN/tunnel ports (`vpn_ports` in `data/network/proxy.yaml`) for block_ai PCs only.
   In `forward`, before the established accept, so an earlier tunnel stops too (`forward_drops_vpn_ports_for_block_ai_before_established`); `exempt_clients` is filled but no rule reads it. VPNs on 443/80 are not covered.
 - **Code:** `proxy/nftables/xephyguard.nft`, `xg_netpolicy` (`apply_skips_nft_in_proxy_only_or_without_table`).
 - **Status:** partly working (ruleset syntax checked in CI; never run on a real gateway).

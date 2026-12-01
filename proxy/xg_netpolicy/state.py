@@ -8,11 +8,16 @@ import pathlib
 from dataclasses import dataclass, field
 from typing import Any
 
-from .domains import DomainSet, PathRules
+from .domains import DomainSet, PathRules, normalize_domain
 
-GROUPS = ("test", "block_ai", "isolated", "exempt")
+# groups every State has (from_dict adds a missing one as []); "allowlist" is in `groups` only when
+# the document lists it or allowlist_clients names a PC, so a document without the allowlist fields
+# gives exactly the State it gave before allowlist Step 5
+BASE_GROUPS = ("test", "block_ai", "isolated", "exempt")
+GROUPS = BASE_GROUPS + ("allowlist",)
 # A PC listed in several groups is kept only in the first of these (State._disjoint, I-PROXY-28).
-GROUP_PRECEDENCE = ("exempt", "isolated", "test", "block_ai")
+# allowlist (F135, docs/plan/allowlist.md): after exempt and isolated, before test and block_ai.
+GROUP_PRECEDENCE = ("exempt", "isolated", "allowlist", "test", "block_ai")
 
 log = logging.getLogger("xg-netpolicy.state")
 
@@ -45,7 +50,7 @@ class State:
     agent_port: int = 8443
     # None = the document has no (or a null) network_mode; generate then uses env XG_NETWORK_MODE
     network_mode: str | None = None
-    groups: dict[str, list[str]] = field(default_factory=lambda: {g: [] for g in GROUPS})
+    groups: dict[str, list[str]] = field(default_factory=lambda: {g: [] for g in BASE_GROUPS})
     categories: dict[str, list[str]] = field(default_factory=dict)
     path_rules: dict[str, list[str]] = field(default_factory=dict)
     group_categories: dict[str, list[str]] = field(default_factory=dict)
@@ -64,12 +69,20 @@ class State:
     # the CCC's raw-event retention in days (`retention_days_raw` setting, server S-64); the spill
     # purge uses it over env XG_RETENTION_RAW_DAYS. None = not in the document (older CCC) or unusable
     retention_days_raw: int | None = None
+    # allowlist mode (F135, docs/plan/allowlist.md "State-document contract"): {key: [domains]} and
+    # {key: [client ips]}. None = not in the document (the server writes them only while an allowlist
+    # PC exists). Keys are opaque. validate() cleans both (see _allowlist_*); look up with allowlist_for().
+    allowlists: dict[str, list[str]] | None = None
+    allowlist_clients: dict[str, list[str]] | None = None
     # entries dropped by validate() as "<where>: <entry> (<reason>)"; not read from the document
     skipped: list[str] = field(default_factory=list)
     # lookup tables for category_of/path_rules_for_group/path_rule_match (I-PROXY-20), built by
     # build_index() (PolicyCache.reload, or on first use) and dropped by validate(); never read
     # from the document
     _index: "_Index | None" = field(default=None, repr=False, compare=False)
+    # client ip in groups.allowlist -> its allowlists key, or None = CCC only (fail closed); built by
+    # validate(), never read from the document
+    _allowlist_key: dict[str, str | None] = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "State":
@@ -78,7 +91,7 @@ class State:
             if hasattr(s, k) and not k.startswith("_"):
                 setattr(s, k, v)
         s.validate()
-        for g in GROUPS:
+        for g in BASE_GROUPS:
             s.groups.setdefault(g, [])
         return s
 
@@ -108,7 +121,9 @@ class State:
             if not isinstance(ips, list):
                 raise ValueError(f"groups.{g} must be a list, not {type(ips).__name__}")
             groups[g] = self._pc_ips(f"groups.{g}", ips, net)
+        client_key = self._allowlist_clients_of(groups, net)
         self.groups = self._disjoint(groups)
+        self._allowlist_keys(client_key)
         udm = self.google.get("udm14_clients")
         if udm is not None:
             if not isinstance(udm, list):
@@ -226,6 +241,104 @@ class State:
                 out[g] = kept
         return out
 
+    # -- allowlist mode (F135) ----------------------------------------------------------------
+    # Contract: docs/plan/allowlist.md "State-document contract". Missing fields = today's behaviour.
+    # Everything else that is broken fails closed for the PCs it concerns: such a PC stays in
+    # groups.allowlist and gets nothing but the CCC (allowlist_for() returns an empty DomainSet),
+    # never "no allowlist". A wrong top-level type (allowlists or allowlist_clients not an object)
+    # does NOT reject the document as other fields do (I-PROXY-19): rejecting keeps the last good
+    # document, in which a PC of a just-started allowlist session may have had open internet; failing
+    # closed per PC restricts only the allowlist PCs and still applies the new document to all others.
+
+    def _skip(self, where: str, what: Any, reason: str) -> None:
+        self.skipped.append(f"{where}: {what!r} ({reason})")
+        log.warning("%s: %r, %s", where, what, reason)
+
+    def _allowlist_dict(self, name: str) -> dict[str, Any] | None:
+        v = getattr(self, name)
+        if v is None or isinstance(v, dict):
+            return v
+        if v == []:      # PHP json_encode writes an empty array as []
+            return {}
+        self._skip(name, _type_name(v), "not an object; every allowlist PC gets only the CCC")
+        return {}
+
+    def _allowlist_clients_of(self, groups: dict[str, list[str]], net: Any) -> dict[str, str | None]:
+        """Cleans `allowlists` (bad entries skipped) and reads `allowlist_clients` into {ip: key};
+        an IP under two keys maps to None (CCC only). A client IP missing from groups.allowlist is
+        added to it, so it is restricted, and _disjoint then applies the group precedence (exempt
+        and isolated still win; test and block_ai lose)."""
+        lists = self._allowlist_dict("allowlists")
+        if lists is not None:
+            cleaned: dict[str, list[str]] = {}
+            for key, doms in lists.items():
+                if not isinstance(doms, list):
+                    self._skip(f"allowlists.{key}", _type_name(doms), "not a list; its PCs get only the CCC")
+                    continue
+                cleaned[key] = self._allowed_domains(f"allowlists.{key}", doms)
+            lists = cleaned
+        self.allowlists = lists
+
+        clients = self._allowlist_dict("allowlist_clients")
+        client_key: dict[str, str | None] = {}
+        if clients is None:
+            self.allowlist_clients = None
+            return client_key
+        for key, ips in clients.items():
+            if not isinstance(ips, list):
+                self._skip(f"allowlist_clients.{key}", _type_name(ips), "not a list; its PCs get only the CCC")
+                continue
+            for ip in self._pc_ips(f"allowlist_clients.{key}", ips, net):
+                if ip not in client_key:
+                    client_key[ip] = key
+                elif client_key[ip] not in (key, None):
+                    self._skip(f"allowlist_clients.{key}", ip, f"also under {client_key[ip]}; this PC gets only the CCC")
+                    client_key[ip] = None
+        for ip in client_key:
+            listed = groups.setdefault("allowlist", [])
+            if ip not in listed:
+                self._skip("allowlist_clients", ip, "not in groups.allowlist; added to it (restricted)")
+                listed.append(ip)
+        self.allowlist_clients = {}   # rebuilt by _allowlist_keys
+        return client_key
+
+    def _allowed_domains(self, where: str, entries: list[Any]) -> list[str]:
+        """Plain domain names only, normalized, sorted, de-duplicated. An entry normalize_domain would
+        widen or reinterpret (a scheme, port, path or "*." prefix) is skipped, not trimmed: a bad entry
+        only ever allows less."""
+        kept: set[str] = set()
+        for e in entries:
+            if not isinstance(e, str):
+                self._skip(where, e, f"not a string ({_type_name(e)}), skipped")
+                continue
+            d = normalize_domain(e)
+            if d is None or d != e.strip().lower().rstrip("."):
+                self._skip(where, e, "not a plain domain name, skipped")
+                continue
+            kept.add(d)
+        return sorted(kept)
+
+    def _allowlist_keys(self, client_key: dict[str, str | None]) -> None:
+        """Builds _allowlist_key for every IP left in groups.allowlist (after _disjoint) and reduces
+        `allowlist_clients` to the usable mappings: an IP in no key, under two keys, or whose key has
+        no list in `allowlists` stays in groups.allowlist but in no key (= CCC only, the same reading a
+        second parse of the cleaned document gives). IPs that exempt or isolated won are dropped."""
+        self._allowlist_key = {}
+        lists = self.allowlists or {}
+        no_list: set[str] = set()
+        for ip in self.groups.get("allowlist", []):
+            key = client_key.get(ip)
+            if ip not in client_key:
+                self._skip("groups.allowlist", ip, "no key in allowlist_clients; this PC gets only the CCC")
+            elif key is not None and key not in lists:
+                if key not in no_list:
+                    no_list.add(key)
+                    self._skip("allowlist_clients", key, "key has no list in allowlists; its PCs get only the CCC")
+                key = None
+            self._allowlist_key[ip] = key
+            if key is not None and self.allowlist_clients is not None:
+                self.allowlist_clients.setdefault(key, []).append(ip)
+
     def _vpn_ports(self, entries: Any) -> list[str]:
         """Canonical "port/proto" entries, de-duplicated in their order. A bad entry is dropped with
         a warning; a missing list, a non-list or one with nothing valid left gives the defaults."""
@@ -276,7 +389,19 @@ class State:
         ip = ip.removeprefix("::ffff:")
         if self.session_clients is not None:
             return ip in self.session_clients
-        return self.group_of(ip) in ("test", "block_ai", "exempt")
+        return self.group_of(ip) in ("test", "block_ai", "exempt", "allowlist")
+
+    def allowlist_for(self, ip: str | None) -> DomainSet | None:
+        """The domains an allowlist PC may reach besides the CCC (their subdomains match too), or None
+        when the PC is not in groups.allowlist (no allowlist applies). An empty set = CCC only: also
+        the answer for every PC whose allowlist is missing or broken (fail closed). The blocklist still
+        wins: blocked_domains_for_group("allowlist") is checked on top (decision 2)."""
+        if self.group_of(ip) != "allowlist":
+            return None
+        key = self._allowlist_key.get((ip or "").removeprefix("::ffff:"))
+        if key is None:
+            return DomainSet()
+        return self._idx().allowed.get(key) or DomainSet()
 
     def blocked_domains_for_group(self, group: str | None) -> DomainSet:
         cats = list(self.always_block)
@@ -302,7 +427,8 @@ class State:
                 rules += self.path_rules.get(c, [])
             group_rules[g] = PathRules.of(rules)
         order = {c: i for i, c in enumerate(self.categories)}
-        self._index = _Index(cat_of, order, cat_rules, group_rules)
+        allowed = {k: DomainSet.of(v) for k, v in (self.allowlists or {}).items()}
+        self._index = _Index(cat_of, order, cat_rules, group_rules, allowed)
         return self._index
 
     def _idx(self) -> "_Index":
@@ -340,3 +466,4 @@ class _Index:
     order: dict[str, int]               # category -> position in State.categories
     cat_rules: dict[str, PathRules]     # category -> its path rules
     group_rules: dict[str, PathRules]   # group -> path rules of all its categories
+    allowed: dict[str, DomainSet]       # allowlists key -> its allowed domains (F135)
