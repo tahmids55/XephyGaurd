@@ -107,6 +107,7 @@ void Agent::apply_policy(const Policy& p) {
         reevaluate_ = true;
     }
     next_run_.clear();
+    if (plat_.processes) plat_.processes->set_kill_exempt(policy_.kill_exempt);
     if (plat_.system) {
         plat_.system->set_exam_mode(p.mode == Mode::test);
         apply_extension_blocklist();

@@ -15,6 +15,7 @@
 
 #include "win_common.hpp"
 #include "xg/ipc_framing.hpp"
+#include "xg/policy.hpp"
 #include "xg/spsc_ring.hpp"
 #include "xg/util.hpp"
 
@@ -682,6 +683,40 @@ TEST_CASE("Windows DeviceMonitor uses CM_Register_Notification, stops cleanly, a
         REQUIRE(dm->start([](const DeviceInfo&) {}));
         dm->stop();
     }
+}
+
+TEST_CASE("Windows ProcessMonitor::kill walks full descendant tree with creation-time and kill_exempt guards (BUG-33)") {
+    const auto exempt = Policy::default_for(Mode::test).kill_exempt;
+    // Tree rooted at PID 100 (start_time = 1000):
+    //   100 (ollama, t=1000)
+    //    ├── 200 (llama-server, t=1050) -> child (KILL)
+    //    │    ├── 300 (worker.exe, t=1100) -> grandchild (KILL)
+    //    │    └── 301 (older-reused.exe, t=900) -> started BEFORE parent 200 (SKIP!)
+    //    ├── 201 (conhost.exe, t=1010) -> in kill_exempt (SKIP!)
+    //    │    └── 302 (child-of-exempt.exe, t=1020) -> under exempt process (SKIP!)
+    //    ├── 202 (reused-pid.exe, t=500) -> started BEFORE root 100 (SKIP!)
+    //    └── 203 (svchost.exe, t=1060) -> in kill_exempt (SKIP!)
+    //   Plus a cycle (400 <-> 401 under 300) that must not loop forever.
+    std::vector<win::ProcTreeNode> all = {
+        {200, 100, 1050, R"(C:\Tools\llama-server.exe)"},
+        {300, 200, 1100, "worker.exe"},
+        {301, 200, 900, "older-reused.exe"},
+        {201, 100, 1010, R"(C:\Windows\System32\conhost.exe)"},
+        {302, 201, 1020, "child-of-exempt.exe"},
+        {202, 100, 500, "reused-pid.exe"},
+        {203, 100, 1060, R"(C:\Windows\System32\svchost.exe)"},
+        {400, 300, 1200, "greatgrand.exe"},
+        {300, 400, 1100, "worker.exe"},  // synthetic cycle back-edge
+    };
+    const auto got = win::collect_kill_descendants_for_tests(100, 1000, all, exempt);
+    std::vector<DWORD> pids;
+    for (const auto& n : got) pids.push_back(n.pid);
+    CHECK(pids == std::vector<DWORD>{200, 300, 400});
+
+    // Live safety checks on ProcessMonitor::kill: system PID 4 and self PID must never be killed.
+    auto pm = win::make_process_monitor();
+    CHECK_FALSE(pm->kill(4, 0));
+    CHECK_FALSE(pm->kill(int64_t(GetCurrentProcessId()), 0));
 }
 
 #endif

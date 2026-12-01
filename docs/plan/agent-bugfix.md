@@ -172,7 +172,7 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
 - [x] 31. **BUG-34** `agent/core/src/uplink.cpp`: keep pending evidence upload on transient network/5xx errors and retry
   until the 60 s nonce deadline (use a small bounded queue instead of blindly overwriting `evidence_`); detect
   `UplinkView` realtime config changes (`app_key`/`channel`/`ccc_host`) in `Realtime::run` and reconnect. Unit tests.
-- [ ] 32. **BUG-33** `agent/platform/windows/process_monitor_win.cpp` + `agent/core/src/policy.cpp`: walk the full
+- [x] 32. **BUG-33** `agent/platform/windows/process_monitor_win.cpp` + `agent/core/src/policy.cpp`: walk the full
   descendant tree (including grandchildren) in `kill()`, killing children only if creation time >= parent's and exe is
   not in `kill_exempt`; add `svchost`, `sihost`, `taskhostw`, `conhost`, `ctfmon`, `fontdrvhost` to `kill_exempt`. Tests.
 - [ ] 33. **BUG-35 (rest)**:

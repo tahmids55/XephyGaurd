@@ -18,6 +18,16 @@ std::string process_user(DWORD pid);
 std::string profiles_dir();
 
 std::unique_ptr<IProcessMonitor> make_process_monitor();
+/// Process node used to walk descendant trees safely in ProcessMonitor::kill (BUG-33).
+struct ProcTreeNode {
+    DWORD pid = 0;
+    DWORD ppid = 0;
+    uint64_t start_time = 0;
+    std::string exe_name;
+};
+std::vector<ProcTreeNode> collect_kill_descendants_for_tests(DWORD root_pid, uint64_t root_start,
+                                                             const std::vector<ProcTreeNode>& all,
+                                                             const std::set<std::string>& kill_exempt);
 std::unique_ptr<INetworkMonitor> make_network_monitor();
 /// Bounded per-5-tuple TLS SNI table for Windows AI traffic matching (BUG-19 Option A).
 struct SniFlowTable {

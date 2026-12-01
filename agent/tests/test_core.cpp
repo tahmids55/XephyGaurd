@@ -733,3 +733,11 @@ TEST_CASE("EventQueue handles busy lock, corrupted seq_high_water, NULL text, WA
     std::error_code ec;
     fs::remove_all(dir, ec);
 }
+
+TEST_CASE("Policy::default_for kill_exempt protects critical Windows system executables (BUG-33)") {
+    const Policy p = Policy::default_for(Mode::test);
+    for (const char* name : {"svchost", "sihost", "taskhostw", "conhost", "ctfmon", "fontdrvhost",
+                             "csrss", "lsass", "winlogon", "explorer", "xephyguard-agent", "xephyguard-helper"}) {
+        CHECK(p.kill_exempt.contains(name));
+    }
+}

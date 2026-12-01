@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -27,6 +28,8 @@ public:
     /// Terminates `pid`. With `expected_start` != 0 it acts only if that pid still has this start time
     /// (ProcessInfo::start_time), checked race-free (pidfd / process handle), so a reused pid is never hit.
     virtual bool kill(int64_t pid, int64_t expected_start = 0) = 0;
+    /// Updates normalized executable names that must never be terminated (including as descendants, BUG-33).
+    virtual void set_kill_exempt(std::set<std::string> /*exempt*/) {}
     virtual void stop() = 0;
 };
 
