@@ -72,8 +72,8 @@ class DashboardController extends Controller
         ]);
     }
 
-    /** Noisy or bulk event types left out of the lab-wide feed (still in the per-PC inspector). */
-    private const FEED_SKIP = ['key_stats', 'heartbeat', 'process_snapshot', 'extension_scan', 'artifact_scan', 'window_focus', 'process_stop'];
+    /** Noisy or bulk event types left out of the lab-wide feed (still in the per-PC inspector; command_result in neither: screen_lease acks). */
+    private const FEED_SKIP = ['key_stats', 'heartbeat', 'process_snapshot', 'extension_scan', 'artifact_scan', 'window_focus', 'process_stop', 'command_result'];
 
     /** Open alerts (newest 500) plus the 30 most recently reviewed, in the dashboard's payload shape. */
     private function recentAlerts()
