@@ -1,8 +1,12 @@
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <thread>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include "fakes.hpp"
 #include "xg/agent.hpp"
@@ -1154,4 +1158,23 @@ TEST_CASE("Agent::check_helpers reconciles screen_relay source on Fast User Swit
         CHECK(a.screen_source() == 0);
     }
     fs::remove_all(dir);
+}
+
+TEST_CASE("resolve_enroll_key prefers --key and falls back to XG_ENROLL_KEY env var (BUG-23)") {
+    auto set_env = [](const char* val) {
+#ifdef _WIN32
+        SetEnvironmentVariableA("XG_ENROLL_KEY", val);
+#else
+        if (val) ::setenv("XG_ENROLL_KEY", val, 1);
+        else ::unsetenv("XG_ENROLL_KEY");
+#endif
+    };
+    set_env(nullptr);
+    CHECK(resolve_enroll_key("").empty());
+    CHECK(resolve_enroll_key("cli-key-1").compare("cli-key-1") == 0);
+
+    set_env("env-secret-key");
+    CHECK(resolve_enroll_key("") == "env-secret-key");
+    CHECK(resolve_enroll_key("cli-wins") == "cli-wins");
+    set_env(nullptr);
 }

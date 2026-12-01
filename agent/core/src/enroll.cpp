@@ -1,6 +1,11 @@
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <thread>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include "xg/agent.hpp"
 #include "xg/crypto.hpp"
@@ -43,10 +48,29 @@ void apply_discovery(Config& cfg, const net::DiscoveryResult& d) {
     cfg.api_port = d.api_port;
 }
 
+std::string resolve_enroll_key(const std::string& cli_key) {
+    if (!cli_key.empty()) return cli_key;
+#ifdef _WIN32
+    DWORD len = GetEnvironmentVariableA("XG_ENROLL_KEY", nullptr, 0);
+    if (len > 1 && len <= 4096) {
+        std::string val(len - 1, '\0');
+        DWORD got = GetEnvironmentVariableA("XG_ENROLL_KEY", val.data(), len);
+        if (got > 0 && got < len) {
+            val.resize(got);
+            return val;
+        }
+    }
+    return {};
+#else
+    const char* v = std::getenv("XG_ENROLL_KEY");
+    return (v && *v) ? std::string(v) : std::string{};
+#endif
+}
+
 int enroll(Config& cfg, const std::string& config_path, const EnrollOptions& o, ISystemInfo& sys,
            ITrustStore* trust) {
     if (o.key.empty()) {
-        std::cerr << "enroll: --key is required (shown on the CCC 'Add a PC' page)\n";
+        std::cerr << "enroll: --key or XG_ENROLL_KEY is required (shown on the CCC 'Add a PC' page)\n";
         return 2;
     }
     // 1. Locate the CCC.

@@ -255,6 +255,9 @@ struct EnrollOptions {
     int wait_timeout_s = 0;     // 0 = forever
     bool trust_on_first_use = false;
 };
+/// Resolves the enrollment key from `--key` or the `XG_ENROLL_KEY` environment variable (BUG-23).
+std::string resolve_enroll_key(const std::string& cli_key);
+
 int enroll(Config& cfg, const std::string& config_path, const EnrollOptions& opts, ISystemInfo& sys,
            ITrustStore* trust = nullptr);
 /// Takes the CCC address from a discovery reply; never its CA fingerprint.
