@@ -101,10 +101,16 @@ def main() -> None:
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     bind_lab_interface(s)
     s.bind(("0.0.0.0", PORT))   # broadcasts reach only a wildcard bind; XG_LAN_IF and the filter limit it
+    # Wake up every second: on Windows a blocked recvfrom never sees Ctrl+C, which is how WinSW stops the service;
+    # left waiting, the stop counts as a crash and the service's restart-on-failure starts it again.
+    s.settimeout(1.0)
     log.info("discovery responder on udp/%d", PORT)
     while True:
         try:
-            data, addr = s.recvfrom(2048)
+            try:
+                data, addr = s.recvfrom(2048)
+            except TimeoutError:   # socket.timeout; KeyboardInterrupt is raised here or at the next call
+                continue
             if network is not None and ipaddress.ip_address(addr[0]) not in network:
                 continue
             if not limiter.allow(addr[0], time.monotonic()):
@@ -118,4 +124,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:   # a requested stop (Ctrl+C from WinSW, or a terminal): exit 0, not a crash
+        log.info("discovery responder stopped")

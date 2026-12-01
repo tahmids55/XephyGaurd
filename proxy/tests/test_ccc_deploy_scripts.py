@@ -83,6 +83,9 @@ def _fake_socket(queue, sent, opts=None, bind_error=None):
         def bind(self, addr):
             pass
 
+        def settimeout(self, t):
+            pass
+
         def recvfrom(self, n):
             if not self.queue:
                 raise KeyboardInterrupt
@@ -155,6 +158,9 @@ def test_discovery_loop_survives_bad_datagrams_and_send_errors(monkeypatch):
         def bind(self, addr):
             pass
 
+        def settimeout(self, t):
+            pass
+
         def recvfrom(self, n):
             if not self.queue:
                 raise KeyboardInterrupt   # ends the test; not caught by the loop
@@ -169,6 +175,50 @@ def test_discovery_loop_survives_bad_datagrams_and_send_errors(monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         discovery.main()
     assert sent == ["10.0.0.7"]   # the send error on .6 did not stop the loop
+
+
+def test_discovery_stops_promptly_on_ctrl_c_while_idle(monkeypatch):
+    """WinSW stops the service with Ctrl+C; a blocked recvfrom on Windows never sees it, the stop then counts
+    as a crash and restart-on-failure starts the service again. A real socket, no traffic: the signal must
+    still end the loop within the 1 s receive timeout."""
+    import _thread
+    import socket
+    import threading
+    import time
+
+    monkeypatch.delenv("XG_LAB_SUBNET", raising=False)
+    monkeypatch.delenv("XG_LAN_IF", raising=False)
+    monkeypatch.setattr(discovery, "PORT", 0)
+    made = []
+    real_socket = socket.socket
+
+    def capture(*a):
+        s = real_socket(*a)
+        made.append(s)
+        return s
+
+    monkeypatch.setattr(discovery.socket, "socket", capture)
+    timed_out = []
+
+    def watchdog():   # without the fix the test would hang: after 0.3 s signal, after 5 s unblock and fail
+        time.sleep(0.3)
+        _thread.interrupt_main()
+        time.sleep(5)
+        if made:
+            timed_out.append(True)
+            port = made[0].getsockname()[1]
+            with real_socket(socket.AF_INET, socket.SOCK_DGRAM) as w:
+                w.sendto(b"x", ("127.0.0.1", port))
+
+    threading.Thread(target=watchdog, daemon=True).start()
+    start = time.monotonic()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            discovery.main()
+    finally:
+        for s in made:
+            s.close()
+    assert not timed_out and time.monotonic() - start < 3
 
 
 # -- ccc-deploy Step 20 (I-CCC-14): base images pinned by exact tag and digest, no toolchain download --
