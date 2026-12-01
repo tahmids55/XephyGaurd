@@ -309,7 +309,11 @@ keeps its own category and event; every other host the allowlist refuses is ship
 (lower case, no trailing dot), whatever the layer, so a CONNECT, its ClientHello and a request for the same host give one
 event per 5 minutes (`deduped_allowlist` in `proxy-stats.json`). Beyond 30 refusal events of one PC in a minute the rest
 are only counted (`capped_allowlist`, no host) and a capped host is logged when it is tried again after that minute.
-They include the PC's background traffic (OS and browser services that reach the proxy). The CCC stores them like other
+They include the PC's background traffic (OS and browser services that reach the proxy), except the known service hosts
+in state.json `allowlist_quiet` (`data/network/proxy.yaml` `allowlist_quiet_hosts`, allowlist Step 10, owner
+2026-12-01): those are refused and only counted (`quiet_allowlist`), before the dedup and the cap. A `no_sni` refusal of
+an allowlist PC (TLS without SNI) is shipped as `blocked` / `sni` / `category: no_sni` with an empty host under the same
+rules (session only, one per PC per 5 minutes, inside the cap); for other PCs every `no_sni` refusal is shipped. The CCC stores them like other
 `blocked` events (no alert); the integrity score does not count them (analysis `blocked_attempts` excludes them).
 
 ## LMS exam editor (browser → CCC, F128–F134)

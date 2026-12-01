@@ -857,9 +857,14 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
   checked at unit level (`proxy/tests/test_allowlist_redteam.py`, DNS cases also against the real Unbound) and the
   proxy-path cases through a real mitmproxy: all stopped where expected, except domain fronting through a
   passed-through allowed host on Fastly (python-docs, web-dev-mdn: another Fastly customer's site, e.g.
-  raw.githubusercontent.com, is reachable with a tool that sets the Host header; decision pending) and a relay on
-  another LAN host; no case run on a lab PC or gateway and no live run of the seed templates yet (procedures in
-  `docs/plan/allowlist-redteam.md`). The template slugs are not sent to agents (only
+  raw.githubusercontent.com, is reachable with a tool that sets the Host header; accepted by the owner 2026-12-01 and
+  noted on both templates) and a relay on another LAN host; no case run on a lab PC or gateway and no live run of
+  the seed templates yet (procedures in `docs/plan/allowlist-redteam.md`). Owner decisions 2026-12-01: OS services
+  stay refused; known OS / browser service hosts (`data/network/proxy.yaml` `allowlist_quiet_hosts`, state.json
+  `allowlist_quiet` while an allowlist PC exists) are refused and only counted (`quiet_allowlist`, health check
+  "background refusals not logged"); an allowlist PC's `no_sni` refusals are logged once per PC per 5 minutes, in
+  a session, inside the cap (`proxy/tests/test_allowlist_proxy.py`, `AllowlistNetStateTest`, `HealthChecksTest`).
+  The template slugs are not sent to agents (only
   `network_lock: strict` and, since Step 9, the template names in the notice text).
 - **Test:** 1. `php artisan test --filter=Allowlist`. 2. As admin open Plan → Allowlists, open "Python documentation",
   add `peps.python.org`, then try `10.0.0.1`: refused with the reason; the audit log shows `allowlist.add`.

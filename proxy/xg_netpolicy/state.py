@@ -74,6 +74,10 @@ class State:
     # PC exists). Keys are opaque. validate() cleans both (see _allowlist_*); look up with allowlist_for().
     allowlists: dict[str, list[str]] | None = None
     allowlist_clients: dict[str, list[str]] | None = None
+    # known OS / browser service hosts (data/network/proxy.yaml `allowlist_quiet_hosts`, allowlist Step 10,
+    # owner 2026-12-01): an allowlist PC's refusal of one of them (or a subdomain) is counted, not shipped.
+    # They are refused like every other host. None = not in the document (older server): all are logged.
+    allowlist_quiet: list[str] | None = None
     # entries dropped by validate() as "<where>: <entry> (<reason>)"; not read from the document
     skipped: list[str] = field(default_factory=list)
     # lookup tables for category_of/path_rules_for_group/path_rule_match (I-PROXY-20), built by
@@ -124,6 +128,7 @@ class State:
         client_key = self._allowlist_clients_of(groups, net)
         self.groups = self._disjoint(groups)
         self._allowlist_keys(client_key)
+        self.allowlist_quiet = self._allowlist_quiet(self.allowlist_quiet)
         udm = self.google.get("udm14_clients")
         if udm is not None:
             if not isinstance(udm, list):
@@ -318,6 +323,20 @@ class State:
             kept.add(d)
         return sorted(kept)
 
+    def _allowlist_quiet(self, v: Any) -> list[str] | None:
+        """Plain domain names (as _allowed_domains). Not a list: [] with a warning, so every refused host
+        is logged (the safe side for staff); never rejects the document."""
+        if v is None:
+            return None
+        if not isinstance(v, list):
+            self._skip("allowlist_quiet", _type_name(v), "not a list; every refused host is logged")
+            return []
+        return self._allowed_domains("allowlist_quiet", v)
+
+    def is_allowlist_quiet(self, host: str | None) -> bool:
+        """Whether an allowlist refusal of `host` is only counted (a known background service)."""
+        return self._idx().quiet.matches(host) is not None
+
     def _allowlist_keys(self, client_key: dict[str, str | None]) -> None:
         """Builds _allowlist_key for every IP left in groups.allowlist (after _disjoint) and reduces
         `allowlist_clients` to the usable mappings: an IP in no key, under two keys, or whose key has
@@ -428,7 +447,8 @@ class State:
             group_rules[g] = PathRules.of(rules)
         order = {c: i for i, c in enumerate(self.categories)}
         allowed = {k: DomainSet.of(v) for k, v in (self.allowlists or {}).items()}
-        self._index = _Index(cat_of, order, cat_rules, group_rules, allowed)
+        quiet = DomainSet.of(self.allowlist_quiet or [])
+        self._index = _Index(cat_of, order, cat_rules, group_rules, allowed, quiet)
         return self._index
 
     def _idx(self) -> "_Index":
@@ -467,3 +487,4 @@ class _Index:
     cat_rules: dict[str, PathRules]     # category -> its path rules
     group_rules: dict[str, PathRules]   # group -> path rules of all its categories
     allowed: dict[str, DomainSet]       # allowlists key -> its allowed domains (F135)
+    quiet: DomainSet                    # allowlist_quiet: refusals counted, not shipped (F135 Step 10)

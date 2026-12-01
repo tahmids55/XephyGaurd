@@ -134,6 +134,9 @@ class NetworkPolicyWriter
             // gets today's document unchanged (missing fields = no allowlist for the proxy)
             $state['allowlists'] = $allow['lists'];
             $state['allowlist_clients'] = $allow['clients'];
+            // known OS / browser service hosts whose refusals the proxy counts instead of logging (Step 10, owner
+            // 2026-12-01); data/network/proxy.yaml `allowlist_quiet_hosts`, not a setting
+            $state['allowlist_quiet'] = NetworkSeed::defaults('allowlist_quiet_hosts');
         }
 
         return $state;

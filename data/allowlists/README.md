@@ -1,9 +1,11 @@
 # Allowlist templates
 
 An **allowlist** PC reaches only the CCC and the domains of the template(s) its profile picks; every other
-host is refused (plan: `docs/plan/allowlist.md`, DECISIONS #40, FEATURES F135). Status: **planned**. Today
-these files are imported into the `allowlist_templates` / `allowlist_entries` tables and can be edited under
-Plan → Allowlists (admin); nothing enforces them yet.
+host is refused (plan: `docs/plan/allowlist.md`, DECISIONS #40, FEATURES F135). Status: **partly working**:
+these files are imported into the `allowlist_templates` / `allowlist_entries` tables, edited under
+Plan → Allowlists (admin) and picked on a Test or Practice profile; in a session the CCC's DNS, proxy and
+egress rules enforce them (allowlist Steps 1-9). Not yet checked on a lab PC (Step 10, procedures in
+`docs/plan/allowlist-redteam.md`).
 
 One file per template:
 
@@ -16,13 +18,18 @@ domains:                       # may be empty: then only the CCC is reachable
   - docs.python.org
 ```
 
-| File | Domains | Asset hosts checked |
-|---|---|---|
-| `exam-lms-only.yaml` | none (CCC only) | n/a |
-| `cpp-reference.yaml` | `cppreference.com` | yes: page HTML and scripts load only from `*.cppreference.com` |
-| `python-docs.yaml` | `docs.python.org` | yes: page HTML loads only from `docs.python.org` (plus `analytics.python.org`, left out) |
-| `java-docs.yaml` | `docs.oracle.com` | yes: javadoc page and the JDK 21 docs home load only from `docs.oracle.com` |
-| `web-dev-mdn.yaml` | `developer.mozilla.org`, `mdnplay.dev` | partly: page HTML and its scripts load from `developer.mozilla.org`; `mdnplay.dev` is the playground host named in MDN's client script |
+| File | Domains | Asset hosts checked | CDN, domain fronting (checked 2026-12-01) |
+|---|---|---|---|
+| `exam-lms-only.yaml` | none (CCC only) | n/a | n/a |
+| `cpp-reference.yaml` | `cppreference.com` | yes: page HTML and scripts load only from `*.cppreference.com` | Cloudflare: refused (403) |
+| `python-docs.yaml` | `docs.python.org` | yes: page HTML loads only from `docs.python.org` (plus `analytics.python.org`, left out) | Fastly: **works** (other Fastly sites with a tool that sets Host) |
+| `java-docs.yaml` | `docs.oracle.com` | yes: javadoc page and the JDK 21 docs home load only from `docs.oracle.com` | Akamai: refused (403, two hosts tried) |
+| `web-dev-mdn.yaml` | `developer.mozilla.org`, `mdnplay.dev` | partly: page HTML and its scripts load from `developer.mozilla.org`; `mdnplay.dev` is the playground host named in MDN's client script | Fastly: **works** |
+
+Domain fronting: a request whose TLS name (SNI) is an allowed host but whose Host header inside TLS names
+another site. The proxy checks the SNI without decrypting, so it cannot see the Host; a CDN that serves any of
+its customers for any SNI (Fastly) then serves the other site. Accepted by the owner 2026-12-01 (allowlist Step
+10, option (a)); a browser cannot do it, curl or a script can. Prefer hosts on a CDN that refuses it.
 
 "Checked" means the page's HTML (and for cppreference and MDN its first scripts) was fetched on 2026-12-01
 and its `<script>`, `<link>`, `<img>` and `<iframe>` hosts were listed. **Not verified:** a real page load in a

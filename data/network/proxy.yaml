@@ -67,3 +67,79 @@ vpn_ports:
   - 1723/tcp    # PPTP control
   - 22/tcp      # SSH (tunnels, -D SOCKS)
   - 1701/udp    # L2TP
+
+# Allowlist PCs (F135, allowlist Step 10, owner 2026-12-01): refusals of these hosts (and their subdomains) are
+# counted in the proxy's proxy-stats.json (`quiet_allowlist`), not recorded as `blocked` events. They are refused
+# like every other host off the list; this only keeps OS and browser background traffic out of the refusal log.
+# Only services a student would not type: search engines, sign-in pages and vendor sites stay logged. Not a
+# setting: the CCC sends the list unchanged in state.json `allowlist_quiet` while an allowlist PC exists. Every
+# entry is also in eval/allowlist_background.yaml (a test checks it), which the live-run tally uses.
+allowlist_quiet_hosts:
+  # Windows
+  - msftconnecttest.com            # captive-portal check (NCSI)
+  - msftncsi.com
+  - time.windows.com
+  - windowsupdate.com
+  - update.microsoft.com
+  - delivery.mp.microsoft.com
+  - wns.windows.com                # push notifications
+  - notify.windows.com
+  - smartscreen.microsoft.com
+  - smartscreen-prod.microsoft.com
+  - checkappexec.microsoft.com
+  - wd.microsoft.com               # Defender
+  - wdcp.microsoft.com
+  - definitionupdates.microsoft.com
+  - events.data.microsoft.com      # telemetry
+  - settings-win.data.microsoft.com
+  - edge.microsoft.com
+  - config.edge.skype.com
+  # certificate revocation (OCSP / CRL)
+  - ocsp.digicert.com
+  - crl3.digicert.com
+  - crl4.digicert.com
+  - ocsp.pki.goog
+  - lencr.org
+  - ocsp.sectigo.com
+  - ocsp.globalsign.com
+  # Ubuntu / Linux desktop
+  - connectivity-check.ubuntu.com
+  - nmcheck.gnome.org
+  - ntp.ubuntu.com
+  - archive.ubuntu.com
+  - security.ubuntu.com
+  - changelogs.ubuntu.com
+  - motd.ubuntu.com
+  - esm.ubuntu.com
+  - api.snapcraft.io
+  - daisy.ubuntu.com
+  - popcon.ubuntu.com
+  - odrs.gnome.org
+  - cdn.fwupd.org
+  # Firefox
+  - detectportal.firefox.com
+  - push.services.mozilla.com
+  - firefox.settings.services.mozilla.com
+  - firefox-settings-attachments.cdn.mozilla.net
+  - content-signature-2.cdn.mozilla.net
+  - aus5.mozilla.org
+  - shavar.services.mozilla.com
+  - tracking-protection.cdn.mozilla.net
+  - normandy.cdn.mozilla.net
+  - contile.services.mozilla.com
+  - incoming.telemetry.mozilla.org
+  - location.services.mozilla.com
+  # Chrome / Chromium
+  - clients1.google.com
+  - clients2.google.com
+  - clientservices.googleapis.com
+  - update.googleapis.com
+  - safebrowsing.googleapis.com
+  - optimizationguide-pa.googleapis.com
+  - content-autofill.googleapis.com
+  - android.clients.google.com
+  - gvt1.com
+  # VS Code
+  - update.code.visualstudio.com
+  - vscode.download.prss.microsoft.com
+  - default.exp-tas.com

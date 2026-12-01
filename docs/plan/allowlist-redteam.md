@@ -26,7 +26,7 @@ direct path is the agent's `strict` lock (DECISIONS #23), which logs nothing.
 |---|---|---|---|
 | `other_domain` example.com | Unbound REFUSED → none | CONNECT 403 → allowlist / connect / example.com | unit, real Unbound, live (proxy_only) |
 | `other_domain_known_ip` (`--resolve`) | 443 redirected, SNI refused → allowlist / sni / example.com | lock → none | unit, live (SNI via `--connect-to`) |
-| `ip_https` 93.184.215.14 | no SNI refused → **no_sni** / sni / no host | CONNECT 403 → allowlist / connect / the IP | unit, live |
+| `ip_https` 93.184.215.14 | no SNI refused → **no_sni** / sni / no host (one per PC per 5 min) | CONNECT 403 → allowlist / connect / the IP | unit, live |
 | `ip_http` 93.184.216.34 | Host is an IP → allowlist / http / the IP | same | unit, live |
 | `ip_direct_https` (`--noproxy`) | as `ip_https` (redirect ignores PC settings) | lock → none | unit (gateway) |
 | `ip_other_ports` 22, 3128, 8080, 8443, 1194 | nft `allowlist_clients` drop → none | lock → none | ruleset text |
@@ -54,7 +54,7 @@ other address; `fronting_passthrough` returned pypi.org through the proxy and wi
 
 ## Findings
 
-1. **Domain fronting through Fastly-hosted allowed sites works (open, decision needed).** With SNI
+1. **Domain fronting through Fastly-hosted allowed sites works (accepted by the owner 2026-12-01, option (a)).** With SNI
    `docs.python.org` (python-docs) or `developer.mozilla.org` / `mdnplay.dev` (web-dev-mdn) and another Host header,
    Fastly serves that other Fastly customer: checked 2026-12-01 with pypi.org, www.python.org, www.reddit.com,
    www.fastly.com and **raw.githubusercontent.com** (any public GitHub file, e.g. a solution, by URL). Hosts not on
@@ -67,14 +67,16 @@ other address; `fronting_passthrough` returned pypi.org through the proxy and wi
    allowlist PCs and check each request's Host (an ETHICS.md change: today only search and path-rule hosts are
    decrypted, and only for restricted PCs); (c) only for templates on a CDN that fronts (python-docs, web-dev-mdn),
    i.e. (b) per template; (d) serve the docs from the CCC (an offline copy), so no outside host is needed; (e) watch
-   per-PC byte volume to allowed hosts (weak). Not decided; see the question at the end.
+   per-PC byte volume to allowed hosts (weak). **Decided: (a)**; python-docs and web-dev-mdn say so in their
+   description and comment, `data/allowlists/README.md` has a CDN / fronting column; (c) or (d) may come later.
 2. **One event per PC and host per 5 minutes, whatever the layer.** A red-team run that reuses a host within 5
    minutes shows "blocked" without the event (the harness outcome is still right; the evidence column is empty).
    The cases use different addresses for that reason; wait 5 minutes between two runs on the same PC.
-3. **`no_sni` refusals are not deduplicated or capped.** In gateway mode a TLS connection to a bare IP on 443 is
-   refused as `no_sni` (category `no_sni`, no host), shipped like a blocklist hit, as for Test PCs since before F135.
-   A program that keeps opening TLS to an address (no SNI) gives one event per attempt; the 30/min cap does not
-   apply. Measure in the live run (procedure B counts them separately); a change would be a proxy change (not made).
+3. **`no_sni` refusals were not deduplicated or capped (changed, owner 2026-12-01).** In gateway mode a TLS
+   connection to a bare IP on 443 is refused as `no_sni` (category `no_sni`, no host). It was shipped like a
+   blocklist hit, one event per attempt. For an allowlist PC it now follows the allowlist logging: only in a session,
+   one per PC per 5 minutes (all its no-SNI refusals share one key), inside the 30/min cap. Test PCs unchanged. In a
+   red-team run only the first of `ip_https`, `ip_direct_https`, `doh_by_ip` (gateway) has the event.
 4. **LAN relay (known, not allowlist-specific).** A relay on another LAN host that is not restricted gives the
    Internet in both modes (DECISIONS #23 keeps the LAN in `strict`; in gateway mode PC-to-PC traffic is switched,
    not routed). In proxy_only a hosts-file entry `<LAN host> docs.python.org` also makes the PAC answer `DIRECT`.
@@ -145,13 +147,16 @@ for every template, so the background part is comparable.
    in which the 30/min cap was reached, and every refused host sorted into `site` (under an allowed site's own
    domain: proposed), `background:<class>` (OS, browser, telemetry, analytics, general CDN, IDE; from
    `eval/allowlist_background.yaml`), `allowed?` (on the list but refused) or `check`. Compare with the session
-   report's "Not on the allowlist" table (same events). Count the session's `no_sni` events separately (Finding 3):
-   the PC inspector's All traffic, or `/api/internal/eval/results?…&category=no_sni`.
+   report's "Not on the allowlist" table (same events). Known background hosts (`allowlist_quiet_hosts`) are not in
+   the events, only in `quiet_allowlist` (report line "quiet_allowlist +N"). Count the session's `no_sni` events
+   separately (Finding 3, at most 12 per PC-hour): the PC inspector's All traffic, or
+   `/api/internal/eval/results?…&category=no_sni`.
 4. Sort the `check` hosts by hand: does the page break without it (then propose it, the site's own asset host
    before a general CDN, decision 5) or is it background (add it to `eval/allowlist_background.yaml`)? Proposed
    template additions go to the owner before any seed file changes.
-5. Record per template and mode: PCs / browsers / OS, events per PC per hour, cap windows, `capped_allowlist`
-   delta, `no_sni` count, what did not work, proposed additions, background hosts seen.
+5. Record per template and mode: PCs / browsers / OS, events per PC per hour, cap windows, `capped_allowlist` and
+   `quiet_allowlist` deltas, `no_sni` count, what did not work, proposed additions, background hosts seen (a
+   background host that shows up often and that no student would type is a candidate for `allowlist_quiet_hosts`).
 
 Results (to fill in from the lab):
 
@@ -163,7 +168,7 @@ Results (to fill in from the lab):
 | java-docs | | | | | | | |
 | web-dev-mdn | | | | | | | |
 
-## OS services on an allowlist PC (not decided; owner asked 2026-12-01)
+## OS services on an allowlist PC (decided 2026-12-01: (a) + (e))
 
 What an allowlist PC refuses unless a template lists it:
 
@@ -200,11 +205,18 @@ Options (one or a combination):
   suppresses their `allowlist` events, counted only. Less noise and less data (ETHICS row 22 says the log includes
   background traffic, which would stay true for unlisted hosts). Independent of (a)-(d).
 
+**Decided by the owner 2026-12-01: (a) + (e).** OS services stay refused. The proxy counts allowlist refusals of
+the hosts in `data/network/proxy.yaml` `allowlist_quiet_hosts` (OS, browser and IDE services from
+`eval/allowlist_background.yaml` that a student would not type; search engines, sign-in pages, vendor sites,
+analytics and CDNs are left out and stay logged) in `proxy-stats.json` `quiet_allowlist` instead of logging them.
+They are still refused. Procedure B confirms the effects above and may add hosts to the list.
+
 ## Left before F135 can be marked working
 
 - Procedure A on a gateway CCC and on a proxy_only lab (transparent mode, nft rules, `xephyguard-ccc update`, the
   agent's `strict` lock, conntrack flush), results recorded.
 - Procedure B for the five seed templates; template additions (owner approval) and README "checked in a browser".
-- Decisions: domain fronting (Finding 1), OS services (above), and whether `no_sni` refusals of allowlist PCs get
-  the allowlist dedup / cap (Finding 3).
+- Decisions taken 2026-12-01 (fronting accepted, OS services refused and not logged, `no_sni` deduplicated) are
+  built; the live run checks that the quiet list removes most background events and that nothing a student types
+  is on it.
 - Pages of Steps 2-9 looked at in a browser (so far rendered in tests only).

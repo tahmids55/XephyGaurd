@@ -727,10 +727,11 @@ class EventShipper:
         # invalid and dropped; purged: past retention; spill_lost: could not be kept;
         # queue_full: dropped by emit because the queue was full; deduped_allowed/_observed/_allowlist:
         # suppressed as repeats within the dedup window; capped_allowlist: allowlist refusals over a
-        # PC's per-minute cap. Written to proxy-stats.json (stats_path).
+        # PC's per-minute cap; quiet_allowlist: allowlist refusals of known background hosts (allowlist_quiet).
+        # Written to proxy-stats.json (stats_path).
         self.stats: dict[str, int] = {"spilled": 0, "replayed": 0, "rejected": 0, "purged": 0, "spill_lost": 0,
                                       "queue_full": 0, "deduped_allowed": 0, "deduped_observed": 0,
-                                      "deduped_allowlist": 0, "capped_allowlist": 0}
+                                      "deduped_allowlist": 0, "capped_allowlist": 0, "quiet_allowlist": 0}
         self._logged_queue_full = 0
         self._t = threading.Thread(target=self._run, daemon=True)
         self._t.start()
@@ -786,11 +787,16 @@ class EventShipper:
         """For an allowlist refusal (F135 Step 9): True for the first (client_ip, host) within window_s,
         unless the client already had per_min refusal events in the current minute. A repeat counts
         in deduped_allowlist; a capped one in capped_allowlist and is not remembered, so the host is
-        logged once the minute is over and it is tried again."""
+        logged once the minute is over and it is tried again. A known background host (State
+        allowlist_quiet, Step 10) is never shipped, only counted in quiet_allowlist, and uses no cap."""
         ip = client_ip.removeprefix("::ffff:") if client_ip else None
         key = (ip, _host_name(host))
+        quiet = bool(key[1]) and self.cache.state.is_allowlist_quiet(key[1])
         now = time.monotonic()
         with self._seen_lock:
+            if quiet:
+                self.stats["quiet_allowlist"] += 1
+                return False
             last = self._seen_refused.get(key)
             if last is not None and now - last < window_s:
                 self.stats["deduped_allowlist"] += 1

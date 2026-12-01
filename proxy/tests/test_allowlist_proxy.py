@@ -33,6 +33,7 @@ def _allow(d):
                        "p9": ["en.cppreference.com"]}
     d["allowlist_clients"] = {"p7": [PY], "p9": [CPP]}
     d["session_clients"] = [TEST, BLOCK_AI, EXEMPT, PY, CPP, NOKEY]
+    d["allowlist_quiet"] = ["detectportal.firefox.com", "msftconnecttest.com"]      # Step 10: counted, not shipped
     return d
 
 
@@ -411,3 +412,68 @@ def test_http_connect_is_a_hook_of_hooks_http():
 
     mod = script.load_script(str(ROOT / "proxy/addons/xephyguard_addon.py"))
     assert type(mod.addons[0]).http_connect.__module__ == "hooks_http"
+
+
+# -- Step 10 (owner 2026-12-01): known background hosts counted only; no-SNI refusals deduplicated --------
+def _no_sni(addon, ip):
+    import struct
+
+    from mitmproxy import tls
+    from mitmproxy.proxy import context
+
+    body = bytes([3, 3]) + bytes(33) + struct.pack("!H", 2) + bytes([0x13, 0x01, 0x01, 0x00]) + struct.pack("!H", 0)
+    client = tflow.tclient_conn()
+    client.peername = (ip, 40002)
+    data = tls.ClientHelloData(context.Context(client, None), tls.ClientHello(body))
+    addon.tls_clienthello(data)
+    return data
+
+
+def test_quiet_hosts_are_refused_and_counted_not_shipped(addon):
+    emitted = _capture(addon)
+    assert _connect(addon, PY, "detectportal.firefox.com").response.status_code == 403        # still refused
+    assert _send_sni(addon, PY, "www.msftconnecttest.com").ignore_connection is True     # subdomain matches
+    f = _flow(PY, "msftconnecttest.com", "/connecttest.txt", scheme="http")
+    addon.request(f)
+    assert f.response.status_code == 403
+    assert emitted == [] and addon.events.stats["quiet_allowlist"] == 3
+    # quiet refusals use none of the per-PC cap: 30 other hosts in the same minute are all shipped
+    for i in range(30):
+        _send_sni(addon, PY, f"h{i}.example")
+    assert len(emitted) == 30 and addon.events.stats["capped_allowlist"] == 0
+    # only allowlist refusals are quiet: the same host for a Test PC passes as before, with no event
+    assert _send_sni(addon, TEST, "detectportal.firefox.com").ignore_connection is True and len(emitted) == 30
+    assert addon.cache.decide_tls(TEST, "detectportal.firefox.com").action == "pass"
+
+
+def test_quiet_list_parsing_and_proxy_json(tmp_path, state_dict):
+    from xg_netpolicy.state import State
+
+    d = _allow(state_dict)
+    d["allowlist_quiet"] = ["Detectportal.Firefox.com.", "https://x.example/", "*.evil.example", 7, "ok.example"]
+    s = State.from_dict(d)
+    assert s.allowlist_quiet == ["detectportal.firefox.com", "ok.example"]
+    assert sum("allowlist_quiet" in x for x in s.skipped) == 3
+    assert s.is_allowlist_quiet("a.ok.example") and not s.is_allowlist_quiet("notok.example")
+    assert json.loads(generate.proxy_json(s))["allowlist_quiet"] == ["detectportal.firefox.com", "ok.example"]
+    d["allowlist_quiet"] = "msftconnecttest.com"                                       # not a list: all logged
+    s = State.from_dict(d)
+    assert s.allowlist_quiet == [] and not s.is_allowlist_quiet("msftconnecttest.com")
+    del d["allowlist_quiet"]                                                           # older server: as before
+    s = State.from_dict(d)
+    assert s.allowlist_quiet is None and "allowlist_quiet" not in json.loads(generate.proxy_json(s))
+
+
+def test_no_sni_of_an_allowlist_pc_is_deduplicated_and_capped(addon):
+    emitted = _capture(addon)
+    for _ in range(3):
+        assert _no_sni(addon, PY).ignore_connection is True
+    assert [(e["client_ip"], e["category"], e["host"]) for e in emitted] == [(PY, "no_sni", "")]
+    assert addon.events.stats["deduped_allowlist"] == 2
+    emitted.clear()
+    for _ in range(3):                                                  # a Test PC ships every one, as before
+        _no_sni(addon, TEST)
+    assert [e["category"] for e in emitted] == ["no_sni"] * 3
+    emitted = _capture(addon, session_clients=[TEST])                  # an allowlist PC outside a session: none
+    _no_sni(addon, CPP)
+    assert [e["client_ip"] for e in emitted] == []

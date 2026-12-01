@@ -1,8 +1,14 @@
 # docs.python.org serves its own styles, scripts and images (Sphinx _static/). Not included: python.org
 # (would open www.python.org, pypi via links, etc.) and analytics.python.org (page counter only).
+# Domain fronting (allowlist Step 10, accepted by the owner 2026-12-01): docs.python.org is on Fastly, which answers
+# a request with SNI docs.python.org and another Host with that other Fastly customer's site (checked 2026-12-01:
+# pypi.org, raw.githubusercontent.com, reddit.com; no AI chat site tried is on Fastly). A browser cannot set Host;
+# curl or a script can. The proxy does not decrypt this host, so it cannot see it.
 slug: python-docs
 name: Python documentation
 description: >-
   The official Python documentation at docs.python.org (tutorial, library and language reference).
+  Its host is on the Fastly CDN, which serves other Fastly sites (e.g. pypi.org, raw.githubusercontent.com)
+  to a tool that sets its own Host header; the CCC cannot see that (docs/plan/allowlist-redteam.md).
 domains:
   - docs.python.org

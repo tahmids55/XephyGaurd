@@ -11,6 +11,7 @@ use App\Models\Pc;
 use App\Models\Profile;
 use App\Services\AllowlistService;
 use App\Services\NetworkPolicyWriter;
+use App\Services\NetworkSeed;
 use App\Services\SessionManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
@@ -102,9 +103,14 @@ class AllowlistNetStateTest extends TestCase
         // every IP in groups.allowlist is in exactly one allowlist_clients key, and every key has a list
         $this->assertEqualsCanonicalizing($s['groups']['allowlist'], array_merge(...array_values($s['allowlist_clients'])));
         $this->assertSame(array_keys($s['allowlist_clients']), array_keys($s['allowlists']));
+        // Step 10 (owner 2026-12-01): known background hosts whose refusals the proxy only counts, from data/
+        $this->assertSame(NetworkSeed::defaults('allowlist_quiet_hosts'), $s['allowlist_quiet']);
+        $this->assertContains('msftconnecttest.com', $s['allowlist_quiet']);
+        $this->assertNotContains('bing.com', $s['allowlist_quiet']);       // a search engine a student may type stays logged
 
         $sm->stop($session);
         $this->assertArrayNotHasKey('allowlists', $this->build());         // no running session: no allowlist
+        $this->assertArrayNotHasKey('allowlist_quiet', $this->build());
     }
 
     public function test_override_profile_picks_its_own_allowlist(): void

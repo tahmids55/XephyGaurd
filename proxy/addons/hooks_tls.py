@@ -40,7 +40,13 @@ class TlsHooks:
         if d.action == "block":
             data.ignore_connection = True          # do not decrypt ...
             self.blocked_conns.add(client.id)      # ... and refuse the upstream connection below
-            if d.category != ALLOWLIST_REFUSED:
+            if d.category == "no_sni" and self.cache.state.allowlist_for(ip) is not None:
+                # allowlist PC (owner 2026-12-01, Step 10): TLS without SNI (e.g. to a bare IP) is logged like
+                # its other refusals: in a session, once per PC per 5 min, inside the per-PC cap
+                if self.cache.records_refused(ip) and self.events.should_emit_refused(ip, ""):
+                    self.events.emit(client_ip=ip, host="", layer="sni", action="blocked", category=d.category,
+                                     reason=d.reason)
+            elif d.category != ALLOWLIST_REFUSED:
                 self.events.emit(client_ip=ip, host=sni or "", layer="sni", action="blocked", category=d.category,
                                  matched=d.matched, reason=d.reason)
             elif self.cache.records_refused(ip) and self.events.should_emit_refused(ip, sni):

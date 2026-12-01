@@ -249,7 +249,7 @@ def proxy_json(s: State) -> str:
     }
     # allowlist fields (F135) as validate() cleaned them, only when the document had them, so a lab
     # without an allowlist PC keeps its old proxy.json
-    for k in ("allowlists", "allowlist_clients"):
+    for k in ("allowlists", "allowlist_clients", "allowlist_quiet"):
         if getattr(s, k) is not None:
             doc[k] = getattr(s, k)
     return json.dumps(doc, indent=1, sort_keys=True) + "\n"

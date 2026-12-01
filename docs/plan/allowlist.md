@@ -28,10 +28,16 @@ Decided 2026-12-01 (owner, with Step 8): refused hosts of allowlist PCs are logg
 (`blocked` events, category `allowlist`, with the host, deduplicated per PC and host, only in a session), built in
 Step 9 together with ETHICS.md (row 22 already allows host names in Test and blocking Practice, but an allowlist refuses
 far more hosts, incl. OS background traffic) and a notice text that says so. Built in Step 9 (see there).
-Not decided yet (later steps ask): what an allowlist PC does about OS services (time sync, updates, captive-portal
-checks), which are refused unless a template lists them. Asked with Step 10 (list and options (a)-(e) in
-[allowlist-redteam.md](allowlist-redteam.md)); also asked there: domain fronting through Fastly-hosted allowed sites,
-and whether `no_sni` refusals of allowlist PCs get the allowlist dedup / cap.
+Decided 2026-12-01 (owner, with Step 10): **OS services stay refused** (option (a): no built-in set, no
+`os-services` template; time sync, updates and connectivity checks wait until the session ends) and **known
+background hosts are not logged** (option (e)): the proxy counts an allowlist refusal of a host in
+`data/network/proxy.yaml` `allowlist_quiet_hosts` (OS, browser and IDE services a student would not type) in
+`proxy-stats.json` `quiet_allowlist` instead of shipping a `blocked` event; every other refused host is logged as
+before. **Domain fronting** through a passed-through allowed host on a CDN that serves other customers (Fastly:
+python-docs, web-dev-mdn) is **accepted** and noted on those templates (option (a); decrypting allowed hosts or
+offline docs may come later). **`no_sni` refusals of an allowlist PC** follow its allowlist logging: only in a
+session, once per PC per 5 minutes, inside the 30/min cap (Test PCs unchanged). Options and evidence:
+[allowlist-redteam.md](allowlist-redteam.md).
 
 ## State-document contract (server → proxy/xg_netpolicy, used from Step 4)
 Three new fields in the state document `NetworkPolicyWriter` writes. All existing fields keep their meaning.
@@ -52,6 +58,9 @@ Three new fields in the state document `NetworkPolicyWriter` writes. All existin
   read meaning into it.
 - `allowlist_clients {key: [ips]}`: which PCs use which set. Every IP in `groups.allowlist` is in exactly one key.
 - `group_categories.allowlist`: the blocklist categories that still apply to allowlist PCs (open decision 2).
+- `allowlist_quiet: [domains]` (Step 10): hosts whose allowlist refusals the proxy counts instead of logging (known OS
+  and browser services, from `data/network/proxy.yaml`). Written only while an allowlist PC exists; missing or not a
+  list = every refusal is logged. It never allows anything.
 - The CCC (`ccc_ip` and the names the CCC serves, e.g. the LMS) is always reachable for an allowlist PC; templates
   never need to list it.
 - **Missing fields = today's behaviour.** A document without `groups.allowlist`, `allowlists` and
@@ -326,4 +335,18 @@ Three new fields in the state document `NetworkPolicyWriter` writes. All existin
   `eval/tests/test_allowlist_tally.py`, `EvalResultsTest`. **Not done (procedures A and B):** any case on a lab PC
   or gateway (transparent mode, nft, the agent's lock), the live run of the five seed templates, the measured
   refusal volume and cap hits; no seed template changed (additions need the live run and the owner); the OS
-  services, fronting and `no_sni` questions are open (asked).
+  services, fronting and `no_sni` questions were asked (decided below).
+  **Decisions applied (owner 2026-12-01, follow-up commit):** OS services stay refused; known background hosts
+  (`data/network/proxy.yaml` `allowlist_quiet_hosts`, 62 hosts, each also in `eval/allowlist_background.yaml` with a
+  class os / browser / telemetry / tool, a test checks it; search engines, sign-in pages and vendor sites are left
+  out so they stay logged) reach the proxy as a new state-document field `allowlist_quiet` (written only while an
+  allowlist PC exists, `NetworkSeed::SIGNATURE_KEYS`, not a setting); `State.is_allowlist_quiet`,
+  `EventShipper.should_emit_refused` counts them in `quiet_allowlist` before the dedup and the cap (they use none of
+  the 30/min), the health check shows "N background refusals not logged", the tally reports the delta. Missing
+  field (older server) = every refusal logged; not a list = every refusal logged, with a warning. `no_sni` of an
+  allowlist PC goes through `should_emit_refused(ip, "")` (one key per PC). Fronting accepted: python-docs and
+  web-dev-mdn say so in a comment and in their staff-visible description (the seed import updates unedited
+  templates), the README has a CDN / fronting column and its status is current. Tests:
+  `proxy/tests/test_allowlist_proxy.py` (quiet hosts refused, counted, not shipped, no cap use, Test PC unchanged;
+  parsing and proxy.json; `no_sni` dedup / session / Test PC unchanged), `eval/tests/test_allowlist_tally.py` (the
+  quiet list is background only), `AllowlistNetStateTest`, `HealthChecksTest`.

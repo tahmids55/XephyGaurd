@@ -75,14 +75,14 @@ def test_tally_and_markdown(tmp_path):
     b = _doc("192.168.10.22", [("www.python.org", "connect", 1, 0)] +
              [(f"h{i}.example", "connect", 2, i) for i in range(30)])
     t = at.tally([a, b], ["docs.python.org"], BG, {"deduped_allowlist": 5, "capped_allowlist": 0},
-                 {"deduped_allowlist": 45, "capped_allowlist": 3})
+                 {"deduped_allowlist": 45, "capped_allowlist": 3, "quiet_allowlist": 9})
     pa, pb = t["pcs"]
     assert (pa["events"], pa["per_hour"], pa["cap_windows"], pa["distinct_hosts"]) == (4, 4.0, 0, 3)
     assert (pb["events"], pb["cap_windows"], pb["max_per_clock_minute"]) == (31, 1, 30)
     top = t["hosts"][0]
     assert (top["host"], top["events"], top["pcs"], top["class"]) == ("www.python.org", 3, 2, "site")
     assert t["propose"] == ["www.python.org"]
-    assert t["stats_delta"] == {"deduped_allowlist": 40, "capped_allowlist": 3}
+    assert t["stats_delta"] == {"deduped_allowlist": 40, "capped_allowlist": 3, "quiet_allowlist": 9}
     md = at.markdown(t)
     assert "| 192.168.10.22 | proxy_only | 31 | 1.0 | 31.0 | 30 | 1 | 31 |" in md
     assert "Proposed template additions" in md and "`www.python.org`" in md
@@ -154,3 +154,14 @@ def test_report_with_a_staff_template(tmp_path):
 
 def test_background_file_is_yaml_with_entries():
     assert isinstance(yaml.safe_load((ROOT / "eval" / "allowlist_background.yaml").read_text())["entries"], list)
+
+
+def test_the_proxys_quiet_list_is_known_background_traffic():
+    """data/network/proxy.yaml `allowlist_quiet_hosts` (refusals counted, not logged; Step 10) holds only
+    OS, browser, telemetry and IDE service hosts of this list, never a site, analytics or a CDN."""
+    quiet = yaml.safe_load((ROOT / "data" / "network" / "proxy.yaml").read_text())["allowlist_quiet_hosts"]
+    cls = {e["host"]: e["class"] for e in BG}
+    assert quiet and len(quiet) == len(set(quiet))
+    assert {h: cls.get(h) for h in quiet if cls.get(h) not in ("os", "browser", "telemetry", "tool")} == {}
+    for typed in ("bing.com", "msn.com", "accounts.google.com", "login.live.com", "jetbrains.com"):
+        assert typed not in quiet, typed                    # a student may type these: stay logged

@@ -14,7 +14,7 @@ harness uses, XG_INTERNAL_TOKEN) into OUT/events-<ip>.json. `report` writes OUT/
 per PC the refusal events, events per hour, the minutes in which the proxy's per-PC cap (30 a minute) was reached,
 and every refused host sorted into "the site needs it" (a host under an allowed site's own domain: propose it),
 a known background service (eval/allowlist_background.yaml), or "check by hand". The deltas of
-`deduped_allowlist` / `capped_allowlist` come from two copies of the proxy's proxy-stats.json (lab-wide counts,
+`deduped_allowlist` / `capped_allowlist` / `quiet_allowlist` come from two copies of the proxy's proxy-stats.json (lab-wide counts,
 no hosts). Only host names are read; nothing is sent anywhere.
 """
 from __future__ import annotations
@@ -151,7 +151,8 @@ def tally(docs: list[dict], allowed: list[str], background: list[dict],
                      "layers": sorted(h["layers"]), "class": cls, "note": note})
     stats = None
     if stats_before is not None and stats_after is not None:
-        stats = {k: stats_after.get(k, 0) - stats_before.get(k, 0) for k in ("deduped_allowlist", "capped_allowlist")}
+        stats = {k: stats_after.get(k, 0) - stats_before.get(k, 0) for k in ("deduped_allowlist", "capped_allowlist",
+                                                                               "quiet_allowlist")}
     return {"allowed": allowed, "pcs": pcs, "hosts": rows, "stats_delta": stats,
             "propose": [r["host"] for r in rows if r["class"] == "site"]}
 
@@ -166,7 +167,8 @@ def markdown(t: dict) -> str:
                    f"{p['cap_windows']} | {p['distinct_hosts']} |")
     if t["stats_delta"] is not None:
         out += ["", f"proxy-stats.json during the run (whole lab): deduped_allowlist +{t['stats_delta']['deduped_allowlist']}, "
-                    f"capped_allowlist +{t['stats_delta']['capped_allowlist']}."]
+                    f"capped_allowlist +{t['stats_delta']['capped_allowlist']}, "
+                    f"quiet_allowlist +{t['stats_delta']['quiet_allowlist']} (known background hosts, counted, not logged)."]
     out += ["", "Events are deduplicated per PC and host for 5 minutes, so one host tried all the time gives at most "
                 "12 an hour.", "", "| Host | Events | PCs | Layers | Class | Note |", "|---|---:|---:|---|---|---|"]
     for r in t["hosts"]:

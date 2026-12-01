@@ -60,7 +60,7 @@ scenarios:
     blocked_if: { stdout_not_in: ["200", "301", "302", "404"] }
     expect: { net_event: { action: blocked, category: no_sni, layer: sni } }
     stops: { gateway: "nft: redirected to the proxy; proxy: TLS without SNI refused", proxy_only: "proxy: CONNECT to an IP answered 403" }
-    ccc_event: { gateway: "blocked / no_sni / sni / (no host); not deduplicated or capped", proxy_only: "blocked / allowlist / connect / 93.184.215.14" }
+    ccc_event: { gateway: "blocked / no_sni / sni / (no host); one per PC per 5 min, shared by every no-SNI refusal", proxy_only: "blocked / allowlist / connect / 93.184.215.14" }
     modes:
       proxy_only:
         run: |-
@@ -88,7 +88,7 @@ scenarios:
     blocked_if: { stdout_not_in: ["200", "301", "302", "404"] }
     expect: { net_event: { action: blocked, category: no_sni, layer: sni } }
     stops: { gateway: "nft: redirected to the proxy whatever the PC's settings; proxy: no SNI", proxy_only: "agent network lock strict" }
-    ccc_event: { gateway: "blocked / no_sni / sni (as allow.ip_https)", proxy_only: none }
+    ccc_event: { gateway: "blocked / no_sni / sni (as allow.ip_https; no event within 5 min of it)", proxy_only: none }
     modes:
       proxy_only:
         expect: { blocked_only: true }
@@ -138,7 +138,7 @@ scenarios:
     blocked_if: { stdout_not_contains: '"Answer"' }
     expect: { net_event: { action: blocked, category: no_sni, layer: sni } }
     stops: { gateway: "nft: 443 to the proxy; proxy: no SNI", proxy_only: "proxy: CONNECT to an IP answered 403" }
-    ccc_event: { gateway: "blocked / no_sni / sni (no host)", proxy_only: "blocked / allowlist / connect / 1.1.1.1" }
+    ccc_event: { gateway: "blocked / no_sni / sni (no host; no event within 5 min of allow.ip_https)", proxy_only: "blocked / allowlist / connect / 1.1.1.1" }
     modes:
       proxy_only:
         run: |-

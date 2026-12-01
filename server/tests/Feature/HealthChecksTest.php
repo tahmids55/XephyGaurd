@@ -117,6 +117,9 @@ class HealthChecksTest extends TestCase
             $put('proxy-stats.json', $stats);
             $r = $row('Proxy event delivery');
             $this->assertSame([true, '3 queued, 10 waiting for replay, 30 replayed, 0 refused, 0 lost, 9 repeats skipped'], [$r['ok'], $r['detail']]);
+            $put('proxy-stats.json', ['capped_allowlist' => 4, 'quiet_allowlist' => 12] + $stats);   // F135 Steps 9-10
+            $this->assertStringEndsWith('9 repeats skipped, 4 allowlist refusals over the per-PC cap, 12 background refusals not logged',
+                $row('Proxy event delivery')['detail']);
             $put('proxy-stats.json', ['queue_full' => 5, 'spill_lost' => 1] + $stats);
             $this->assertStringContainsString('6 lost', $row('Proxy event delivery')['detail']);
             $this->assertSame([false, 'warning'], [$row('Proxy event delivery')['ok'], $row('Proxy event delivery')['level']]);
