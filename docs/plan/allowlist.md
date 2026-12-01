@@ -5,7 +5,7 @@ templates**, a student PC reaches **only** the CCC and the domains in those temp
 A template is a named set of allowed domains (e.g. "Python documentation"). Instructor request 2026-12-01.
 
 Status: **planned**, DECISIONS #40 **approved by the owner 2026-12-01** (with the open-decision answers and the
-contract below). Steps 1-5 (tables, seed templates, seed import, admin pages, profile picker, state-document fields, proxy parsing) are done; nothing enforces an allowlist yet: since Step 5 an allowlist PC gets the blocking of a Test PC for its categories, not the allowlist itself. Today XephyGuard has only the blocklist path:
+contract below). Steps 1-6 (tables, seed templates, seed import, admin pages, profile picker, state-document fields, proxy parsing, Unbound views) are done; only DNS enforces an allowlist yet: since Step 6 the CCC's resolver answers an allowlist PC only for its allowed names, but the proxy (Step 7) and nftables (Step 8) still treat it like a Test PC, so a host reached without that resolver (proxy_only, a known IP, a hosts-file entry) is not refused. Before allowlist mode the only network path was the blocklist:
 `data/blocklists/*.txt` → `blocklist_entries` → `NetworkPolicyWriter` (state document) → `proxy/xg_netpolicy`
 (Unbound, nftables, mitmproxy).
 
@@ -125,14 +125,45 @@ Three new fields in the state document `NetworkPolicyWriter` writes. All existin
   allowlist PCs. Closing the Step 4 gap (owner-approved, same commit): `generate.py` puts allowlist PCs into the nft
   `test_clients` set (`NFT_SET_OF`; the installed ruleset has no `allowlist_clients` set and flushing a missing set
   would fail the whole `sets.nft`), so they get no forwarded egress, and their conntrack entries are flushed when they
-  join; Unbound gets an `xg_allowlist` view (NXDOMAIN for `group_categories.allowlist` + `always_block`), written only
+  join; Unbound gets an `xg_allowlist` view (replaced in Step 6) (NXDOMAIN for `group_categories.allowlist` + `always_block`), written only
   while an allowlist PC exists; `proxy.json` carries the cleaned `allowlists` / `allowlist_clients` only when present;
   `proxy_logic` treats `allowlist` like `test` (TLS without SNI refused, selective inspection and path-rule hosts,
   udm14 rewrite). A lab without an allowlist PC gets byte-identical Unbound, nft and proxy files. Tests:
   `proxy/tests/test_allowlist_state.py`. **Still not enforced:** the allowed set is not used yet, so an allowlist PC
   reaches every non-blocked host through the proxy (Steps 6-8).
-- [ ] 6 proxy: Unbound view per allowlist key: answer only allowed names (and CCC names), refuse the rest; blocklist
+- [x] 6 proxy: Unbound view per allowlist key: answer only allowed names (and CCC names), refuse the rest; blocklist
   categories still win.
+  Done 2026-12-01. `generate.allowlist_views` replaces the interim `xg_allowlist` view: **one view per distinct allowed
+  set**, each allowlist PC mapped by `State.allowlist_for(ip)` (so Step 5's fail-closed rules decide the set), PCs of
+  two keys with the same list share a view. View name `xg_allow_` + the first 12 hex digits of SHA-256 over the set's
+  domains (sorted, `\n`-joined): the opaque key never reaches the config (a test uses a key with quotes, newlines,
+  `view:` and `flush ruleset`). Zones per view (Unbound picks the most specific matching local-zone of the client's
+  view): `"."` `always_refuse` (everything else REFUSED, as `xg_isolated`); each allowed domain `transparent` (no local
+  data, so it and its subdomains are resolved normally, its parent is not); `always_nxdomain` for every
+  `always_block` domain (DoH and the Firefox canary stay NXDOMAIN, as for all clients) and for every
+  `group_categories.allowlist` domain inside or above an allowed one (decision 2: `google.com` allowed,
+  `gemini.google.com` NXDOMAIN); an allowed domain at or under a blocked one is left out, because its more specific
+  transparent zone would win over the block. Blocked names outside every allowed domain are REFUSED, not NXDOMAIN.
+  `view-first: yes` as in the other views; since `"."` matches every name, the global zones are never consulted for
+  these clients (a matching view zone ends Unbound's lookup, also a transparent one). An empty set (`[]`, no key,
+  broken list, two keys) gets `"."` refuse plus the DoH zones only. **CCC names:** none needed. The CCC serves lab PCs
+  by address only: `APP_URL=https://$CCC_IP` (install.sh: dashboard, LMS, downloads), PAC
+  `https://<ccc_ip>/proxy.pac` (`PolicyService`), the LMS / dashboard websocket uses the page's host
+  (`echo.js`, `lms/live.js`), the agent's `[ccc] host` is an address (installer or discovery); `proxy/dns/unbound.conf`
+  and ccc-deploy define no local name (no `local-data`, no `server_name`). So nothing is missing from the state
+  document and no server change was made; a test pins these four places, so whoever moves one of them to a name has to
+  add it to the document and to the views. A lab without an allowlist PC gets a byte-identical file (test with the
+  full expected text). Verified: a reader of the generated file with Unbound's zone rules (runs everywhere), and the
+  real Unbound 1.19.2 (Ubuntu 24.04 package unpacked into a WSL user folder, no root, no Docker) answering queries
+  sent from the PCs' addresses (127.0.10.x on loopback) with a stub upstream: allowed name and subdomain NOERROR and
+  forwarded, parent / other names / other set REFUSED and never forwarded, blocklisted subdomain of an allowed domain
+  and DoH NXDOMAIN, fail-closed PC REFUSED for everything; `unbound-checkconf` accepts the odd-key config and all five
+  seed templates with the real blocklists (205 lines, ~5 ms). Tests: `proxy/tests/test_allowlist_unbound.py`; Step 5's
+  Unbound assertion now checks the new view. **Still open (Steps 7-8):** DNS is the only allowlist layer. mitmproxy
+  resolves with the CCC's own (unrestricted) view and still decides as for a Test PC, so a PC that reaches a host
+  without the CCC resolver (proxy_only mode, where PCs use the school's DNS and the PAC proxy resolves; an IP it
+  already knows; a hosts-file entry; a cached answer from before the session) still gets every non-blocked host
+  through the proxy; nftables keeps allowlist PCs in `test_clients`.
 - [ ] 7 proxy: mitmproxy SNI / Host check for allowlist clients (passthrough only allowed, not blocked hosts; no new
   decryption); proxy_only PAC unchanged.
 - [ ] 8 proxy: nftables (gateway) and the session network lock (proxy_only, DECISIONS #23): allowlist PCs get strict

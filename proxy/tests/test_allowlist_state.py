@@ -250,11 +250,14 @@ def test_generate_puts_allowlist_pcs_into_test_clients_and_an_unbound_view(tmp_p
     assert [str(n) for n in generate.desired_sets(s)["test_clients"]] == [
         "192.168.10.21/32", "192.168.10.23/32", "192.168.10.24/32"]   # compared with live_sets (I-PROXY-5)
     assert "allowlist_clients" not in generate.desired_sets(s)
+    # Unbound: one view per allowed set since Step 6 (test_allowlist_unbound.py); the interim
+    # xg_allowlist view is gone, and the set's view refuses every name it does not allow
     unbound = (out / "unbound-xephyguard.conf").read_text()
-    assert "access-control-view: 192.168.10.21/32 xg_allowlist" in unbound
-    view = unbound.split('name: "xg_allowlist"')[1].split("view:")[0]
-    for d in ("openai.com", "githubcopilot.com", "dns.google"):              # ai + ide + always_block
-        assert f'local-zone: "{d}." always_nxdomain' in view
+    name = next(iter(generate.allowlist_views(s)))
+    assert "xg_allowlist" not in unbound
+    assert f"access-control-view: 192.168.10.21/32 {name}" in unbound
+    view = unbound.split(f'name: "{name}"')[1].split("view:")[0]
+    assert 'local-zone: "." always_refuse' in view and 'local-zone: "dns.google." always_nxdomain' in view
     proxy = json.loads((out / "proxy.json").read_text())
     assert proxy["allowlists"] == {"p7": PY_DOCS} and proxy["allowlist_clients"] == {"p7": ["192.168.10.21", "192.168.10.23"]}
 

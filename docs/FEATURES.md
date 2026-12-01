@@ -774,24 +774,32 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 - **Proxy (Step 5):** `xg_netpolicy.state` reads the fields: precedence exempt, isolated, allowlist, test, block_ai;
   `State.allowlist_for(ip)` gives the allowed domains (empty = CCC only); anything missing or broken for an allowlist
   PC fails closed to CCC only (warning in `skipped`), bad entries inside a list are skipped; a document without the
-  fields reads as before. Until Steps 6-8 an allowlist PC is blocked like a Test PC for its own categories: nft
-  `test_clients` (no forwarded egress), Unbound view `xg_allowlist` (its categories + DoH), proxy as for test
-  (domains, no-SNI refusal, selective inspection, path rules, udm14).
+  fields reads as before. Until Steps 7-8 an allowlist PC is blocked like a Test PC for its own categories in nft
+  (`test_clients`, no forwarded egress) and the proxy (domains, no-SNI refusal, selective inspection, path rules,
+  udm14).
+- **DNS (Step 6):** Unbound gives each distinct allowed set its own view `xg_allow_<12 hex of SHA-256 of the set>`
+  (never the opaque key): `"."` REFUSED, each allowed domain and its subdomains resolved normally, NXDOMAIN for DoH
+  (`always_block`) and for blocked domains inside or above an allowed one (the blocklist wins: `google.com` allowed,
+  `gemini.google.com` NXDOMAIN; an allowed name under a blocked domain stays blocked). A PC with an empty or broken
+  set gets the refuse-everything view. The CCC needs no name: lab PCs reach it by `ccc_ip` (dashboard, LMS, PAC,
+  agent). A lab without an allowlist PC keeps a byte-identical Unbound file.
 - **Code:** `S/Services/AllowlistService.php` (normalize: IPs and paths refused with a reason; seed import; staff
   create / rename / add / import / toggle / remove), `S/Http/Controllers/Web/AllowlistController.php`,
   `resources/views/allowlists/`, `S/Models/AllowlistTemplate.php`,
   `S/Models/AllowlistEntry.php`, migration `2026_12_01_000400_create_allowlist_tables.php`; imported by
   `Bootstrap::run`. Profile pick: `ProfileController::saveProfile`, `Profile::allowlistTemplates()`,
   `resources/views/profiles/index.blade.php`. State document: `NetworkPolicyWriter::allowlists()`. Proxy:
-  `proxy/xg_netpolicy/state.py` (`allowlist_for`, `_allowlist_*`), `generate.py` (`NFT_SET_OF`, `xg_allowlist`),
+  `proxy/xg_netpolicy/state.py` (`allowlist_for`, `_allowlist_*`), `generate.py` (`NFT_SET_OF`, `allowlist_views`),
   `proxy_logic.py` (`RESTRICTED`).
-- **Status:** planned. Steps 1-5 of 10 done: tables, seed templates, seed import (`AllowlistTest`), the admin
+- **Status:** planned. Steps 1-6 of 10 done: tables, seed templates, seed import (`AllowlistTest`), the admin
   pages (`AllowlistUiTest`), the profile picker with template delete (`ProfileAllowlistTest`), the state-document
-  fields (`AllowlistNetStateTest`) and the proxy parsing (`proxy/tests/test_allowlist_state.py`); pages rendered in
-  tests, not looked at in a browser; proxy side tested with generated files only, never on a gateway. **Nothing
-  enforces an allowlist yet**: the profile field is not sent to agents, and the allowed set is parsed but not used,
-  so until Steps 6-8 an allowlist PC gets the blocking of a Test PC for its profile's categories (no forwarded
-  egress, its categories and DoH blocked by DNS and proxy) and reaches every other host through the proxy.
+  fields (`AllowlistNetStateTest`), the proxy parsing (`proxy/tests/test_allowlist_state.py`) and the Unbound views
+  (`proxy/tests/test_allowlist_unbound.py`, also run against a real Unbound 1.19.2 in WSL); pages rendered in tests,
+  not looked at in a browser; proxy side never run on a gateway. **Only DNS enforces an allowlist so far**: the CCC's
+  resolver refuses every name an allowlist PC may not reach, but the proxy and nftables still treat the PC like a
+  Test PC (Steps 7-8), so a host reached without that resolver (proxy_only mode, where the PAC proxy resolves; a
+  known IP; a hosts-file entry) is still let through the proxy unless its category is blocked. The profile field is
+  not sent to agents.
 - **Test:** 1. `php artisan test --filter=Allowlist`. 2. As admin open Plan → Allowlists, open "Python documentation",
   add `peps.python.org`, then try `10.0.0.1`: refused with the reason; the audit log shows `allowlist.add`.
   3. Profiles → "Test: AI blocked": tick "Python documentation", save; the audit log's `profile.save` row lists
@@ -821,14 +829,20 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 
 ### F65. DNS sinkhole with per-PC views (Unbound)
 - **What:** PCs in a blocking session get NXDOMAIN/sinkhole for blocklisted domains; others resolve
-  normally. Allowlist PCs (F135) get view `xg_allowlist` (their categories + DoH) until allowlist Step 6.
+  normally. Allowlist PCs (F135) get one view per allowed set (`xg_allow_<hash>`, allowlist Step 6): only their
+  allowed names and subdomains resolve, every other name is REFUSED, DoH and blocked names inside an allowed domain
+  are NXDOMAIN.
 - **Trigger:** Docker service `netpolicy`; reads net state.
 - **Code:** `proxy/xg_netpolicy/` (`generate.py`, `domains.py`, `state.py`), `proxy/dns/unbound.conf`,
   `ccc-deploy/docker/netpolicy-run.sh`.
-- **Status:** working (`generate_outputs`, `state_groups`, `domain_suffix_matching`).
+- **Status:** working (`generate_outputs`, `state_groups`, `domain_suffix_matching`). Allowlist views
+  (`allowlist_views`): tested with generated files and a real Unbound 1.19.2 in WSL (queries from the PCs' addresses
+  on loopback, `test_allowlist_unbound.py`), not yet on a lab gateway.
 - **Remote control:** `unbound-control` only over the unix socket `/run/unbound.ctl` inside the netpolicy
   container (0660); no TCP control port (`unbound_remote_control_is_unix_socket_only`, I-PROXY-2).
-- **Test:** 1. Start a Test session. 2. On the PC `nslookup chatgpt.com <ccc-ip>` is blocked.
+- **Test:** 1. Start a Test session. 2. On the PC `nslookup chatgpt.com <ccc-ip>` is blocked. 3. In a session whose
+  profile picks "Python documentation": `nslookup docs.python.org <ccc-ip>` answers, `nslookup python.org <ccc-ip>`
+  is refused, `nslookup dns.google <ccc-ip>` is NXDOMAIN.
 
 ### F66. nftables gateway rules
 - **What:** forwards lab traffic, redirects HTTP(S) to the proxy, blocks DoH/DoT IPs and QUIC, gives Test-mode PCs no forwarded egress (allowlist PCs, F135, are put into `test_clients` too until allowlist Step 8), and drops VPN/tunnel ports (`vpn_ports` in `data/network/proxy.yaml`) for block_ai PCs only.
