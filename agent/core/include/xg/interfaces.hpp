@@ -219,6 +219,10 @@ public:
     virtual ~IStudentUi() = default;
     virtual void set_indicator(const std::string& text, const std::string& mode) = 0;
     virtual void notify(const std::string& title, const std::string& body, bool urgent) = 0;
+    /// Direct instructor message: shows the balloon/toast and, on Windows, at most one managed dialog (BUG-36).
+    virtual void notify_dialog(const std::string& title, const std::string& body, bool urgent) {
+        notify(title, body, urgent);
+    }
     /// Pumps the UI event loop for up to `ms` (needed by X11/Win32 message loops).
     virtual void pump(int ms) = 0;
 };

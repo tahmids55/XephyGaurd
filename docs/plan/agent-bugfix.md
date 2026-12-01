@@ -197,10 +197,12 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
     `sign_binaries.ps1`, optional `osslsigncode` `--win-sign-pfx` + loud unsigned warning in `release.sh`; standardize on
     static CRT `x64-windows-static` without bundling `vc_redist`, document SmartScreen/MOTW & CRT checks, and quote
     NSIS `/NAME="value"` args + reject bad chars in `deploy-agents.ps1`.)*
-- [ ] 35. **BUG-25 + BUG-36** [ASK for 36] `agent/platform/windows/helper_win.cpp`: change `TrayUi` from `HWND_MESSAGE`
+- [x] 35. **BUG-25 + BUG-36** [ASK for 36] `agent/platform/windows/helper_win.cpp`: change `TrayUi` from `HWND_MESSAGE`
   to a hidden top-level window so it receives broadcast `TaskbarCreated`, re-add the icon on shell restart, and retry
   `NIM_ADD` when started before `explorer.exe`; show routine rule warnings as balloons/toasts and allow at most one
-  non-overlapping instructor message dialog on a managed thread.
+  non-overlapping instructor message dialog on a managed thread. *(Decision: Option A — always show tray balloons;
+  show at most one non-overlapping, non-`MB_SYSTEMMODAL` dialog on a managed joinable thread only for direct instructor
+  `message` commands via `modal: true` / `IStudentUi::notify_dialog`, closing cleanly on helper exit.)*
 - [ ] 36. **BUG-26** `agent/apps/helper_main.cpp` + `agent/platform/windows/helper_win.cpp`: log to
   `%LOCALAPPDATA%\XephyGuard\helper.log` with rotation; break cleanly out of `helper_main`'s loop on `WM_QUIT` /
   `WM_ENDSESSION` so `SettingsGuard` runs and Windows shutdown never hangs.

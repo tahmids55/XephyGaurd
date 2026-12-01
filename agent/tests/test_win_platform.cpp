@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -14,6 +15,7 @@
 #include <vector>
 
 #include "win_common.hpp"
+#include <shellapi.h>
 #include "xg/ipc_framing.hpp"
 #include "xg/policy.hpp"
 #include "xg/spsc_ring.hpp"
@@ -717,6 +719,144 @@ TEST_CASE("Windows ProcessMonitor::kill walks full descendant tree with creation
     auto pm = win::make_process_monitor();
     CHECK_FALSE(pm->kill(4, 0));
     CHECK_FALSE(pm->kill(int64_t(GetCurrentProcessId()), 0));
+}
+
+TEST_CASE("Windows TrayUi uses hidden top-level window, retries NIM_ADD, handles TaskbarCreated, and caps instructor dialogs (BUG-25, BUG-36)") {
+    std::mutex mu;
+    std::condition_variable cv;
+    bool shell_ready = false;
+    int add_attempts = 0, add_ok = 0, set_ver_calls = 0, delete_calls = 0;
+    std::wstring last_added_tip;
+    std::vector<win::TrayIconSnapshot> modifies;
+
+    int dialog_calls = 0;
+    int active_dialogs = 0;
+    int max_concurrent_dialogs = 0;
+    bool hold_dialog = true;
+    bool cancel_called = false;
+    std::vector<std::wstring> dialog_bodies;
+
+    win::TrayTestHooks hooks;
+    hooks.retry_interval_ms = 25;
+    hooks.on_add = [&](const win::TrayIconSnapshot& s) {
+        std::lock_guard lk(mu);
+        ++add_attempts;
+        if (!shell_ready) return false;
+        ++add_ok;
+        last_added_tip = s.tip;
+        return true;
+    };
+    hooks.on_set_version = [&] {
+        std::lock_guard lk(mu);
+        ++set_ver_calls;
+    };
+    hooks.on_modify = [&](const win::TrayIconSnapshot& s) {
+        std::lock_guard lk(mu);
+        modifies.push_back(s);
+        return true;
+    };
+    hooks.on_delete = [&] {
+        std::lock_guard lk(mu);
+        ++delete_calls;
+    };
+    hooks.on_dialog = [&](const std::wstring&, const std::wstring& body, bool) {
+        std::unique_lock lk(mu);
+        ++dialog_calls;
+        ++active_dialogs;
+        max_concurrent_dialogs = (std::max)(max_concurrent_dialogs, active_dialogs);
+        dialog_bodies.push_back(body);
+        cv.notify_all();
+        cv.wait(lk, [&] { return !hold_dialog; });
+        --active_dialogs;
+        cv.notify_all();
+    };
+    hooks.on_cancel_dialog = [&] {
+        std::lock_guard lk(mu);
+        cancel_called = true;
+        hold_dialog = false;
+        cv.notify_all();
+    };
+
+    HWND hwnd = nullptr;
+    UINT taskbar_msg = 0;
+    {
+        auto ui = win::make_student_ui_for_tests(hooks, &hwnd, &taskbar_msg);
+        REQUIRE(hwnd != nullptr);
+        REQUIRE(taskbar_msg != 0);
+
+        // Must be a hidden top-level window (NOT HWND_MESSAGE) so broadcast TaskbarCreated arrives.
+        CHECK(GetParent(hwnd) == nullptr);
+        CHECK((GetWindowLongW(hwnd, GWL_STYLE) & WS_VISIBLE) == 0);
+        CHECK(FindWindowExW(HWND_MESSAGE, nullptr, L"XephyGuardTray", nullptr) != hwnd);
+
+        // Initial NIM_ADD failed (explorer.exe not ready yet). Update indicator before shell is ready.
+        CHECK(add_attempts == 1);
+        CHECK(add_ok == 0);
+        ui->set_indicator("Monitored · Test mode", "always_on");
+
+        // Once explorer.exe becomes ready, pump() retries NIM_ADD and applies the latest tooltip text.
+        {
+            std::lock_guard lk(mu);
+            shell_ready = true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        ui->pump(0);
+        CHECK(add_ok == 1);
+        CHECK(set_ver_calls == 1);
+        CHECK(last_added_tip == L"Monitored · Test mode");
+
+        // Broadcast TaskbarCreated (explorer.exe restarted) re-adds the icon with the current tooltip.
+        SendMessageW(hwnd, taskbar_msg, 0, 0);
+        CHECK(add_ok == 2);
+        CHECK(set_ver_calls == 2);
+        CHECK(last_added_tip == L"Monitored · Test mode");
+
+        // Routine rule warning (even urgent=true) shows tray balloon only — never spawns a modal dialog.
+        ui->notify("XephyGuard notice", "Ollama was closed", true);
+        CHECK(dialog_calls == 0);
+        REQUIRE_FALSE(modifies.empty());
+        CHECK((modifies.back().flags & NIF_INFO) != 0);
+        CHECK(modifies.back().info_body == L"Ollama was closed");
+
+        // Burst of direct instructor messages: at most 1 dialog open at a time, intermediate coalesced.
+        ui->notify_dialog("Instructor", "First message", false);
+        {
+            std::unique_lock lk(mu);
+            REQUIRE(cv.wait_for(lk, std::chrono::seconds(2), [&] { return dialog_calls == 1; }));
+        }
+        ui->notify_dialog("Instructor", "Skipped intermediate", false);
+        ui->notify_dialog("Instructor", "Latest message", true);
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        CHECK(max_concurrent_dialogs == 1);
+
+        // Release first dialog -> second (latest) dialog runs, then destructor cancels & joins cleanly.
+        {
+            std::lock_guard lk(mu);
+            hold_dialog = false;
+        }
+        cv.notify_all();
+        {
+            std::unique_lock lk(mu);
+            REQUIRE(cv.wait_for(lk, std::chrono::seconds(2), [&] { return dialog_calls == 2; }));
+        }
+        CHECK(dialog_bodies == std::vector<std::wstring>{L"First message", L"Latest message"});
+
+        // Block a third dialog open and destroy TrayUi -> must cancel and join without hanging.
+        {
+            std::lock_guard lk(mu);
+            hold_dialog = true;
+        }
+        ui->notify_dialog("Instructor", "Open at shutdown", false);
+        {
+            std::unique_lock lk(mu);
+            REQUIRE(cv.wait_for(lk, std::chrono::seconds(2), [&] { return dialog_calls == 3 && active_dialogs == 1; }));
+        }
+    }
+
+    CHECK(cancel_called);
+    CHECK(max_concurrent_dialogs == 1);
+    CHECK(delete_calls == 1);
+    CHECK_FALSE(IsWindow(hwnd));
 }
 
 #endif

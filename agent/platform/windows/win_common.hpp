@@ -76,6 +76,25 @@ std::unique_ptr<IWindowMonitor> make_window_monitor();
 std::unique_ptr<IClipboardMonitor> make_clipboard_monitor();
 std::unique_ptr<IInputTimingMonitor> make_input_monitor();
 std::unique_ptr<IStudentUi> make_student_ui();
+/// Test hooks for Windows TrayUi (BUG-25 + BUG-36) avoiding real shell/MessageBox side effects.
+struct TrayIconSnapshot {
+    UINT flags = 0;
+    DWORD info_flags = 0;
+    std::wstring tip;
+    std::wstring info_title;
+    std::wstring info_body;
+};
+struct TrayTestHooks {
+    std::function<bool(const TrayIconSnapshot&)> on_add;
+    std::function<bool(const TrayIconSnapshot&)> on_modify;
+    std::function<void()> on_delete;
+    std::function<void()> on_set_version;
+    std::function<void(const std::wstring& title, const std::wstring& body, bool urgent)> on_dialog;
+    std::function<void()> on_cancel_dialog;
+    int64_t retry_interval_ms = 2000;
+};
+std::unique_ptr<IStudentUi> make_student_ui_for_tests(TrayTestHooks hooks, HWND* out_hwnd = nullptr,
+                                                      UINT* out_taskbar_msg = nullptr);
 std::unique_ptr<IHelperSystem> make_helper_system();
 std::unique_ptr<IHelperSystem> make_helper_system_for_tests(
     HKEY root, std::wstring internet_settings_key, std::wstring managed_key, bool notify_wininet = false,

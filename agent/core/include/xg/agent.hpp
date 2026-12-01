@@ -142,7 +142,7 @@ private:
     std::string effective_pac_url() const;
     std::vector<std::string> ccc_host_ips() const;
     void apply_extension_blocklist();
-    void notify_student(const std::string& title, const std::string& body, bool urgent);
+    void notify_student(const std::string& title, const std::string& body, bool urgent, bool modal = false);
     void restart_watchers();
     std::string active_user();
     std::vector<std::string> user_homes();

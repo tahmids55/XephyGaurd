@@ -1035,9 +1035,10 @@ std::string Agent::effective_pac_url() const {
     return {};
 }
 
-void Agent::notify_student(const std::string& title, const std::string& body, bool urgent) {
+void Agent::notify_student(const std::string& title, const std::string& body, bool urgent, bool modal) {
     if (!plat_.ipc) return;
-    plat_.ipc->broadcast(ipc::line({{"t", "notify"}, {"title", title}, {"body", body}, {"urgent", urgent}}));
+    plat_.ipc->broadcast(
+        ipc::line({{"t", "notify"}, {"title", title}, {"body", body}, {"urgent", urgent}, {"modal", modal}}));
 }
 
 void Agent::check_helpers() {
@@ -1527,7 +1528,7 @@ void Agent::handle_command(const protocol::Command& cmd) {
         command_result(cmd.id, "ok", json::object());
     } else if (cmd.type == "message") {
         notify_student(limit(jr::str(cmd.args, "title", "Message from your instructor"), 200),
-                       jr::str(cmd.args, "text"), jr::boolean(cmd.args, "urgent"));
+                       jr::str(cmd.args, "text"), jr::boolean(cmd.args, "urgent"), true);
         command_result(cmd.id, "ok", {{"helpers", helpers_.size()}});
     } else if (cmd.type == "kill") {
         json killed = json::array();

@@ -617,7 +617,11 @@ int helper_main() {
                 indicator_dirty.store(true);
                 refresh_indicator();
             } else if (t == "notify") {
-                plat->ui->notify(j.value("title", "XephyGuard"), j.value("body", ""), j.value("urgent", false));
+                const auto title = j.value("title", "XephyGuard");
+                const auto body = j.value("body", "");
+                const bool urgent = j.value("urgent", false);
+                if (j.value("modal", false)) plat->ui->notify_dialog(title, body, urgent);
+                else plat->ui->notify(title, body, urgent);
             } else if (t == "screen_lease") {
                 // The CCC holds a live-view lease for ttl_s seconds; capture runs only inside it (screen Step 15).
                 const int64_t ttl = j.value("ttl_s", int64_t{0});

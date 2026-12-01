@@ -1214,3 +1214,40 @@ TEST_CASE("enroll supports --token / XG_ENROLL_TOKEN and builds enroll_token pay
     EnrollOptions empty_opts;
     CHECK(enroll(cfg, "", empty_opts, sys) == 2);
 }
+
+TEST_CASE("Only direct instructor messages request modal notify dialog; routine warnings stay balloon-only (BUG-36)") {
+    Harness h;
+    h.agent->apply_policy(Policy::default_for(Mode::test));
+
+    // Automatic rule warning -> modal=false
+    h.procs->procs = {{42, 1, "/usr/local/bin/ollama", "ollama", "", "alice", 0, 2}};
+    h.agent->scan_processes();
+    // Direct instructor message -> modal=true
+    h.agent->handle_command({"c_msg", "message", {{"title", "Instructor"}, {"text", "Stop typing"}, {"urgent", true}}});
+    // Isolation notice -> modal=false
+    h.agent->handle_command({"c_iso", "isolate_notice", {{"isolated", true}}});
+
+    bool saw_warn_non_modal = false;
+    bool saw_msg_modal = false;
+    bool saw_iso_non_modal = false;
+    {
+        std::lock_guard lk(h.ipc->mu);
+        for (const auto& line : h.ipc->broadcasts) {
+            const auto j = json::parse(line, nullptr, false);
+            if (!j.is_object() || j.value("t", "") != "notify") continue;
+            if (j.value("title", "") == "XephyGuard notice") {
+                CHECK(j.value("modal", true) == false);
+                saw_warn_non_modal = true;
+            } else if (j.value("body", "") == "Stop typing") {
+                CHECK(j.value("modal", false) == true);
+                saw_msg_modal = true;
+            } else if (j.value("body", "").find("Internet access") != std::string::npos) {
+                CHECK(j.value("modal", true) == false);
+                saw_iso_non_modal = true;
+            }
+        }
+    }
+    CHECK(saw_warn_non_modal);
+    CHECK(saw_msg_modal);
+    CHECK(saw_iso_non_modal);
+}
