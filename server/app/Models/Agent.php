@@ -14,7 +14,7 @@ class Agent extends Model
 
     protected $hidden = ['token_hash'];
 
-    protected $casts = ['cert_expires_at' => 'datetime', 'revoked_at' => 'datetime'];
+    protected $casts = ['cert_expires_at' => 'datetime', 'revoked_at' => 'datetime', 'credentials_confirmed_at' => 'datetime'];
 
     /**
      * Stored token hash, bound to the client-cert fingerprint it was issued with (HMAC keyed by the

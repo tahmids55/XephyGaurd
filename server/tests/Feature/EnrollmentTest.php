@@ -51,11 +51,59 @@ class EnrollmentTest extends TestCase
         $this->assertSame(1, openssl_x509_verify($creds['cert_pem'], openssl_pkey_get_public($creds['ca_pem'])));
         $parsedCert = openssl_x509_parse($creds['cert_pem']);
         $this->assertStringContainsString('TLS Web Client Authentication', $parsedCert['extensions']['extendedKeyUsage'] ?? '');
-        // the token is handed out exactly once
-        $this->getJson("/api/agent/v1/enroll/$id?poll_token=$poll")->assertJson(['status' => 'collected']);
-        // ... and works with the issued certificate
+        // Before first mTLS auth (within the 60 s window), re-fetching with the same poll_token returns the same credentials
+        $retry = $this->getJson("/api/agent/v1/enroll/$id?poll_token=$poll")->assertOk()->json();
+        $this->assertSame('approved', $retry['status']);
+        $this->assertSame($creds['token'], $retry['token']);
+        // Once the issued certificate + token authenticate via mTLS, the enrollment token is burned immediately
         $this->withHeaders($this->agentHeaders($creds['token'], $creds['cert_pem']))->getJson('/api/agent/v1/policy')
             ->assertOk()->assertJsonPath('policy.mode', 'always_on')->assertJsonPath('realtime.channel', 'private-pc.'.$creds['pc_id']);
+        $this->getJson("/api/agent/v1/enroll/$id?poll_token=$poll")->assertJson(['status' => 'collected']);
+    }
+
+    public function test_poll_collect_window_expires_after_60s_and_reenroll_clears_old_token(): void
+    {
+        $lab = $this->bootLab();
+        $svc = app(EnrollmentService::class);
+        $staff = $this->user('assistant');
+        $uid = str_repeat('22', 16);
+
+        $first = $svc->register($lab, ['hostname' => 'pc-drop', 'macs' => ['aa:bb:cc:dd:ee:22'], 'machine_uid' => $uid, 'csr_pem' => $this->csr()], '192.168.10.22');
+        $e1 = $first['enrollment'];
+        $poll1 = $first['poll_token'];
+        $svc->approve($e1, $staff, 'B1');
+
+        $t0 = now();
+        $this->travelTo($t0);
+        $r1 = $this->getJson("/api/agent/v1/enroll/{$e1->id}?poll_token=$poll1")->assertOk()->json();
+        $this->assertSame('approved', $r1['status']);
+        $collectedAt = $e1->fresh()->collected_at;
+        $this->assertNotNull($collectedAt);
+
+        // 30 s later: still within the 60 s window, returns the exact same token without sliding collected_at.
+        $this->travelTo($t0->copy()->addSeconds(30));
+        $r2 = $this->getJson("/api/agent/v1/enroll/{$e1->id}?poll_token=$poll1")->assertOk()->json();
+        $this->assertSame('approved', $r2['status']);
+        $this->assertSame($r1['token'], $r2['token']);
+        $this->assertTrue($collectedAt->equalTo($e1->fresh()->collected_at));
+
+        // Wrong poll_token stays rejected even inside the window.
+        $this->getJson("/api/agent/v1/enroll/{$e1->id}?poll_token=wrong")->assertForbidden();
+
+        // At 60 s from the first poll (no mTLS call ever arrived): window expires and issued_token is cleared.
+        $this->travelTo($t0->copy()->addSeconds(EnrollmentService::COLLECT_WINDOW_SECONDS));
+        $this->getJson("/api/agent/v1/enroll/{$e1->id}?poll_token=$poll1")->assertOk()->assertJson(['status' => 'collected']);
+        $this->assertNull($e1->fresh()->issued_token);
+
+        // Re-enrolling the same PC clears any unburned issued_token on a previous enrollment immediately on approval.
+        $second = $svc->register($lab, ['hostname' => 'pc-drop', 'macs' => ['aa:bb:cc:dd:ee:22'], 'machine_uid' => $uid, 'csr_pem' => $this->csr()], '192.168.10.22');
+        $svc->approve($second['enrollment'], $staff, 'B1');
+        $this->getJson("/api/agent/v1/enroll/{$second['enrollment']->id}?poll_token={$second['poll_token']}")->assertOk()->assertJson(['status' => 'approved']);
+
+        $third = $svc->register($lab, ['hostname' => 'pc-drop', 'macs' => ['aa:bb:cc:dd:ee:22'], 'machine_uid' => $uid, 'csr_pem' => $this->csr()], '192.168.10.22');
+        $svc->approve($third['enrollment'], $staff, 'B1');
+        $this->assertNull($second['enrollment']->fresh()->issued_token);
+        $this->getJson("/api/agent/v1/enroll/{$second['enrollment']->id}?poll_token={$second['poll_token']}")->assertOk()->assertJson(['status' => 'collected']);
     }
 
     public function test_known_mac_never_auto_approves_and_reenrollment_keeps_the_pc(): void

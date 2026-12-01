@@ -20,7 +20,7 @@ passes `--trust-on-first-use`, from the first download. Every later TLS connecti
 
 The CSR key is EC P-256, generated on the PC (private key 0600, never leaves the PC). The CCC signs a
 client certificate (`extendedKeyUsage=clientAuth`, 825 days) and issues a 64-character bearer token
-(stored hashed, bound to the cert fingerprint). Token and certificate are handed out **once**. `machine_uid` (32 hex) is required. Re-enrolling with a known `machine_uid`
+(stored hashed, bound to the cert fingerprint). Token and certificate remain re-fetchable with the same `poll_token` for 60 s after the first poll until the agent completes its first authenticated mTLS call, at which point `issued_token` is cleared and further polls return `collected`. `machine_uid` (32 hex) is required. Re-enrolling with a known `machine_uid`
 keeps the PC's history and revokes the old credentials. A PC that only shares the hostname or a MAC is
 flagged on the request (`conflict_pc_id`) and never merged; staff may adopt it explicitly if it has no uid.
 

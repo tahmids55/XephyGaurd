@@ -141,6 +141,7 @@ class EnrollmentController extends Controller
     {
         $pc->update(['retired_at' => now(), 'seat_id' => null]);
         $pc->agents()->whereNull('revoked_at')->update(['revoked_at' => now()]);
+        Enrollment::query()->where('pc_id', $pc->id)->whereNotNull('issued_token')->update(['issued_token' => null]);
         Audit::log('pc.retire', $pc, ['name' => $pc->name]);
         $net->write();
 

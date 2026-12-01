@@ -58,9 +58,11 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
   list of `{pid, exe, killed}` objects instead of letting `map2:32` drop integer-indexed items. Add feature/unit test.
 - [x] 9. **BUG-22 (agent)** `agent/core/src/uplink.cpp`: on `collected`/`superseded` log an error once and back off
   (60 s); on `rejected` stop polling. Add unit test if reachable.
-- [ ] 10. **BUG-22 (server)** [ASK] `server/app/Services/EnrollmentService.php`: avoid permanently stranding a PC if the
+- [x] 10. **BUG-22 (server)** [ASK] `server/app/Services/EnrollmentService.php`: avoid permanently stranding a PC if the
   HTTP response drops during `poll()` (e.g., allow re-fetching with the same `poll_token` for a short 60 s window until
   the agent authenticates its first mTLS call, instead of nulling `issued_token` on the first GET). Add server test.
+  *(Decision: Option 1 — 60 s re-fetch window via `enrollments.collected_at` plus immediate burn of `issued_token` on
+  first mTLS auth tracked by `agents.credentials_confirmed_at`.)*
 - [ ] 11. **BUG-32** [ASK] `agent/core/src/agent.cpp` + `util.cpp`: accept `proxy_pac_url` when its host matches
   `cfg_.ccc_host` or the resolved IP the agent connects to (alternative: server builds `proxy_pac_url` from the host the
   agent used, or agent builds `https://<ccc_host>/proxy.pac`). Update tests.
