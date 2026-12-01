@@ -56,7 +56,7 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
   `medium` `proc.cli.misc`.)*
 - [x] 8. **BUG-21** `server/app/Services/Ingest/EventSchema.php`: allow `command_result.detail.processes` as a capped
   list of `{pid, exe, killed}` objects instead of letting `map2:32` drop integer-indexed items. Add feature/unit test.
-- [ ] 9. **BUG-22 (agent)** `agent/core/src/uplink.cpp`: on `collected`/`superseded` log an error once and back off
+- [x] 9. **BUG-22 (agent)** `agent/core/src/uplink.cpp`: on `collected`/`superseded` log an error once and back off
   (60 s); on `rejected` stop polling. Add unit test if reachable.
 - [ ] 10. **BUG-22 (server)** [ASK] `server/app/Services/EnrollmentService.php`: avoid permanently stranding a PC if the
   HTTP response drops during `poll()` (e.g., allow re-fetching with the same `poll_token` for a short 60 s window until
