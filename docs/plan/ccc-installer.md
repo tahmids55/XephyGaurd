@@ -107,10 +107,14 @@ Gateway mode is not offered (code stays, untouched). The Docker `install.sh` pat
 Spike (owner, not in the repo): 21/21 tests passed; Windows Defender scans each new .exe for about 2.8 s (so the wall
 clock starts after launch); the Windows job CPU limit is imprecise (so the runner polls job CPU time every 50 ms).
 New Go dependency `golang.org/x/sys` (approved with #41). Linux keeps Piston.
-- [ ] R.1 [ASK folder] runner service (Go, like `xephyguard-screen/`): Piston-compatible `POST /api/v2/execute` on
+- [x] R.1 [ASK folder] runner service (Go, like `xephyguard-screen/`): Piston-compatible `POST /api/v2/execute` on
       127.0.0.1:2000; LPAC AppContainer with `registryRead` only, registered profile, one container SID per slot;
       job object (memory, processes, UI); CPU limit by polling every 50 ms; detached processes, no child processes;
       wall clock from launch; output caps as F132; Go tests; Windows code behind build tags.
+      Done 2026-12-02 in `runner/` (`module xephyguard-runner`, `golang.org/x/sys v0.50.0`): compile allows child
+      processes (`CREATE_NO_WINDOW`, cap 64) for `gcc`/`g++` drivers while run blocks them (`DETACHED_PROCESS`,
+      `PROCESS_CREATION_CHILD_PROCESS_RESTRICTED`, cap 1); `go vet`, Linux cross-compile check, and Windows LPAC + API
+      tests pass; bundled toolchains and virtual service account not yet run (R.3/R.6).
 - [ ] R.2 ccc-deploy/native + server: WinSW template `xephyguard-runner` (11 services), per-slot folders with ACLs
       for that slot's container SID only, service account ACLs as #42 (`WinswServiceManager`); tests.
 - [ ] R.3 [ASK] installers: `build-exe.sh` toolchain pins in `pins.env` (MinGW-w64 gcc / g++ static, Python
