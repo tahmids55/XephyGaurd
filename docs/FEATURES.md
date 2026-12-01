@@ -774,15 +774,24 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 - **Proxy (Step 5):** `xg_netpolicy.state` reads the fields: precedence exempt, isolated, allowlist, test, block_ai;
   `State.allowlist_for(ip)` gives the allowed domains (empty = CCC only); anything missing or broken for an allowlist
   PC fails closed to CCC only (warning in `skipped`), bad entries inside a list are skipped; a document without the
-  fields reads as before. Until Steps 7-8 an allowlist PC is blocked like a Test PC for its own categories in nft
-  (`test_clients`, no forwarded egress) and the proxy (domains, no-SNI refusal, selective inspection, path rules,
-  udm14).
+  fields reads as before. Until Step 8 nft treats an allowlist PC like a Test PC (`test_clients`, no forwarded
+  egress).
 - **DNS (Step 6):** Unbound gives each distinct allowed set its own view `xg_allow_<12 hex of SHA-256 of the set>`
   (never the opaque key): `"."` REFUSED, each allowed domain and its subdomains resolved normally, NXDOMAIN for DoH
   (`always_block`) and for blocked domains inside or above an allowed one (the blocklist wins: `google.com` allowed,
   `gemini.google.com` NXDOMAIN; an allowed name under a blocked domain stays blocked). A PC with an empty or broken
   set gets the refuse-everything view. The CCC needs no name: lab PCs reach it by `ccc_ip` (dashboard, LMS, PAC,
   agent). A lab without an allowlist PC keeps a byte-identical Unbound file.
+- **Proxy (Step 7):** an allowlist PC reaches through the proxy only the hosts on its set (subdomains match) and
+  the CCC's own addresses. Checked without decryption on the TLS SNI (none = refused), the plain-HTTP Host, the
+  Host of an inspected request and the CONNECT authority (proxy_only, 403); an IP literal is refused unless it is
+  the CCC. The blocklist is checked first (its refusals keep their category and `blocked` event); a host off the
+  list is refused before any inspection; an allowed host gets exactly a Test PC's inspection, path rules and udm14.
+  The upstream is always the checked name, resolved by the CCC (the SNI, else the CONNECT authority or the request's
+  Host), never the address the client chose, so an allowed SNI sent to another server (hosts file, `--resolve`)
+  reaches the allowed host or nothing; a non-TLS connection to a bare IP is refused. Refusals by the allowlist ship
+  **no event** (whether to log them is still open). A live connection the new policy refuses is closed. Other PCs
+  decide exactly as before.
 - **Code:** `S/Services/AllowlistService.php` (normalize: IPs and paths refused with a reason; seed import; staff
   create / rename / add / import / toggle / remove), `S/Http/Controllers/Web/AllowlistController.php`,
   `resources/views/allowlists/`, `S/Models/AllowlistTemplate.php`,
@@ -790,16 +799,19 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
   `Bootstrap::run`. Profile pick: `ProfileController::saveProfile`, `Profile::allowlistTemplates()`,
   `resources/views/profiles/index.blade.php`. State document: `NetworkPolicyWriter::allowlists()`. Proxy:
   `proxy/xg_netpolicy/state.py` (`allowlist_for`, `_allowlist_*`), `generate.py` (`NFT_SET_OF`, `allowlist_views`),
-  `proxy_logic.py` (`RESTRICTED`).
-- **Status:** planned. Steps 1-6 of 10 done: tables, seed templates, seed import (`AllowlistTest`), the admin
+  `proxy_logic.py` (`RESTRICTED`, `allowlist_refusal`, `decide_connect`, `allowlist_upstream`), addon hooks
+  `http_connect` / `request` (`hooks_http.py`) and `server_connect` (`hooks_tls.py`).
+- **Status:** planned. Steps 1-7 of 10 done: tables, seed templates, seed import (`AllowlistTest`), the admin
   pages (`AllowlistUiTest`), the profile picker with template delete (`ProfileAllowlistTest`), the state-document
-  fields (`AllowlistNetStateTest`), the proxy parsing (`proxy/tests/test_allowlist_state.py`) and the Unbound views
-  (`proxy/tests/test_allowlist_unbound.py`, also run against a real Unbound 1.19.2 in WSL); pages rendered in tests,
-  not looked at in a browser; proxy side never run on a gateway. **Only DNS enforces an allowlist so far**: the CCC's
-  resolver refuses every name an allowlist PC may not reach, but the proxy and nftables still treat the PC like a
-  Test PC (Steps 7-8), so a host reached without that resolver (proxy_only mode, where the PAC proxy resolves; a
-  known IP; a hosts-file entry) is still let through the proxy unless its category is blocked. The profile field is
-  not sent to agents.
+  fields (`AllowlistNetStateTest`), the proxy parsing (`proxy/tests/test_allowlist_state.py`), the Unbound views
+  (`proxy/tests/test_allowlist_unbound.py`, also run against a real Unbound 1.19.2 in WSL) and the proxy check
+  (`proxy/tests/test_allowlist_proxy.py`, also run through a real mitmproxy 12.3.1 in regular mode on Windows);
+  pages rendered in tests, not looked at in a browser; never run on a gateway (transparent mode untested outside
+  unit tests). **DNS and the proxy enforce an allowlist; nftables does not yet** (Step 8): in gateway mode an
+  allowlist PC is in `test_clients` (no forwarded egress, so QUIC and DoT already go nowhere), in proxy_only mode
+  nothing stops a PC that ignores the PAC unless the session network lock (DECISIONS #23) is on, and the PAC gives
+  a Practice-mode allowlist PC a `DIRECT` fallback. Shared-CDN domain fronting (an allowed SNI, another site's
+  Host inside TLS) is not visible without decryption (Step 10). The profile field is not sent to agents.
 - **Test:** 1. `php artisan test --filter=Allowlist`. 2. As admin open Plan → Allowlists, open "Python documentation",
   add `peps.python.org`, then try `10.0.0.1`: refused with the reason; the audit log shows `allowlist.add`.
   3. Profiles → "Test: AI blocked": tick "Python documentation", save; the audit log's `profile.save` row lists
@@ -856,7 +868,9 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 - **Code:** `proxy/addons/xephyguard_addon.py::tls_clienthello`.
 - **Status:** working (`tls_clienthello_blocks_without_decryption`). For every client the proxy
   also refuses upstream ports other than 80/443 and loopback, link-local and CCC-own addresses
-  (`server_connect`, `upstream_refusal`; names are resolved, checked and pinned).
+  (`server_connect`, `upstream_refusal`; names are resolved, checked and pinned). Allowlist PCs (F135, allowlist
+  Step 7): every SNI, Host and CONNECT authority off the PC's list is refused too (no event), and their upstream is
+  the checked name resolved by the CCC, never the client's address (`test_allowlist_proxy.py`).
 - **Test:** 1. In a Test session, `curl https://chatgpt.com` via the proxy fails at TLS.
   2. From any PC, `curl -p -x http://<ccc>:8080 http://127.0.0.1:8953/` is refused.
 

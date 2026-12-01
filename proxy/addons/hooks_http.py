@@ -4,6 +4,7 @@ from __future__ import annotations
 from mitmproxy import http
 
 from xg_netpolicy.proxy_logic import (
+    ALLOWLIST_REFUSED,
     EventShipper,
     PolicyCache,
     block_page,
@@ -21,6 +22,17 @@ class HttpHooks:
     cache: PolicyCache | None
     events: EventShipper | None
 
+    # ------------------------------------------------- CONNECT (regular mode: the proxy_only PAC path)
+    def http_connect(self, flow: http.HTTPFlow) -> None:
+        """An allowlist PC's CONNECT to a host not on its list is answered 403 (F135 Step 7); every
+        other CONNECT goes on to the ClientHello / request checks as before."""
+        assert self.cache
+        ip = flow.client_conn.peername[0] if flow.client_conn.peername else None
+        d = self.cache.decide_connect(ip, flow.request.host)
+        if d.action == "block":   # no event: allowlist refusals are not logged (open decision)
+            flow.response = http.Response.make(403, block_page(flow.request.host, d.reason),
+                                               {"Content-Type": "text/html; charset=utf-8"})
+
     # ------------------------------------------------- HTTP and inspected HTTPS requests/responses
     def request(self, flow: http.HTTPFlow) -> None:
         assert self.cache and self.events
@@ -30,10 +42,15 @@ class HttpHooks:
         d = self.cache.decide_http(ip, host, path)
         if d.action == "block":
             flow.response = http.Response.make(403, block_page(host, d.reason), {"Content-Type": "text/html; charset=utf-8"})
-            self.events.emit(client_ip=ip, host=host, path=loggable_path(path, 256),
-                             layer="http" if flow.request.scheme == "http" else "path", action="blocked",
-                             category=d.category, matched=d.matched, reason=d.reason)
+            if d.category != ALLOWLIST_REFUSED:   # no host logged for allowlist refusals (open decision, F135)
+                self.events.emit(client_ip=ip, host=host, path=loggable_path(path, 256),
+                                 layer="http" if flow.request.scheme == "http" else "path", action="blocked",
+                                 category=d.category, matched=d.matched, reason=d.reason)
             return
+        if self.cache.state.allowlist_for(ip) is not None and flow.request.host != host:
+            # allowlist PC: the request goes to the Host that was checked, not to the address the
+            # client connected to (transparent mode) or named in the request line (regular mode)
+            flow.request.host = host
         if self.cache.wants_google_rewrite(ip):
             clean_path = path.split("?", 1)[0]
             if self.cache.search_ai.is_ai_path(host, path):   # e.g. Google /async/folwr (data/network/proxy.yaml)

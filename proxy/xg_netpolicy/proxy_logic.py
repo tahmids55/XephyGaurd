@@ -23,10 +23,14 @@ from .domains import DomainSet, InspectHosts, PathRules, never_inspect
 from .state import GROUPS, State
 
 # Groups whose PCs get selective inspection, path rules and the udm14 rewrite, and (RESTRICTED_NO_SNI)
-# have TLS without SNI refused. allowlist PCs (F135, allowlist Step 5) get what Test PCs get until
-# allowlist Step 7 adds the allowed-host check: never less blocking than test / block_ai.
+# have TLS without SNI refused. allowlist PCs (F135) get what Test PCs get, and on top of it (allowlist
+# Step 7) every host that is not on their allowed set is refused (PolicyCache.allowlist_refusal).
 RESTRICTED = ("test", "block_ai", "allowlist")
 RESTRICTED_NO_SNI = ("test", "allowlist")
+# TlsDecision.category of a host refused only because it is not on the PC's allowlist (F135). The hooks
+# ship no event for it: whether such refusals are logged is an open decision (docs/plan/allowlist.md,
+# ETHICS.md "Blocked website attempts"), and an allowlist refuses far more hosts than a blocklist.
+ALLOWLIST_REFUSED = "allowlist"
 
 log = logging.getLogger("xg-proxy")
 
@@ -109,6 +113,21 @@ def upstream_refusal(addresses: list[str], port: int, own: set[IPAddr] | frozens
 
 
 UPSTREAM_PORTS = frozenset({80, 443})
+
+
+def _host_name(host: str | None) -> str:
+    """A host as the allowlist compares it: lower case, no brackets, zone id or trailing dot."""
+    return (host or "").strip().strip("[]").split("%", 1)[0].rstrip(".").lower()
+
+
+def _ip_literal(h: str) -> IPAddr | None:
+    try:
+        ip = ipaddress.ip_address(h)
+    except ValueError:
+        return None
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        return ip.ipv4_mapped
+    return ip
 
 
 def refused_destination(host: str, port: int, own_ips: tuple[str, ...] = ()) -> str | None:
@@ -331,6 +350,9 @@ class PolicyCache:
         hit = self.blocked(group).matches(sni)
         if hit:
             return TlsDecision("block", self.state.category_of(hit), hit, "domain blocklist")
+        # after the blocklist (a blocked host keeps its category and event), before any inspection
+        if refused := self.allowlist_refusal(client_ip, sni):
+            return refused
         restricted = group in RESTRICTED
         if (
             restricted or (self.wants_google_rewrite(client_ip) and self.search_ai.is_search_host(sni))
@@ -355,7 +377,62 @@ class PolicyCache:
             return TlsDecision("block", self.state.category_of(hit), hit, "domain blocklist")
         if m := self.state.path_rule_match(group, host, path):
             return TlsDecision("block", m[1], m[0], "path rule")  # category of the matched rule (I-PROXY-24)
+        if refused := self.allowlist_refusal(client_ip, host):
+            return refused
         return TlsDecision("pass")
+
+    # -- allowlist mode (F135, allowlist Step 7) -------------------------------------------------
+    # Only the host names are checked (SNI, Host header, CONNECT authority): no new decryption. An
+    # allowed host keeps exactly the inspection a Test PC gets (decide_tls); one that is not allowed is
+    # refused before any. The upstream of an allowlist PC is always the checked name, resolved by the
+    # CCC (allowlist_upstream): never the address the client chose, so an allowed SNI sent to another
+    # server (hosts file, curl --resolve, a CONNECT to an IP) reaches the allowed host or nothing.
+
+    def allowlist_refusal(self, client_ip: str | None, host: str | None) -> TlsDecision | None:
+        """For an allowlist PC: a block when `host` is neither on its allowed set (subdomains match)
+        nor one of the CCC's own addresses; None when it may go on to the other checks, and for every
+        PC that is not an allowlist PC. An empty set (fail closed) allows only the CCC. Blocklisted
+        hosts are refused before this (decide_tls / decide_http), with their category."""
+        allowed = self.state.allowlist_for(client_ip)
+        if allowed is None:
+            return None
+        h = _host_name(host)
+        if not h:
+            return TlsDecision("block", ALLOWLIST_REFUSED, None, "no host name; this PC may reach only its allowlist")
+        ip = _ip_literal(h)
+        if ip is not None:
+            if ip in self.own_addresses():
+                return None
+            return TlsDecision("block", ALLOWLIST_REFUSED, None, "IP address; this PC may reach only its allowlist")
+        if allowed.matches(h):
+            return None
+        return TlsDecision("block", ALLOWLIST_REFUSED, None, "not on this PC's allowlist")
+
+    def decide_connect(self, client_ip: str | None, host: str | None) -> TlsDecision:
+        """The authority of a CONNECT (regular proxy mode, the proxy_only PAC path). Refused only for an
+        allowlist PC whose list does not hold it; every other PC, and a blocklisted host (refused at the
+        ClientHello or request with its category), is decided later exactly as before."""
+        self.reload()
+        if self.state.allowlist_for(client_ip) is None or self.blocked("allowlist").matches(_host_name(host)):
+            return TlsDecision("pass")
+        return self.allowlist_refusal(client_ip, host) or TlsDecision("pass")
+
+    def allowlist_upstream(self, client_ip: str | None, sni: str | None,
+                           address_host: str | None) -> tuple[str | None, str | None]:
+        """(name to connect to, refusal) for the upstream connection of an allowlist PC; (None, None)
+        for every other PC (unchanged). The name is the TLS SNI when there is one (what decide_tls
+        checked), else the address the proxy was asked for (a CONNECT authority, or the Host a request
+        was rebound to); an IP literal there (a raw non-TLS connection in transparent mode) is refused
+        unless it is the CCC. The caller resolves the name itself, so the client's own idea of the
+        address is never used."""
+        if self.state.allowlist_for(client_ip) is None:
+            return None, None
+        name = _host_name(sni) or _host_name(address_host)
+        if self.blocked("allowlist").matches(name):
+            return None, "domain blocklist"
+        if refused := self.allowlist_refusal(client_ip, name):
+            return None, refused.reason
+        return name, None
 
     def recheck_live(self, live: dict[str, tuple[str | None, str | None, str]]) -> list[str]:
         """Ids of live TLS connections ({id: (client_ip, sni, action at ClientHello)}) whose decision

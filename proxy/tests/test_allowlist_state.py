@@ -272,9 +272,12 @@ def test_proxy_treats_allowlist_pcs_at_least_like_test_pcs(tmp_path, allow_doc, 
     assert c.decide_tls("192.168.10.21", "api.githubcopilot.com").category == "ide"
     assert c.decide_tls("192.168.10.21", "dns.google").action == "block"
     assert c.decide_tls("192.168.10.21", None).action == "block"                 # no SNI, as in Test mode
-    assert c.decide_tls("192.168.10.21", "www.google.com").action == "inspect"   # same hosts as a Test PC
-    assert c.decide_tls("192.168.10.21", "huggingface.co").action == "inspect"   # path rule host
-    assert c.decide_http("192.168.10.21", "huggingface.co", "/chat/x").action == "block"
+    # since Step 7 (test_allowlist_proxy.py) a host off the PC's list is refused before any inspection,
+    # stricter than a Test PC; an allowed host gets the Test PC's inspection
+    assert c.decide_tls("192.168.10.21", "www.google.com").category == "allowlist"
+    assert c.decide_tls("192.168.10.21", "huggingface.co").category == "allowlist"
+    assert c.decide_http("192.168.10.21", "huggingface.co", "/chat/x").category == "ai"   # path rule first
+    assert c.decide_tls("192.168.10.21", "docs.python.org").action == "pass"
     assert c.wants_google_rewrite("192.168.10.21") is True
     # the block_ai PC next to it is unchanged
     assert c.decide_tls("192.168.10.22", None).action == "pass"

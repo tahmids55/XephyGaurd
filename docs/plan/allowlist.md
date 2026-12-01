@@ -5,7 +5,7 @@ templates**, a student PC reaches **only** the CCC and the domains in those temp
 A template is a named set of allowed domains (e.g. "Python documentation"). Instructor request 2026-12-01.
 
 Status: **planned**, DECISIONS #40 **approved by the owner 2026-12-01** (with the open-decision answers and the
-contract below). Steps 1-6 (tables, seed templates, seed import, admin pages, profile picker, state-document fields, proxy parsing, Unbound views) are done; only DNS enforces an allowlist yet: since Step 6 the CCC's resolver answers an allowlist PC only for its allowed names, but the proxy (Step 7) and nftables (Step 8) still treat it like a Test PC, so a host reached without that resolver (proxy_only, a known IP, a hosts-file entry) is not refused. Before allowlist mode the only network path was the blocklist:
+contract below). Steps 1-7 (tables, seed templates, seed import, admin pages, profile picker, state-document fields, proxy parsing, Unbound views, proxy host check) are done; DNS and the proxy enforce an allowlist, nftables does not yet (Step 8: a PC that bypasses the proxy in proxy_only mode is not stopped unless the session network lock is on). Before allowlist mode the only network path was the blocklist:
 `data/blocklists/*.txt` → `blocklist_entries` → `NetworkPolicyWriter` (state document) → `proxy/xg_netpolicy`
 (Unbound, nftables, mitmproxy).
 
@@ -164,8 +164,47 @@ Three new fields in the state document `NetworkPolicyWriter` writes. All existin
   without the CCC resolver (proxy_only mode, where PCs use the school's DNS and the PAC proxy resolves; an IP it
   already knows; a hosts-file entry; a cached answer from before the session) still gets every non-blocked host
   through the proxy; nftables keeps allowlist PCs in `test_clients`.
-- [ ] 7 proxy: mitmproxy SNI / Host check for allowlist clients (passthrough only allowed, not blocked hosts; no new
+- [x] 7 proxy: mitmproxy SNI / Host check for allowlist clients (passthrough only allowed, not blocked hosts; no new
   decryption); proxy_only PAC unchanged.
+  Done 2026-12-01. `PolicyCache.allowlist_refusal(ip, host)`: for a PC with `State.allowlist_for(ip)` not None, a
+  host is refused (`category="allowlist"`) unless it is on the set (subdomains match) or one of the CCC's own
+  addresses (`own_addresses()`: `ccc_ip` plus this host's interfaces); an empty set allows only the CCC; an IP
+  literal is refused unless it is the CCC. `decide_tls` checks it after the blocklist (a blocked host keeps its
+  category and `blocked` event, decision 2) and before any inspection; `decide_http` after the blocklist and path
+  rules. No-SNI is refused as for Test. An allowed host gets exactly the inspection, path rules and udm14 a Test PC
+  gets (test compares the two). An inspected flow is checked on its SNI (ClientHello) and on each request's Host.
+  `decide_connect` (new hook `http_connect`, regular mode = the proxy_only PAC path): 403 for an authority off the
+  list; a blocklisted authority goes on to the ClientHello, which refuses it with its category; every other PC is
+  untouched. **Upstream binding** (hooks changed because the check alone was bypassable): an SNI check does not
+  decide where mitmproxy connects (transparent mode keeps the client's destination IP, regular mode the CONNECT
+  authority), so a hosts-file entry or `curl --resolve` would have sent an allowed SNI to any server. For an
+  allowlist PC `server_connect` now replaces the address with the checked name (`allowlist_upstream`: the SNI, else
+  the CONNECT authority or the request's Host) and the existing resolve-check-pin (I-PROXY-1) resolves it at the
+  CCC; a non-TLS connection to a bare IP is refused; `request` rebinds a plain or inspected request to the Host it
+  checked (`flow.request.host = pretty_host`). Other PCs keep their old upstream. **Logging:** allowlist refusals
+  ship no event (not `blocked`, no host); the plain-HTTP and CONNECT refusals still show the block page; blocklist
+  hits of allowlist PCs are shipped as for Test PCs. Open decision below. **The CCC** never goes through the proxy:
+  gateway nft redirects only `tcp dport {80,443} ip daddr != CCC_IP`, the PAC returns `DIRECT` for the CCC host and
+  private addresses (both pinned by a test); if a CCC request did reach the proxy, the allowlist check lets it pass
+  and I-PROXY-1 still refuses the proxy connecting to itself. Live connections the new policy refuses are closed
+  (`recheck_live`, test). Verified: unit tests (`proxy/tests/test_allowlist_proxy.py`, mitmproxy test helpers for
+  the hooks), and a real mitmproxy 12.3.1 (`mitmdump --mode regular`, the addon, `connection_strategy=lazy`) on
+  Windows with 127.0.0.1 as an allowlist PC: allowed HTTPS and subdomain 200; off-list CONNECT 403; allowed CONNECT
+  with an off-list SNI refused at TLS; AI and DoH refused at TLS with `blocked` events; IP literal 403; plain HTTP
+  off-list 403; `Host: docs.python.org` on a request for example.com answered by python.org (rebound); no event for
+  any allowlist refusal. Transparent mode was not run (no gateway, WSL has no network). Step 5's test
+  "at least like Test PCs" now expects the stricter refusal for `www.google.com` / `huggingface.co` off the list.
+  **Still open:** domain fronting on a shared CDN (an allowed SNI with another site's Host inside TLS) cannot be
+  seen without decryption (Step 10 red team); Step 8 (nftables, session network lock, the PAC's `DIRECT` fallback
+  for a Practice-mode allowlist PC, `PublicController::proxyPac` treats only `mode === 'test'` as strict).
+  **Open decision (logging of refused hosts):** today a Test PC's blocked host ships a `blocked` event (client IP,
+  host = SNI or Host, layer `sni` / `http` / `path`, category, matched rule, reason; for `http` / `path` also the
+  path without query), stored as "Blocked website attempts (host name)" (ETHICS.md row 22: Practice "if blocking",
+  Test ✓). Options for allowlist refusals: (a) nothing, as now; (b) counts only (per PC and session, no host) in
+  `proxy-stats.json` / the heartbeat; (c) `blocked` events with category `allowlist` and the host, deduplicated per
+  PC and host like `allowed`, only in a session, with a notice text that says the refused hosts include background
+  traffic of the PC; (d) as (c) but only hosts typed in a browser (Host / CONNECT from a browser user agent), which
+  is a heuristic.
 - [ ] 8 proxy: nftables (gateway) and the session network lock (proxy_only, DECISIONS #23): allowlist PCs get strict
   egress (only the CCC and the proxy path; QUIC, DoT, IP literals dropped).
 - [ ] 9 server + docs: session page and lab map show "allowlist: <templates>"; student notice names the allowed sites;

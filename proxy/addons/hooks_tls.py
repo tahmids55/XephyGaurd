@@ -9,7 +9,7 @@ import socket
 from mitmproxy import tls
 from mitmproxy.proxy import server_hooks
 
-from xg_netpolicy.proxy_logic import EventShipper, PolicyCache, refused_destination
+from xg_netpolicy.proxy_logic import ALLOWLIST_REFUSED, EventShipper, PolicyCache, refused_destination
 
 log = logging.getLogger("xephyguard")
 
@@ -40,8 +40,9 @@ class TlsHooks:
         if d.action == "block":
             data.ignore_connection = True          # do not decrypt ...
             self.blocked_conns.add(client.id)      # ... and refuse the upstream connection below
-            self.events.emit(client_ip=ip, host=sni or "", layer="sni", action="blocked", category=d.category,
-                             matched=d.matched, reason=d.reason)
+            if d.category != ALLOWLIST_REFUSED:    # no host logged for allowlist refusals (open decision, F135)
+                self.events.emit(client_ip=ip, host=sni or "", layer="sni", action="blocked", category=d.category,
+                                 matched=d.matched, reason=d.reason)
         elif d.action == "pass":
             data.ignore_connection = True
             if sni:
@@ -62,6 +63,17 @@ class TlsHooks:
             data.server.error = "blocked by XephyGuard"
             return
         assert self.cache
+        # allowlist PC (F135 Step 7): connect to the name that was checked (SNI, else the CONNECT authority
+        # or the Host the request was rebound to), resolved below, never to the address the client chose
+        if data.server.address:
+            ip = data.client.peername[0] if data.client.peername else None
+            name, refused = self.cache.allowlist_upstream(ip, data.server.sni or data.client.sni,
+                                                          data.server.address[0])
+            if refused:
+                data.server.error = f"blocked by XephyGuard: {refused}"   # no host logged (open decision)
+                return
+            if name:
+                data.server.address = (name, data.server.address[1])
         why = await self._refused_upstream(data.server)
         if why:
             data.server.error = f"blocked by XephyGuard: {why}"
