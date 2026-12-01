@@ -1,9 +1,10 @@
 ; XephyGuard agent installer for Windows (NSIS 3; builds on Linux with `makensis`).
 ;
 ; Interactive:  XephyGuard-Setup-${VERSION}.exe
-; Silent:       XephyGuard-Setup-${VERSION}.exe /S /ENROLLKEY=<key> /CAFP=<sha256> [/CCC=<address>]
+; Silent:       XephyGuard-Setup-${VERSION}.exe /S (/ENROLLKEY=<key> | /ENROLLTOKEN=<token>) /CAFP=<sha256> [/CCC=<address>]
 ;               (GPO startup script, Intune Win32 app, PDQ Deploy, or imaging task sequence;
-;                /KEY=<key> is also accepted as a backward-compatible alias for /ENROLLKEY=)
+;                /KEY=<key> is also accepted as a backward-compatible alias for /ENROLLKEY=.
+;                Uninstall removes %ProgramData%\XephyGuard by default; pass /KEEPDATA to preserve it.)
 ;
 Unicode true
 !include "MUI2.nsh"
@@ -23,6 +24,9 @@ Unicode true
 !endif
 !ifndef DEFAULT_KEY
   !define DEFAULT_KEY ""
+!endif
+!ifndef DEFAULT_TOKEN
+  !define DEFAULT_TOKEN ""
 !endif
 !ifndef DEFAULT_CAFP
   !define DEFAULT_CAFP ""
@@ -55,10 +59,12 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "OriginalFilename" "XephyGuard-Setup-${VERSION}.exe"
 
 Var KEY
+Var TOKEN
 Var CCC
 Var CAFP
 Var ALREADY_ENROLLED
 Var SVC_FAILURE_DISABLED
+Var KEEP_DATA
 
 ; Dialog control handles
 Var Dialog
@@ -73,6 +79,19 @@ Page custom ServerConfigPage ServerConfigPageLeave
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
+!insertmacro un.GetParameters
+!insertmacro un.GetOptions
+
+Function un.onInit
+  SetRegView 64
+  StrCpy $KEEP_DATA "0"
+  ${un.GetParameters} $0
+  ClearErrors
+  ${un.GetOptions} $0 "/KEEPDATA" $1
+  ${IfNot} ${Errors}
+    StrCpy $KEEP_DATA "1"
+  ${EndIf}
+FunctionEnd
 
 ; Pushes "1" if the string contains quotes, backslash, CR, or LF; otherwise pushes "0" (BUG-23).
 Function HasBadParamChar
@@ -197,6 +216,7 @@ Function .onInit
   StrCpy $SVC_FAILURE_DISABLED "0"
   Call CheckAlreadyEnrolled
   StrCpy $KEY "${DEFAULT_KEY}"
+  StrCpy $TOKEN "${DEFAULT_TOKEN}"
   StrCpy $CCC "${DEFAULT_CCC}"
   StrCpy $CAFP "${DEFAULT_CAFP}"
   ${GetParameters} $0
@@ -208,6 +228,10 @@ Function .onInit
     ${If} $1 != ""
       StrCpy $KEY $1
     ${EndIf}
+  ${EndIf}
+  ${GetOptions} $0 "/ENROLLTOKEN=" $1
+  ${If} $1 != ""
+    StrCpy $TOKEN $1
   ${EndIf}
   ${GetOptions} $0 "/CCC=" $1
   ${If} $1 != ""
@@ -240,11 +264,15 @@ Function .onInit
     StrCpy $CAFP ""
   ${EndIf}
 
-  ; Silent fresh installs MUST supply /ENROLLKEY (or /KEY) and /CAFP (BUG-23).
+  ; Silent fresh installs MUST supply (/ENROLLKEY or /ENROLLTOKEN) and /CAFP (BUG-23, BUG-37).
   ${If} ${Silent}
   ${AndIf} $ALREADY_ENROLLED != "1"
     ${If} $KEY == ""
-    ${OrIf} $CAFP == ""
+    ${AndIf} $TOKEN == ""
+      SetErrorLevel 2
+      Abort
+    ${EndIf}
+    ${If} $CAFP == ""
       SetErrorLevel 2
       Abort
     ${EndIf}
@@ -252,9 +280,13 @@ Function .onInit
 FunctionEnd
 
 Function ServerConfigPage
-  ; If running silently with key supplied (or already enrolled), skip UI page
+  ; If running silently with key/token supplied (or already enrolled), skip UI page
   ${If} ${Silent}
   ${AndIf} $KEY != ""
+    Abort
+  ${EndIf}
+  ${If} ${Silent}
+  ${AndIf} $TOKEN != ""
     Abort
   ${EndIf}
   ${If} ${Silent}
@@ -301,6 +333,7 @@ Function ServerConfigPageLeave
   ${NSD_GetText} $Hwnd_CAFP $CAFP
 
   ${If} $KEY == ""
+  ${AndIf} $TOKEN == ""
   ${AndIf} $ALREADY_ENROLLED != "1"
     MessageBox MB_ICONEXCLAMATION "Lab Enrollment Key is required (see the CCC 'Downloads' or 'Add a PC' page)."
     Abort
@@ -592,6 +625,7 @@ Section "Agent" SecAgent
   ${If} $ALREADY_ENROLLED == "1"
     DetailPrint "Existing enrollment detected (agent.crt and identity token present); skipping enrollment."
   ${ElseIf} $KEY != ""
+  ${OrIf} $TOKEN != ""
     StrCpy $1 ""
     ${If} $CCC != ""
       StrCpy $1 "$1 --ccc $\"$CCC$\""
@@ -602,8 +636,13 @@ Section "Agent" SecAgent
     ; The service does not enroll by itself, so a failed enrollment here leaves the PC unenrolled. GPO startup
     ; scripts often run before the network is up: retry the network failures (3 no CCC answered, 4 CA download,
     ; 7 request failed), stop on the rest (5 fingerprint mismatch, 2/6/8 local errors).
-    ; Pass enrollment key via XG_ENROLL_KEY env var rather than argv (BUG-23).
-    System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_ENROLL_KEY", t "$KEY")'
+    ; Pass enrollment key/token via env vars rather than argv (BUG-23, BUG-37).
+    ${If} $KEY != ""
+      System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_ENROLL_KEY", t "$KEY")'
+    ${EndIf}
+    ${If} $TOKEN != ""
+      System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_ENROLL_TOKEN", t "$TOKEN")'
+    ${EndIf}
     StrCpy $3 0
     ${Do}
       IntOp $3 $3 + 1
@@ -624,6 +663,7 @@ Section "Agent" SecAgent
       Sleep 10000
     ${Loop}
     System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_ENROLL_KEY", i 0)'
+    System::Call 'Kernel32::SetEnvironmentVariableW(t "XG_ENROLL_TOKEN", i 0)'
     ${If} $0 == 0
       ; enroll verified ca.crt against the CA fingerprint and wrote it to ProgramData; trust it now.
       ${If} ${FileExists} "$COMMONPROGRAMDATA\XephyGuard\ca.crt"
@@ -684,31 +724,45 @@ Section "Uninstall"
   Pop $0
   Delete /REBOOTOK "$INSTDIR\*.*"
   RMDir /REBOOTOK "$INSTDIR"
-  ; Browser and Copilot policies written at install (values only: a GPO may manage other values in these keys).
+  ; Option A (BUG-37): delete %ProgramData%\XephyGuard (keys, config, queue.db, logs) by default; pass /KEEPDATA to keep.
+  ${If} $KEEP_DATA != "1"
+    DetailPrint "Removing $COMMONPROGRAMDATA\XephyGuard..."
+    RMDir /r /REBOOTOK "$COMMONPROGRAMDATA\XephyGuard"
+  ${Else}
+    DetailPrint "Preserving $COMMONPROGRAMDATA\XephyGuard (/KEEPDATA specified)."
+  ${EndIf}
+  ; Browser and Copilot policies written at install and by the agent at runtime (values only: GPOs may own other values).
   DeleteRegValue HKLM "Software\Policies\Microsoft\Edge" "HubsSidebarEnabled"
   DeleteRegValue HKLM "Software\Policies\Microsoft\Edge" "CopilotPageContext"
   DeleteRegValue HKLM "Software\Policies\Microsoft\Edge" "CopilotCDPPageContext"
   DeleteRegValue HKLM "Software\Policies\Microsoft\Edge" "EdgeEntraCopilotPageContext"
   DeleteRegValue HKLM "Software\Policies\Microsoft\Edge" "ComposeInlineEnabled"
   DeleteRegValue HKLM "Software\Policies\Microsoft\Edge" "Microsoft365CopilotChatIconEnabled"
-  DeleteRegValue HKLM "Software\Policies\Microsoft\Edge" "QuicAllowed"
-  DeleteRegValue HKLM "Software\Policies\Microsoft\Edge" "DnsOverHttpsMode"
   DeleteRegValue HKLM "Software\Policies\Google\Chrome" "GenAiDefaultSettings"
   DeleteRegValue HKLM "Software\Policies\Google\Chrome" "GeminiSettings"
   DeleteRegValue HKLM "Software\Policies\Google\Chrome" "HelpMeWriteSettings"
   DeleteRegValue HKLM "Software\Policies\Google\Chrome" "DevToolsGenAiSettings"
   DeleteRegValue HKLM "Software\Policies\Google\Chrome" "GenAILocalFoundationalModelSettings"
-  DeleteRegValue HKLM "Software\Policies\Google\Chrome" "QuicAllowed"
-  DeleteRegValue HKLM "Software\Policies\Google\Chrome" "DnsOverHttpsMode"
   DeleteRegValue HKLM "Software\Policies\Mozilla\Firefox\DNSOverHTTPS" "Enabled"
   DeleteRegValue HKLM "Software\Policies\Mozilla\Firefox\DNSOverHTTPS" "Locked"
   DeleteRegValue HKLM "Software\Policies\Mozilla\Firefox\Certificates" "ImportEnterpriseRoots"
+  DeleteRegValue HKLM "Software\Policies\Mozilla\Firefox\Proxy" "Mode"
+  DeleteRegValue HKLM "Software\Policies\Mozilla\Firefox\Proxy" "AutoConfigURL"
+  DeleteRegValue HKLM "Software\Policies\Mozilla\Firefox\Proxy" "Locked"
+  DeleteRegKey /ifempty HKLM "Software\Policies\Mozilla\Firefox\Proxy"
   DeleteRegValue HKLM "Software\Policies\Microsoft\Windows\WindowsCopilot" "TurnOffWindowsCopilot"
+  ; Clean all Chromium-family agent policies (Chrome, Edge, Brave, Opera, Vivaldi), Firefox SearchEngines entries
+  ; added by XephyGuard, and ExtensionInstallBlocklist (preserving non-XephyGuard entries when Managed list exists, BUG-37).
+  nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -Command "$$browsers = @('SOFTWARE\Policies\Google\Chrome','SOFTWARE\Policies\Microsoft\Edge','SOFTWARE\Policies\BraveSoftware\Brave','SOFTWARE\Policies\Opera Software\Opera','SOFTWARE\Policies\Vivaldi'); $$vals = @('BuiltInDnsClientEnabled','DnsOverHttpsMode','QuicAllowed','ProxyMode','ProxyPacUrl','DefaultSearchProviderEnabled','DefaultSearchProviderSearchURL','DefaultSearchProviderSuggestURL','DefaultSearchProviderNewTabURL','DefaultSearchProviderName','DefaultSearchProviderIconURL','AIModeSettings'); $$mKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\XephyGuard\Managed', $$false); $$managedExts = @(); if ($$mKey) { $$raw = [string]$$mKey.GetValue('BlockedExtensions', ''); $$mKey.Close(); if ($$raw) { $$managedExts = $$raw.Split([char]10, [StringSplitOptions]::RemoveEmptyEntries) } }; foreach ($$b in $$browsers) { $$k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($$b, $$true); if ($$k) { foreach ($$v in $$vals) { $$k.DeleteValue($$v, $$false) }; $$eb = $$k.OpenSubKey('ExtensionInstallBlocklist', $$true); if ($$eb) { if ($$managedExts.Count -gt 0) { foreach ($$vn in $$eb.GetValueNames()) { if ($$managedExts -contains [string]$$eb.GetValue($$vn)) { $$eb.DeleteValue($$vn, $$false) } }; $$rem = $$eb.GetValueNames().Count; $$eb.Close(); if ($$rem -eq 0) { $$k.DeleteSubKeyTree('ExtensionInstallBlocklist', $$false) } } else { $$eb.Close(); $$k.DeleteSubKeyTree('ExtensionInstallBlocklist', $$false) } }; $$k.Close() } }; $$ff = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\Policies\Mozilla\Firefox\SearchEngines', $$true); if ($$ff) { if ([string]$$ff.GetValue('Default', '') -eq 'Google (Web)') { $$ff.DeleteValue('Default', $$false) }; $$a1 = $$ff.OpenSubKey('Add\1', $$false); if ($$a1) { $$isXg = ([string]$$a1.GetValue('Name', '') -eq 'Google (Web)'); $$a1.Close(); if ($$isXg) { $$ff.DeleteSubKeyTree('Add\1', $$false) } }; $$ff.Close() }"`
+  Pop $0
+  DeleteRegKey /ifempty HKLM "Software\Policies\Mozilla\Firefox\SearchEngines\Add"
+  DeleteRegKey /ifempty HKLM "Software\Policies\Mozilla\Firefox\SearchEngines"
+  DeleteRegKey HKLM "Software\XephyGuard"
   DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\XephyGuard"
   DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Policies\System" "legalnoticecaption"
   DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Policies\System" "legalnoticetext"
-  ; Clear DisableTaskMgr from HKLM and all loaded user profile hives (also cleans legacy HKCU leftovers, BUG-05).
+  ; Clear DisableTaskMgr, XephyGuard-managed AutoConfigURL, and HKCU\Software\XephyGuard across all loaded user hives (BUG-05, BUG-37).
   DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Policies\System" "DisableTaskMgr"
-  nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -Command "foreach ($$k in [Microsoft.Win32.Registry]::Users.GetSubKeyNames()) { if ($$k -like '*_Classes') { continue }; try { $$s = [Microsoft.Win32.Registry]::Users.OpenSubKey(($$k + '\Software\Microsoft\Windows\CurrentVersion\Policies\System'), $$true); if ($$s) { $$s.DeleteValue('DisableTaskMgr', $$false); $$s.Close() } } catch {} }"`
+  nsExec::ExecToLog `powershell.exe -NoProfile -NonInteractive -Command "foreach ($$k in [Microsoft.Win32.Registry]::Users.GetSubKeyNames()) { if ($$k -like '*_Classes') { continue }; try { $$s = [Microsoft.Win32.Registry]::Users.OpenSubKey(($$k + '\Software\Microsoft\Windows\CurrentVersion\Policies\System'), $$true); if ($$s) { $$s.DeleteValue('DisableTaskMgr', $$false); $$s.Close() }; $$xg = [Microsoft.Win32.Registry]::Users.OpenSubKey(($$k + '\Software\XephyGuard'), $$false); $$pac = ''; if ($$xg) { $$pac = [string]$$xg.GetValue('ProxyPacUrl', ''); $$xg.Close() }; if ($$pac) { $$inet = [Microsoft.Win32.Registry]::Users.OpenSubKey(($$k + '\Software\Microsoft\Windows\CurrentVersion\Internet Settings'), $$true); if ($$inet) { if ([string]$$inet.GetValue('AutoConfigURL', '') -eq $$pac) { $$inet.DeleteValue('AutoConfigURL', $$false) }; $$inet.Close() } }; $$sw = [Microsoft.Win32.Registry]::Users.OpenSubKey(($$k + '\Software'), $$true); if ($$sw) { $$sw.DeleteSubKeyTree('XephyGuard', $$false); $$sw.Close() } } catch {} }"`
   Pop $0
 SectionEnd

@@ -158,13 +158,14 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
   - Verify `$EXEDIR\ca.crt` SHA-256 against `/CAFP` before importing; reject quotes/backslashes/newlines in `$CCC` and
     `$CAFP`; `Pop` and check every `nsExec` call.
   - Support passing enrollment key via `XG_ENROLL_KEY` env var (instead of command-line argv).
-- [ ] 29. **BUG-37** `agent/core/src/enroll.cpp` + `installers/windows/xephyguard.nsi` (two commits: agent first, then
+- [x] 29. **BUG-37** `agent/core/src/enroll.cpp` + `installers/windows/xephyguard.nsi` (two commits: agent first, then
   installer):
   - Agent: add `--token` (`enroll_token`) support to `enroll`.
   - Installer: add `/ENROLLTOKEN=`; on uninstall remove all agent-written registry policies (`BuiltInDnsClientEnabled`,
     `ProxyMode`, `ProxyPacUrl`, `ExtensionInstallBlocklist`, `DefaultSearchProvider*`, `AIModeSettings`,
     `Brave`/`Opera`/`Vivaldi`, Firefox `Proxy`/`SearchEngines`, `HKLM\SOFTWARE\XephyGuard`, `HKCU\Software\XephyGuard`).
-    [ASK] whether uninstall should also delete `%ProgramData%\XephyGuard` (keys, config, DB).
+    [ASK] whether uninstall should also delete `%ProgramData%\XephyGuard` (keys, config, DB). *(Decision: Option A —
+    delete `%ProgramData%\XephyGuard` by default on uninstall, with `/KEEPDATA` switch to preserve it.)*
 - [ ] 30. **BUG-30** `agent/core/src/event_queue.cpp`: add `sqlite3_busy_timeout(db_, 5000)`, null-safe
   `sqlite3_column_text`, guarded `stoll` on `seq_high_water`, periodic `PRAGMA wal_checkpoint(TRUNCATE)`, and explicit
   retry/error handling instead of silently running with `db_ == nullptr`. Unit tests.
