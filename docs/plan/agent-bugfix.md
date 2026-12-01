@@ -175,14 +175,18 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
 - [x] 32. **BUG-33** `agent/platform/windows/process_monitor_win.cpp` + `agent/core/src/policy.cpp`: walk the full
   descendant tree (including grandchildren) in `kill()`, killing children only if creation time >= parent's and exe is
   not in `kill_exempt`; add `svchost`, `sihost`, `taskhostw`, `conhost`, `ctfmon`, `fontdrvhost` to `kill_exempt`. Tests.
-- [ ] 33. **BUG-35 (rest)**:
+- [x] 33. **BUG-35 (rest)**:
   - `xephyguard-screen/agent/privacy.cpp`: precompile regexes once in `set_rules()`.
   - `data/signatures/extensions.yaml`: drop `googleapis.com` from `ext.gemini_assist`; [ASK] verify/replace sample Chrome
-    extension IDs.
+    extension IDs. *(Decision: Option A — replaced `googleapis.com` with specific Gemini Code Assist subdomains; verified
+    Chrome Web Store IDs, removed taken-down `jgjaeacdkonaoafenlfkkkmbaopkbilf`, fixed mislabeled Merlin/AITOPIA entries,
+    and added verified Sider/HARPA/MaxAI IDs.)*
   - `agent/core/src/artifact_scan.cpp`: normalize/canonicalize paths before deduplicating `seen`, skip symlinks/junctions
     in step 1, and on Windows only scan `DRIVE_REMOVABLE` drive letters instead of walking entire fixed `D:\`/`E:\`/`F:\`
     partitions every 15 min.
-  - `xephyguard-screen/CMakeLists.txt`: [ASK] enable `WITH_SIMD` when NASM is available.
+  - `xephyguard-screen/CMakeLists.txt`: [ASK] enable `WITH_SIMD` when NASM is available. *(Decision: Option A — auto-enable
+    `WITH_SIMD` via `XG_JPEG_SIMD` when `nasm`/`yasm` is found on x86/x86_64 or on non-x86 targets, falling back to `OFF`
+    with `REQUIRE_SIMD OFF`.)*
 
 ### Wave 4: UX, ops, hardening, and low-severity fixes
 - [ ] 34. **BUG-06 + BUG-44** [ASK] `scripts/sign_binaries.ps1` + `scripts/release.sh` + `new_setup_scripts/windows/deploy-agents.ps1` + docs:

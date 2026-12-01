@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <sqlite3.h>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -740,4 +741,103 @@ TEST_CASE("Policy::default_for kill_exempt protects critical Windows system exec
                              "csrss", "lsass", "winlogon", "explorer", "xephyguard-agent", "xephyguard-helper"}) {
         CHECK(p.kill_exempt.contains(name));
     }
+}
+
+TEST_CASE("scan_artifacts deduplicates canonical paths, skips step-1 junctions/symlinks, and gates Windows drives (BUG-35)") {
+    CHECK(is_windows_drive_root("D:\\"));
+    CHECK(is_windows_drive_root("E:/"));
+    CHECK(is_windows_drive_root("f:"));
+    CHECK_FALSE(is_windows_drive_root("C:\\Users\\student"));
+    CHECK_FALSE(is_windows_drive_root("/mnt"));
+    CHECK_FALSE(is_windows_drive_root(""));
+
+    const fs::path base = fs::temp_directory_path() / ("xg-art35-" + random_hex(4));
+    const fs::path home = base / "home";
+    const fs::path target_outside = base / "outside";
+    fs::create_directories(home / ".ollama/models");
+    fs::create_directories(home / "work");
+    fs::create_directories(target_outside);
+    write_file_atomic((home / ".ollama/models/blob1").string(), "12345");
+    write_file_atomic((home / "work/local.gguf").string(), "weights");
+    write_file_atomic((target_outside / "huge.bin").string(), std::string(4096, 'z'));
+
+    // Try creating a nested junction/symlink inside the model store AND a junction/symlink as a store root.
+    const fs::path nested_link = home / ".ollama/models/escape_link";
+    const fs::path root_link = home / ".lmstudio/models";
+    fs::create_directories(home / ".lmstudio");
+    bool links_created = false;
+#ifdef _WIN32
+    {
+        const std::string c1 = "cmd /c mklink /J \"" + nested_link.string() + "\" \"" + target_outside.string() + "\" >nul 2>&1";
+        const std::string c2 = "cmd /c mklink /J \"" + root_link.string() + "\" \"" + target_outside.string() + "\" >nul 2>&1";
+        links_created = (std::system(c1.c_str()) == 0) && (std::system(c2.c_str()) == 0);
+    }
+#else
+    {
+        std::error_code ec1, ec2;
+        fs::create_directory_symlink(target_outside, nested_link, ec1);
+        fs::create_directory_symlink(target_outside, root_link, ec2);
+        links_created = !ec1 && !ec2;
+    }
+#endif
+
+    json sig = test::sample_signatures();
+    sig["artifacts"]["rules"].push_back(
+        {{"id", "store.ollama"},
+         {"severity", "high"},
+         {"dirs", {"~/.ollama/models", "%USERPROFILE%\\.ollama\\models", "~/.ollama/./models/"}}});
+    sig["artifacts"]["rules"].push_back(
+        {{"id", "store.lmstudio"}, {"severity", "high"}, {"dirs", {"~/.lmstudio/models"}}});
+    sig["artifacts"]["scan"] = {
+        {"roots", {"~", "%USERPROFILE%", "D:\\", "E:\\", "F:\\"}},
+        {"max_depth", 4},
+        {"max_files", 200},
+        {"skip_dirs", json::array()},
+    };
+
+    std::vector<std::string> queried_drives;
+    RuleEngine re(SignatureSet::from_json(sig));
+    std::atomic<bool> stop{false};
+    const auto res = scan_artifacts(re, {home.string()}, stop, [&](const std::string& drv) {
+        queried_drives.push_back(drv);
+        return false;  // simulate fixed partitions
+    });
+
+    // D:\, E:\, F:\ were checked via the removability predicate and skipped.
+    CHECK(queried_drives == std::vector<std::string>{"D:\\", "E:\\", "F:\\"});
+
+    int ollama_hits = 0, lmstudio_hits = 0, gguf_hits = 0;
+    uint64_t ollama_bytes = 0;
+    for (const auto& a : res.found) {
+        if (a.rule_id == "store.ollama") {
+            ++ollama_hits;
+            ollama_bytes = a.size_bytes;
+        }
+        if (a.rule_id == "store.lmstudio") ++lmstudio_hits;
+        if (a.rule_id == "file.gguf") ++gguf_hits;
+    }
+    // Canonical dedup across "~" and "%USERPROFILE%" produces exactly one store hit and one gguf hit.
+    CHECK(ollama_hits == 1);
+    CHECK(gguf_hits == 1);
+    if (links_created) {
+        // Junction/symlink root was skipped completely, and nested junction/symlink was not followed into target_outside.
+        CHECK(lmstudio_hits == 0);
+        CHECK(ollama_bytes == 5);
+    }
+
+#ifdef _WIN32
+    // Default Windows GetDriveTypeW must skip fixed system drive C:\ cleanly with zero files visited.
+    json fixed_sig = test::sample_signatures();
+    fixed_sig["artifacts"]["rules"] = json::array();
+    fixed_sig["artifacts"]["scan"] = {{"roots", {"C:\\"}}, {"max_depth", 2}, {"max_files", 10}, {"skip_dirs", json::array()}};
+    RuleEngine fixed_re(SignatureSet::from_json(fixed_sig));
+    const auto fixed_res = scan_artifacts(fixed_re, {}, stop);
+    CHECK(fixed_res.files_visited == 0);
+    CHECK_FALSE(fixed_res.truncated);
+#endif
+
+    std::error_code ec;
+    fs::remove(nested_link, ec);
+    fs::remove(root_link, ec);
+    fs::remove_all(base, ec);
 }

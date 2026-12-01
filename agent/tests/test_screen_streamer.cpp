@@ -12,6 +12,7 @@
 
 #include "agent_state.h"
 #include "fake_capture.h"
+#include "privacy.h"
 #include "protocol.h"
 #include "screen_streamer.hpp"
 
@@ -520,4 +521,37 @@ TEST_CASE("AgentStateMachine reinitializes capture with backoff on CaptureStatus
                              std::chrono::steady_clock::now() - stop_t0)
                              .count();
     CHECK(stop_ms < 500);
+}
+
+TEST_CASE("PrivacyFilter precompiles regexes in set_rules and fails safe on invalid regex (BUG-35)", "[screen][privacy]") {
+    PrivacyFilter f;
+    PrivacyRule good;
+    good.title_regex = "personal\\s+banking";
+    PrivacyRule bad;
+    bad.process_name = "browser.exe";
+    bad.title_regex = "[unclosed";
+
+    REQUIRE_NOTHROW(f.set_rules({good, bad}));
+
+    WindowInfo win{"code.exe", "", "main.cpp"};
+    f.set_window_provider([&] { return win; });
+
+    CHECK_FALSE(f.check_masked(1000));
+
+    // Precompiled valid regex matches case-insensitively across repeated checks.
+    win.title = "My Personal Banking Portal";
+    CHECK(f.check_masked(1100));
+    CHECK(f.check_masked(1200));
+
+    // Unrelated window unmasks cleanly.
+    win.title = "main.cpp";
+    CHECK_FALSE(f.check_masked(1300));
+
+    // Matching process with invalid precompiled regex triggers fail-safe MASKED.
+    win.process_name = "BROWSER.EXE";
+    CHECK(f.check_masked(1400));
+
+    // Exam mode overrides masking.
+    f.set_exam_mode(true);
+    CHECK_FALSE(f.check_masked(1500));
 }

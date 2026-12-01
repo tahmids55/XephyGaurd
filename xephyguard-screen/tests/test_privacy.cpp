@@ -108,4 +108,28 @@ TEST_CASE("PrivacyFilter: Audit logging records mask transitions and duration") 
   CHECK(last_duration == 2500);
 }
 
+TEST_CASE("PrivacyFilter: Precompiled invalid regex fails safe in check_masked without throwing from set_rules") {
+  xg::PrivacyFilter filter;
+  xg::PrivacyRule bad;
+  bad.process_name = "chrome.exe";
+  bad.title_regex = "[unclosed";
+
+  CHECK_NOTHROW(filter.set_rules({bad}));
+
+  xg::WindowInfo win{"notepad.exe", "", "safe"};
+  filter.set_window_provider([&]() { return win; });
+
+  // Non-matching process does not evaluate the invalid title regex
+  CHECK_FALSE(filter.check_masked(1000));
+
+  // Matching process reaches invalid regex -> fail-safe MASKED
+  win.process_name = "chrome.exe";
+  CHECK(filter.check_masked(2000));
+  CHECK(filter.is_masked());
+
+  // Exam mode still overrides masking
+  filter.set_exam_mode(true);
+  CHECK_FALSE(filter.check_masked(3000));
+}
+
 }
