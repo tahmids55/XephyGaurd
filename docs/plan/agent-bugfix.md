@@ -24,7 +24,7 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
 ## Steps
 
 ### Wave 1: Rollout blockers — data loss, lockouts, policies, protocol (MUST DO before rollout)
-- [ ] 1. **BUG-20** `agent/platform/windows/system_win.cpp`: turning AI Overview suppression or PAC off removes only the
+- [x] 1. **BUG-20** `agent/platform/windows/system_win.cpp`: turning AI Overview suppression or PAC off removes only the
   values that feature adds (`DefaultSearchProvider*`, `AIModeSettings`, `ProxyMode`, `ProxyPacUrl`, Firefox `Proxy` and
   only XephyGuard-added Firefox search entries rather than `RegDeleteTreeW` on all of `SearchEngines`). Never delete
   installer baseline values: Chrome `GenAiDefaultSettings`/`GeminiSettings`/`HelpMeWriteSettings`, Chrome+Edge

@@ -134,7 +134,7 @@ public:
             : custom_url.c_str();
 
         for (const auto* key_path : kChromiumPolicyKeys) {
-            set_chromium_search_policy(key_path, active, effective_url, proxy_pac_active_);
+            set_chromium_search_policy(key_path, active, effective_url);
         }
 
         // Mozilla Firefox
@@ -150,7 +150,7 @@ public:
         const std::wstring wide_pac = utf8_to_wide(pac_url);
 
         for (const auto* key_path : kChromiumPolicyKeys) {
-            set_chromium_proxy_policy(key_path, active, wide_pac.c_str(), ai_overview_suppressed_);
+            set_chromium_proxy_policy(key_path, active, wide_pac.c_str());
         }
         set_firefox_proxy_policy(active, wide_pac.c_str());
 
@@ -226,8 +226,33 @@ private:
         RegSetValueExW(hk, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(value), DWORD((wcslen(value) + 1) * sizeof(wchar_t)));
     }
 
-    static void set_chromium_search_policy(const wchar_t* subkey, bool active, const wchar_t* search_url,
-                                           bool keep_transport_hardening) {
+    static bool reg_sz_equals(HKEY hk, const wchar_t* name, const wchar_t* expected) {
+        DWORD type = 0, bytes = 0;
+        if (RegQueryValueExW(hk, name, nullptr, &type, nullptr, &bytes) != ERROR_SUCCESS) return false;
+        if (type != REG_SZ || bytes == 0 || bytes > 4096) return false;
+        std::wstring buf(bytes / sizeof(wchar_t) + 1, L'\0');
+        DWORD buf_bytes = DWORD(buf.size() * sizeof(wchar_t));
+        if (RegQueryValueExW(hk, name, nullptr, &type, reinterpret_cast<BYTE*>(buf.data()), &buf_bytes) !=
+            ERROR_SUCCESS)
+            return false;
+        if (type != REG_SZ) return false;
+        buf.resize(wcsnlen(buf.c_str(), buf_bytes / sizeof(wchar_t)));
+        return buf == expected;
+    }
+
+    static void delete_reg_key_if_empty(const wchar_t* subkey) {
+        HKEY hk = nullptr;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey, 0, KEY_QUERY_VALUE, &hk) != ERROR_SUCCESS) return;
+        DWORD subkeys = 0, values = 0;
+        const LONG rc = RegQueryInfoKeyW(hk, nullptr, nullptr, nullptr, &subkeys, nullptr, nullptr, &values, nullptr,
+                                         nullptr, nullptr, nullptr);
+        RegCloseKey(hk);
+        if (rc == ERROR_SUCCESS && subkeys == 0 && values == 0) {
+            RegDeleteKeyW(HKEY_LOCAL_MACHINE, subkey);
+        }
+    }
+
+    static void set_chromium_search_policy(const wchar_t* subkey, bool active, const wchar_t* search_url) {
         if (active) {
             HKEY hk = nullptr;
             if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, subkey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
@@ -248,6 +273,9 @@ private:
         } else {
             HKEY hk = nullptr;
             if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey, 0, KEY_SET_VALUE, &hk) == ERROR_SUCCESS) {
+                // Only remove the search/AI-mode values toggled by this feature; never delete installer baseline
+                // GenAI / transport hardening policies (GenAiDefaultSettings, GeminiSettings, HelpMeWriteSettings,
+                // QuicAllowed, DnsOverHttpsMode).
                 RegDeleteValueW(hk, L"DefaultSearchProviderEnabled");
                 RegDeleteValueW(hk, L"DefaultSearchProviderSearchURL");
                 RegDeleteValueW(hk, L"DefaultSearchProviderSuggestURL");
@@ -255,20 +283,12 @@ private:
                 RegDeleteValueW(hk, L"DefaultSearchProviderName");
                 RegDeleteValueW(hk, L"DefaultSearchProviderIconURL");
                 RegDeleteValueW(hk, L"AIModeSettings");
-                RegDeleteValueW(hk, L"GenAiDefaultSettings");
-                RegDeleteValueW(hk, L"GeminiSettings");
-                RegDeleteValueW(hk, L"HelpMeWriteSettings");
-                if (!keep_transport_hardening) {
-                    RegDeleteValueW(hk, L"QuicAllowed");
-                    RegDeleteValueW(hk, L"DnsOverHttpsMode");
-                }
                 RegCloseKey(hk);
             }
         }
     }
 
-    static void set_chromium_proxy_policy(const wchar_t* subkey, bool active, const wchar_t* pac_url,
-                                          bool keep_transport_hardening) {
+    static void set_chromium_proxy_policy(const wchar_t* subkey, bool active, const wchar_t* pac_url) {
         if (active) {
             HKEY hk = nullptr;
             if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, subkey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
@@ -281,76 +301,93 @@ private:
         } else {
             HKEY hk = nullptr;
             if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey, 0, KEY_SET_VALUE, &hk) == ERROR_SUCCESS) {
+                // Keep installer baseline transport hardening (QuicAllowed, DnsOverHttpsMode) intact.
                 RegDeleteValueW(hk, L"ProxyMode");
                 RegDeleteValueW(hk, L"ProxyPacUrl");
-                if (!keep_transport_hardening) {
-                    RegDeleteValueW(hk, L"QuicAllowed");
-                    RegDeleteValueW(hk, L"DnsOverHttpsMode");
-                }
                 RegCloseKey(hk);
             }
         }
     }
 
     static void set_firefox_proxy_policy(bool active, const wchar_t* pac_url) {
-        const wchar_t* proxy_key = L"SOFTWARE\\Policies\\Mozilla\\Firefox\\Proxy";
-        const wchar_t* doh_key = L"SOFTWARE\\Policies\\Mozilla\\Firefox\\DNSOverHTTPS";
+        constexpr const wchar_t* kProxyKey = L"SOFTWARE\\Policies\\Mozilla\\Firefox\\Proxy";
+        constexpr const wchar_t* kDohKey = L"SOFTWARE\\Policies\\Mozilla\\Firefox\\DNSOverHTTPS";
         if (active) {
             HKEY hk = nullptr;
-            if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, proxy_key, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
+            if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, kProxyKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
                 set_reg_sz(hk, L"Mode", L"autoConfig");
                 set_reg_sz(hk, L"AutoConfigURL", pac_url);
                 set_reg_dword(hk, L"Locked", 1);
                 RegCloseKey(hk);
             }
-            if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, doh_key, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
+            if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, kDohKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
                 set_reg_dword(hk, L"Enabled", 0);
                 set_reg_dword(hk, L"Locked", 1);
                 RegCloseKey(hk);
             }
         } else {
+            // Only remove Proxy values added by this feature; never delete installer baseline DNSOverHTTPS.
             HKEY hk = nullptr;
-            if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, proxy_key, 0, KEY_SET_VALUE, &hk) == ERROR_SUCCESS) {
+            if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kProxyKey, 0, KEY_SET_VALUE, &hk) == ERROR_SUCCESS) {
                 RegDeleteValueW(hk, L"Mode");
                 RegDeleteValueW(hk, L"AutoConfigURL");
                 RegDeleteValueW(hk, L"Locked");
                 RegCloseKey(hk);
             }
-            if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, doh_key, 0, KEY_SET_VALUE, &hk) == ERROR_SUCCESS) {
-                RegDeleteValueW(hk, L"Enabled");
-                RegDeleteValueW(hk, L"Locked");
-                RegCloseKey(hk);
-            }
+            delete_reg_key_if_empty(kProxyKey);
         }
     }
 
     static void set_firefox_search_policy(bool active, const wchar_t* url) {
-        const wchar_t* base_key = L"SOFTWARE\\Policies\\Mozilla\\Firefox\\SearchEngines";
+        constexpr const wchar_t* kBaseKey = L"SOFTWARE\\Policies\\Mozilla\\Firefox\\SearchEngines";
+        constexpr const wchar_t* kAddKey = L"SOFTWARE\\Policies\\Mozilla\\Firefox\\SearchEngines\\Add";
+        constexpr const wchar_t* kAddEntryKey = L"SOFTWARE\\Policies\\Mozilla\\Firefox\\SearchEngines\\Add\\1";
+        constexpr const wchar_t* kEngineName = L"Google";
+        constexpr const wchar_t* kEngineDesc = L"Google (Web Only)";
         if (active) {
             HKEY hk = nullptr;
-            if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, base_key, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
-                const wchar_t* default_engine = L"Google";
-                RegSetValueExW(hk, L"Default", 0, REG_SZ, reinterpret_cast<const BYTE*>(default_engine), DWORD((wcslen(default_engine) + 1) * sizeof(wchar_t)));
+            if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, kBaseKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
+                set_reg_sz(hk, L"Default", kEngineName);
                 RegCloseKey(hk);
             }
             HKEY hk_add = nullptr;
-            if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Policies\\Mozilla\\Firefox\\SearchEngines\\Add\\1", 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk_add, nullptr) == ERROR_SUCCESS) {
-                const wchar_t* name = L"Google";
-                const wchar_t* method = L"GET";
-                const wchar_t* icon = L"https://www.google.com/favicon.ico";
-                const wchar_t* alias = L"google";
-                const wchar_t* desc = L"Google (Web Only)";
-
-                RegSetValueExW(hk_add, L"Name", 0, REG_SZ, reinterpret_cast<const BYTE*>(name), DWORD((wcslen(name) + 1) * sizeof(wchar_t)));
-                RegSetValueExW(hk_add, L"URLTemplate", 0, REG_SZ, reinterpret_cast<const BYTE*>(url), DWORD((wcslen(url) + 1) * sizeof(wchar_t)));
-                RegSetValueExW(hk_add, L"Method", 0, REG_SZ, reinterpret_cast<const BYTE*>(method), DWORD((wcslen(method) + 1) * sizeof(wchar_t)));
-                RegSetValueExW(hk_add, L"IconURL", 0, REG_SZ, reinterpret_cast<const BYTE*>(icon), DWORD((wcslen(icon) + 1) * sizeof(wchar_t)));
-                RegSetValueExW(hk_add, L"Alias", 0, REG_SZ, reinterpret_cast<const BYTE*>(alias), DWORD((wcslen(alias) + 1) * sizeof(wchar_t)));
-                RegSetValueExW(hk_add, L"Description", 0, REG_SZ, reinterpret_cast<const BYTE*>(desc), DWORD((wcslen(desc) + 1) * sizeof(wchar_t)));
+            if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, kAddEntryKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk_add, nullptr) == ERROR_SUCCESS) {
+                set_reg_sz(hk_add, L"Name", kEngineName);
+                set_reg_sz(hk_add, L"URLTemplate", url);
+                set_reg_sz(hk_add, L"Method", L"GET");
+                set_reg_sz(hk_add, L"IconURL", L"https://www.google.com/favicon.ico");
+                set_reg_sz(hk_add, L"Alias", L"google");
+                set_reg_sz(hk_add, L"Description", kEngineDesc);
                 RegCloseKey(hk_add);
             }
         } else {
-            RegDeleteTreeW(HKEY_LOCAL_MACHINE, base_key);
+            // Only remove the XephyGuard-added SearchEngines entry rather than wiping all of SearchEngines.
+            bool removed_entry = false;
+            HKEY hk_add = nullptr;
+            if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kAddEntryKey, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &hk_add) == ERROR_SUCCESS) {
+                if (reg_sz_equals(hk_add, L"Description", kEngineDesc)) {
+                    RegDeleteValueW(hk_add, L"Name");
+                    RegDeleteValueW(hk_add, L"URLTemplate");
+                    RegDeleteValueW(hk_add, L"Method");
+                    RegDeleteValueW(hk_add, L"IconURL");
+                    RegDeleteValueW(hk_add, L"Alias");
+                    RegDeleteValueW(hk_add, L"Description");
+                    removed_entry = true;
+                }
+                RegCloseKey(hk_add);
+            }
+            if (removed_entry) {
+                delete_reg_key_if_empty(kAddEntryKey);
+                delete_reg_key_if_empty(kAddKey);
+                HKEY hk = nullptr;
+                if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kBaseKey, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &hk) == ERROR_SUCCESS) {
+                    if (reg_sz_equals(hk, L"Default", kEngineName)) {
+                        RegDeleteValueW(hk, L"Default");
+                    }
+                    RegCloseKey(hk);
+                }
+                delete_reg_key_if_empty(kBaseKey);
+            }
         }
     }
 };
