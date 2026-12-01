@@ -3,10 +3,16 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "win_common.hpp"
+#include "xg/ipc_framing.hpp"
 #include "xg/util.hpp"
 
 using namespace xg;
@@ -162,6 +168,121 @@ TEST_CASE("Windows HelperSystem persists and reconciles HKCU AutoConfigURL acros
 TEST_CASE("Windows NetworkIsolator::resolve initializes Winsock before getaddrinfo (BUG-10)", "[bug10]") {
     const auto ips = win::resolve_ipv4_for_tests("127.0.0.1");
     CHECK(ips == std::vector<std::string>{"127.0.0.1"});
+}
+
+namespace {
+
+struct EnvGuard {
+    std::string name;
+    bool had_old = false;
+    std::string old_val;
+    EnvGuard(std::string n, const char* val) : name(std::move(n)) {
+        if (const char* cur = std::getenv(name.c_str())) {
+            had_old = true;
+            old_val = cur;
+        }
+        _putenv_s(name.c_str(), val ? val : "");
+    }
+    ~EnvGuard() { _putenv_s(name.c_str(), had_old ? old_val.c_str() : ""); }
+};
+
+}  // namespace
+
+TEST_CASE("Windows IPC handles concurrent sends, receives, and disconnects without racing handles (BUG-12)", "[bug12]") {
+    EnvGuard allow("XG_IPC_ALLOW_ANY", "1");
+    const std::string pipe = "\\\\.\\pipe\\XephyGuardTest_" + random_hex(6);
+
+    std::atomic<int> srv_lines{0}, srv_frames{0}, peers_up{0}, peers_down{0};
+    auto server = win::make_ipc_server("unused.exe");
+    server->set_frame_handler([&](const IIpcServer::Peer&, std::string&&) { srv_frames.fetch_add(1); });
+    REQUIRE(server->start(
+        pipe, [&](const IIpcServer::Peer&, const std::string&) { srv_lines.fetch_add(1); },
+        [&](const IIpcServer::Peer&, bool up) { (up ? peers_up : peers_down).fetch_add(1); }));
+
+    auto client = win::make_ipc_client();
+    bool connected = false;
+    for (int i = 0; i < 40 && !connected; ++i) {
+        connected = client->connect(pipe);
+        if (!connected) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    REQUIRE(connected);
+    for (int i = 0; i < 40 && peers_up.load() == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    REQUIRE(peers_up.load() == 1);
+
+    // Hammer client->send from 4 threads while server broadcasts and client receives concurrently.
+    std::vector<std::thread> senders;
+    for (int t = 0; t < 4; ++t) {
+        senders.emplace_back([&, t] {
+            for (int i = 0; i < 30; ++i) {
+                client->send("{\"t\":\"ping\",\"th\":" + std::to_string(t) + ",\"i\":" + std::to_string(i) + "}\n");
+                if (i % 5 == 0) ipc::send_screen_frame(*client, std::string(1024, 'x'));
+            }
+        });
+    }
+    std::atomic<bool> stop_bcast{false};
+    std::thread bcast([&] {
+        while (!stop_bcast.load()) {
+            server->broadcast("{\"t\":\"pong\"}\n");
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    });
+
+    int client_pongs = 0;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (std::chrono::steady_clock::now() < deadline && (srv_lines.load() < 120 || client_pongs == 0)) {
+        if (auto msg = client->receive(20); msg && msg->find("pong") != std::string::npos) ++client_pongs;
+    }
+    for (auto& th : senders) th.join();
+
+    // Disconnect client while server is still actively broadcasting (tests BUG-12 server close_mu vs write_mu).
+    client->close();
+    CHECK_FALSE(client->connected());
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    stop_bcast.store(true);
+    bcast.join();
+
+    CHECK(srv_lines.load() == 120);
+    CHECK(client_pongs > 0);
+    for (int i = 0; i < 40 && peers_down.load() == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    CHECK(peers_down.load() == 1);
+    server->stop();
+}
+
+TEST_CASE("Windows IpcClient times out stalled writes without blocking callers or deadlocking receive (BUG-12)",
+          "[bug12]") {
+    EnvGuard allow("XG_IPC_ALLOW_ANY", "1");
+    const std::string pipe = "\\\\.\\pipe\\XephyGuardTestStall_" + random_hex(6);
+    const std::wstring wpipe = win::to_wide(pipe);
+
+    HANDLE srv = CreateNamedPipeW(wpipe.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+                                  PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1, 4096, 4096, 0, nullptr);
+    REQUIRE(srv != INVALID_HANDLE_VALUE);
+
+    auto client = win::make_ipc_client_for_tests(150);
+    REQUIRE(client->connect(pipe));
+
+    // Start a blocking receive() on another thread to ensure writer-side close wakes it cleanly without deadlock.
+    std::atomic<bool> recv_done{false};
+    std::thread reader([&] {
+        (void)client->receive(3000);
+        recv_done.store(true);
+    });
+
+    // Overflow the 4 KiB pipe buffer with an unread server; send() must remain non-blocking.
+    const std::string big_ctrl = "{\"t\":\"big\",\"d\":\"" + std::string(16384, 'a') + "\"}\n";
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < 4; ++i) client->send(big_ctrl);
+    const auto enqueue_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    CHECK(enqueue_ms < 100);
+
+    // Writer hits the 150 ms write timeout, closes the client, and wakes receive().
+    for (int i = 0; i < 40 && (client->connected() || !recv_done.load()); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    CHECK_FALSE(client->connected());
+    CHECK(recv_done.load());
+    reader.join();
+    CloseHandle(srv);
 }
 
 #endif

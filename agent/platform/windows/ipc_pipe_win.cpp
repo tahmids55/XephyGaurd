@@ -7,7 +7,10 @@
 #include <wtsapi32.h>
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdlib>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -22,25 +25,57 @@
 namespace xg::win {
 namespace {
 
-bool overlapped_write(HANDLE h, const std::string& s) {
+constexpr DWORD kDefaultWriteTimeoutMs = 2000;
+
+bool overlapped_write(HANDLE h, const std::string& s, DWORD timeout_ms = kDefaultWriteTimeoutMs,
+                      HANDLE cancel_ev = nullptr) {
+    if (!h || h == INVALID_HANDLE_VALUE) return false;
+    if (s.empty()) return true;
     OVERLAPPED ov{};
     ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!ov.hEvent) return false;
     DWORD n = 0;
     BOOL ok = WriteFile(h, s.data(), DWORD(s.size()), nullptr, &ov);
-    if (!ok && GetLastError() == ERROR_IO_PENDING) ok = TRUE;
-    if (ok) ok = GetOverlappedResult(h, &ov, &n, TRUE) && n == s.size();
+    if (!ok) {
+        if (GetLastError() == ERROR_IO_PENDING) {
+            DWORD w = WAIT_FAILED;
+            if (cancel_ev) {
+                HANDLE waits[2] = {ov.hEvent, cancel_ev};
+                w = WaitForMultipleObjects(2, waits, FALSE, timeout_ms);
+            } else {
+                w = WaitForSingleObject(ov.hEvent, timeout_ms);
+            }
+            if (w == WAIT_OBJECT_0) {
+                ok = GetOverlappedResult(h, &ov, &n, FALSE) && n == s.size();
+            } else {
+                CancelIoEx(h, &ov);
+                GetOverlappedResult(h, &ov, &n, TRUE);
+                ok = FALSE;
+            }
+        }
+    } else {
+        ok = GetOverlappedResult(h, &ov, &n, TRUE) && n == s.size();
+    }
     CloseHandle(ov.hEvent);
     return ok != FALSE;
 }
 
 class IpcServer final : public IIpcServer {
 public:
-    explicit IpcServer(std::string allowed) : allowed_(to_lower(std::move(allowed))) {}
-    ~IpcServer() override { stop(); }
+    explicit IpcServer(std::string allowed)
+        : allowed_(to_lower(std::move(allowed))), stop_ev_(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {}
+    ~IpcServer() override {
+        stop();
+        if (stop_ev_) {
+            CloseHandle(stop_ev_);
+            stop_ev_ = nullptr;
+        }
+    }
 
     bool start(const std::string& endpoint, std::function<void(const Peer&, const std::string&)> on_msg,
                std::function<void(const Peer&, bool)> on_peer) override {
         name_ = to_wide(endpoint);
+        if (stop_ev_) ResetEvent(stop_ev_);
         running_ = true;
         accept_ = std::thread([this, on_msg, on_peer] { accept_loop(on_msg, on_peer); });
         return true;
@@ -55,7 +90,8 @@ public:
             c = it->second;
         }
         std::lock_guard wl(c->write_mu);
-        return overlapped_write(c->h, line);
+        if (c->closed || c->h == INVALID_HANDLE_VALUE) return false;
+        return overlapped_write(c->h, line, kDefaultWriteTimeoutMs, stop_ev_);
     }
 
     void broadcast(const std::string& line) override {
@@ -66,7 +102,8 @@ public:
         }
         for (auto& c : all) {
             std::lock_guard wl(c->write_mu);
-            overlapped_write(c->h, line);
+            if (c->closed || c->h == INVALID_HANDLE_VALUE) continue;
+            overlapped_write(c->h, line, kDefaultWriteTimeoutMs, stop_ev_);
         }
     }
 
@@ -75,24 +112,39 @@ public:
 
     void stop() override {
         running_ = false;
+        if (stop_ev_) SetEvent(stop_ev_);
         if (accept_.joinable()) accept_.join();
         std::vector<Reader> readers;
         {
             std::lock_guard lk(mu_);
-            for (auto& [id, c] : conns_) CancelIoEx(c->h, nullptr);
             readers.swap(readers_);
         }
         for (auto& r : readers) r.th.join();
-        std::lock_guard lk(mu_);
-        for (auto& [id, c] : conns_) CloseHandle(c->h);
-        conns_.clear();
+        std::vector<std::shared_ptr<Conn>> leftover;
+        {
+            std::lock_guard lk(mu_);
+            for (auto& [id, c] : conns_) leftover.push_back(c);
+            conns_.clear();
+        }
+        for (auto& c : leftover) c->close();
     }
 
 private:
     struct Conn {
-        HANDLE h;
+        HANDLE h = INVALID_HANDLE_VALUE;
         Peer peer;
         std::mutex write_mu;
+        bool closed = false;
+
+        void close() {
+            std::lock_guard wl(write_mu);
+            if (closed || h == INVALID_HANDLE_VALUE) return;
+            closed = true;
+            DisconnectNamedPipe(h);
+            CloseHandle(h);
+            h = INVALID_HANDLE_VALUE;
+        }
+        ~Conn() { close(); }
     };
     struct Reader {
         std::thread th;
@@ -141,7 +193,8 @@ private:
             if (h == INVALID_HANDLE_VALUE) {
                 if (first) log::error("ipc: cannot create {} as first instance (error {}); is another process holding it?",
                                       to_utf8(name_), GetLastError());
-                Sleep(1000);
+                if (stop_ev_) WaitForSingleObject(stop_ev_, 1000);
+                else Sleep(1000);
                 continue;
             }
             OVERLAPPED ov{};
@@ -149,14 +202,22 @@ private:
             BOOL connected = ConnectNamedPipe(h, &ov);
             DWORD err = GetLastError();
             if (!connected && err == ERROR_IO_PENDING) {
-                while (running_ && WaitForSingleObject(ov.hEvent, 500) == WAIT_TIMEOUT) {}
-                DWORD dummy;
-                connected = running_ && GetOverlappedResult(h, &ov, &dummy, FALSE);
+                DWORD dummy = 0;
+                HANDLE waits[2] = {ov.hEvent, stop_ev_};
+                const DWORD w = stop_ev_ ? WaitForMultipleObjects(2, waits, FALSE, INFINITE)
+                                         : WaitForSingleObject(ov.hEvent, INFINITE);
+                if (w == WAIT_OBJECT_0 && running_) {
+                    connected = GetOverlappedResult(h, &ov, &dummy, FALSE);
+                } else {
+                    CancelIoEx(h, &ov);
+                    GetOverlappedResult(h, &ov, &dummy, TRUE);
+                    connected = FALSE;
+                }
             } else if (!connected && err == ERROR_PIPE_CONNECTED) {
                 connected = TRUE;
             }
             CloseHandle(ov.hEvent);
-            if (!connected) { CancelIoEx(h, nullptr); CloseHandle(h); continue; }
+            if (!connected) { CloseHandle(h); continue; }
 
             ULONG pid = 0, sid = 0;
             GetNamedPipeClientProcessId(h, &pid);
@@ -205,13 +266,25 @@ private:
         std::vector<char> tmp(64 * 1024);
         OVERLAPPED ov{};
         ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        const HANDLE h = c->h;  // valid until c->close() below
         while (running_) {
             ResetEvent(ov.hEvent);
             DWORD n = 0;
-            BOOL ok = ReadFile(c->h, tmp.data(), DWORD(tmp.size()), nullptr, &ov);
-            if (!ok && GetLastError() != ERROR_IO_PENDING) break;
-            while (running_ && WaitForSingleObject(ov.hEvent, 500) == WAIT_TIMEOUT) {}
-            if (!running_ || !GetOverlappedResult(c->h, &ov, &n, FALSE) || n == 0) break;
+            BOOL ok = ReadFile(h, tmp.data(), DWORD(tmp.size()), nullptr, &ov);
+            if (!ok) {
+                if (GetLastError() != ERROR_IO_PENDING) break;
+                HANDLE waits[2] = {ov.hEvent, stop_ev_};
+                const DWORD w = stop_ev_ ? WaitForMultipleObjects(2, waits, FALSE, INFINITE)
+                                         : WaitForSingleObject(ov.hEvent, INFINITE);
+                if (w != WAIT_OBJECT_0 || !running_) {
+                    CancelIoEx(h, &ov);
+                    GetOverlappedResult(h, &ov, &n, TRUE);
+                    break;
+                }
+                if (!GetOverlappedResult(h, &ov, &n, FALSE) || n == 0) break;
+            } else {
+                if (!GetOverlappedResult(h, &ov, &n, TRUE) || n == 0) break;
+            }
             records.clear();
             const bool valid = reader.feed(tmp.data(), n, records);
             for (auto& r : records) {
@@ -229,8 +302,7 @@ private:
             std::lock_guard lk(mu_);
             conns_.erase(c->peer.conn_id);
         }
-        DisconnectNamedPipe(c->h);
-        CloseHandle(c->h);
+        c->close();
         on_peer(c->peer, false);
     }
 
@@ -238,6 +310,7 @@ private:
     FrameHandler on_frame_;
     FrameHandler on_evidence_;
     std::wstring name_;
+    HANDLE stop_ev_ = nullptr;
     std::atomic<bool> running_{false};
     std::thread accept_;
     std::mutex mu_;
@@ -266,7 +339,19 @@ bool server_is_agent(HANDLE h) {
 
 class IpcClient final : public IIpcClient {
 public:
-    ~IpcClient() override { close(); }
+    explicit IpcClient(DWORD write_timeout_ms = kDefaultWriteTimeoutMs) : write_timeout_ms_(write_timeout_ms) {}
+    ~IpcClient() override {
+        std::shared_ptr<PipeConn> old;
+        {
+            std::lock_guard lk(mu_);
+            writer_stop_ = true;
+            old = close_locked();
+        }
+        writer_cv_.notify_one();
+        if (writer_thread_.joinable()) writer_thread_.join();
+        // `old` drops here, outside mu_ and after writer_thread_ has exited.
+    }
+
     bool connect(const std::string& endpoint) override {
         close();
         // SECURITY_IDENTIFICATION: a squatting server may not impersonate the student.
@@ -274,69 +359,242 @@ public:
         // also ask for FILE_APPEND_DATA/FILE_WRITE_ATTRIBUTES/FILE_WRITE_EA, which the DACL withholds, so the
         // open would fail with ACCESS_DENIED and the helper could never connect.
         constexpr DWORD kClientAccess = FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE;
-        h_ = CreateFileW(to_wide(endpoint).c_str(), kClientAccess, 0, nullptr, OPEN_EXISTING,
-                         FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
-        if (h_ == INVALID_HANDLE_VALUE) { h_ = nullptr; return false; }
-        if (!server_is_agent(h_)) {
-            CloseHandle(h_);
-            h_ = nullptr;
+        HANDLE h = CreateFileW(to_wide(endpoint).c_str(), kClientAccess, 0, nullptr, OPEN_EXISTING,
+                               FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return false;
+        if (!server_is_agent(h)) {
+            CloseHandle(h);
             return false;
         }
-        ev_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        HANDLE rev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        HANDLE cev = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!rev || !cev) {
+            if (rev) CloseHandle(rev);
+            if (cev) CloseHandle(cev);
+            CloseHandle(h);
+            return false;
+        }
+        auto next = std::make_shared<PipeConn>(h, rev, cev);
+        std::shared_ptr<PipeConn> old;
+        {
+            std::lock_guard lk(mu_);
+            if (writer_stop_) return false;
+            old = close_locked();
+            if (!writer_thread_.joinable()) {
+                writer_thread_ = std::thread([this] { writer_loop(); });
+            }
+            conn_ = std::move(next);
+        }
         return true;
     }
+
     bool send(const std::string& line) override {
+        const bool is_screen_frame =
+            line.size() >= 2 && static_cast<uint8_t>(line[0]) == ipc::kBinaryMarker &&
+            static_cast<uint8_t>(line[1]) == ipc::kScreenFrame;
         std::lock_guard lk(mu_);
-        if (!h_) return false;
-        return overlapped_write(h_, line);
+        if (!conn_ || conn_->closed.load()) return false;
+        if (line.empty()) return true;
+        if (is_screen_frame) {
+            if (frame_q_.size() >= kMaxFrameQueue) return false;
+            frame_q_.push_back(line);
+        } else {
+            if (ctrl_q_.size() >= kMaxControlQueue || ctrl_bytes_ + line.size() > kMaxControlBytes) return false;
+            ctrl_bytes_ += line.size();
+            ctrl_q_.push_back(line);
+        }
+        writer_cv_.notify_one();
+        return true;
     }
+
     std::optional<std::string> receive(int timeout_ms) override {
-        if (!h_) return std::nullopt;
-        if (auto l = pop()) return l;
-        if (!pending_) {
-            ov_ = OVERLAPPED{};
-            ResetEvent(ev_);
-            ov_.hEvent = ev_;
-            if (!ReadFile(h_, tmp_, sizeof tmp_, nullptr, &ov_) && GetLastError() != ERROR_IO_PENDING) {
-                close();
+        std::shared_ptr<PipeConn> c;
+        {
+            std::lock_guard lk(mu_);
+            c = conn_;
+        }
+        if (!c || c->closed.load()) return std::nullopt;
+
+        std::lock_guard rlk(c->read_mu);
+        if (c->closed.load()) return std::nullopt;
+        if (auto l = c->pop()) return l;
+
+        const auto deadline = timeout_ms > 0
+                                  ? std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms)
+                                  : std::chrono::steady_clock::time_point{};
+        while (true) {
+            DWORD n = 0;
+            bool got_data = false;
+            if (!c->read_pending) {
+                c->read_ov = OVERLAPPED{};
+                ResetEvent(c->read_ev);
+                c->read_ov.hEvent = c->read_ev;
+                BOOL ok = ReadFile(c->h, c->read_tmp, sizeof c->read_tmp, nullptr, &c->read_ov);
+                if (ok) {
+                    if (!GetOverlappedResult(c->h, &c->read_ov, &n, TRUE) || n == 0) {
+                        close_if(c);
+                        return std::nullopt;
+                    }
+                    got_data = true;
+                } else if (GetLastError() == ERROR_IO_PENDING) {
+                    c->read_pending = true;
+                } else {
+                    close_if(c);
+                    return std::nullopt;
+                }
+            }
+            if (!got_data) {
+                DWORD wait_ms = 0;
+                if (timeout_ms < 0) {
+                    wait_ms = INFINITE;
+                } else if (timeout_ms > 0) {
+                    const auto now = std::chrono::steady_clock::now();
+                    if (now >= deadline) return std::nullopt;
+                    wait_ms = static_cast<DWORD>(
+                        std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count());
+                }
+                HANDLE waits[2] = {c->read_ev, c->cancel_ev};
+                const DWORD w = WaitForMultipleObjects(2, waits, FALSE, wait_ms);
+                if (w == WAIT_TIMEOUT) return std::nullopt;
+                if (w != WAIT_OBJECT_0) {
+                    if (c->read_pending) {
+                        CancelIoEx(c->h, &c->read_ov);
+                        DWORD dummy = 0;
+                        GetOverlappedResult(c->h, &c->read_ov, &dummy, TRUE);
+                        c->read_pending = false;
+                    }
+                    return std::nullopt;
+                }
+                c->read_pending = false;
+                if (!GetOverlappedResult(c->h, &c->read_ov, &n, FALSE) || n == 0) {
+                    close_if(c);
+                    return std::nullopt;
+                }
+            }
+            if (c->read_buf.size() + n > ipc::kMaxLine * 4) {
+                log::warn("ipc: line buffer overflow from service, closing pipe");
+                close_if(c);
                 return std::nullopt;
             }
-            pending_ = true;
+            c->read_buf.append(c->read_tmp, n);
+            if (auto l = c->pop()) return l;
+            if (timeout_ms == 0) return std::nullopt;
         }
-        if (WaitForSingleObject(ev_, DWORD(timeout_ms)) != WAIT_OBJECT_0) return std::nullopt;
-        DWORD n = 0;
-        pending_ = false;
-        if (!GetOverlappedResult(h_, &ov_, &n, FALSE) || n == 0) { close(); return std::nullopt; }
-        buf_.append(tmp_, n);
-        return pop();
     }
-    bool connected() const override { return h_ != nullptr; }
-    void close() override {
+
+    bool connected() const override {
         std::lock_guard lk(mu_);
-        if (h_) {
-            CancelIoEx(h_, nullptr);
-            CloseHandle(h_);
+        return conn_ != nullptr && !conn_->closed.load();
+    }
+
+    void close() override {
+        std::shared_ptr<PipeConn> old;
+        {
+            std::lock_guard lk(mu_);
+            old = close_locked();
         }
-        if (ev_) CloseHandle(ev_);
-        h_ = ev_ = nullptr;
-        pending_ = false;
-        buf_.clear();
+        // `old` drops here outside mu_ so ~PipeConn() never runs under mu_.
     }
 
 private:
-    std::optional<std::string> pop() {
-        auto pos = buf_.find('\n');
-        if (pos == std::string::npos) return std::nullopt;
-        auto l = buf_.substr(0, pos);
-        buf_.erase(0, pos + 1);
-        return l;
+    static constexpr size_t kMaxControlQueue = 256;
+    static constexpr size_t kMaxControlBytes = 16 * 1024 * 1024;
+    static constexpr size_t kMaxFrameQueue = 4;
+
+    struct PipeConn {
+        HANDLE h = INVALID_HANDLE_VALUE;
+        HANDLE read_ev = nullptr;
+        HANDLE cancel_ev = nullptr;
+        std::atomic<bool> closed{false};
+        std::mutex read_mu;
+        OVERLAPPED read_ov{};
+        bool read_pending = false;
+        char read_tmp[8192];
+        std::string read_buf;
+
+        PipeConn(HANDLE pipe, HANDLE rev, HANDLE cev) : h(pipe), read_ev(rev), cancel_ev(cev) {}
+        ~PipeConn() {
+            if (read_pending && h != INVALID_HANDLE_VALUE) {
+                CancelIoEx(h, &read_ov);
+                DWORD n = 0;
+                GetOverlappedResult(h, &read_ov, &n, TRUE);
+                read_pending = false;
+            }
+            if (h != INVALID_HANDLE_VALUE && h != nullptr) CloseHandle(h);
+            if (read_ev) CloseHandle(read_ev);
+            if (cancel_ev) CloseHandle(cancel_ev);
+        }
+
+        void mark_closed() {
+            if (!closed.exchange(true) && cancel_ev) SetEvent(cancel_ev);
+        }
+
+        std::optional<std::string> pop() {
+            const auto pos = read_buf.find('\n');
+            if (pos == std::string::npos) return std::nullopt;
+            std::string l = read_buf.substr(0, pos);
+            read_buf.erase(0, pos + 1);
+            return l;
+        }
+    };
+
+    // Requires mu_ held. Returns the previous PipeConn so the caller drops it outside mu_.
+    std::shared_ptr<PipeConn> close_locked(const std::shared_ptr<PipeConn>& expected = nullptr) {
+        if (!conn_) return nullptr;
+        if (expected && conn_ != expected) return nullptr;
+        auto old = std::move(conn_);
+        old->mark_closed();
+        ctrl_q_.clear();
+        ctrl_bytes_ = 0;
+        frame_q_.clear();
+        writer_cv_.notify_one();
+        return old;
     }
-    HANDLE h_ = nullptr, ev_ = nullptr;
-    OVERLAPPED ov_{};
-    bool pending_ = false;
-    char tmp_[8192];
-    std::string buf_;
-    std::mutex mu_;
+
+    void close_if(const std::shared_ptr<PipeConn>& expected) {
+        std::shared_ptr<PipeConn> old;
+        {
+            std::lock_guard lk(mu_);
+            old = close_locked(expected);
+        }
+    }
+
+    void writer_loop() {
+        while (true) {
+            std::shared_ptr<PipeConn> c;
+            std::string msg;
+            {
+                std::unique_lock lk(mu_);
+                writer_cv_.wait(lk, [&] {
+                    return writer_stop_ || (conn_ && (!ctrl_q_.empty() || !frame_q_.empty()));
+                });
+                if (writer_stop_) return;
+                c = conn_;
+                if (!ctrl_q_.empty()) {
+                    msg = std::move(ctrl_q_.front());
+                    ctrl_bytes_ -= msg.size();
+                    ctrl_q_.pop_front();
+                } else if (!frame_q_.empty()) {
+                    msg = std::move(frame_q_.front());
+                    frame_q_.pop_front();
+                }
+            }
+            if (!c || c->closed.load() || msg.empty()) continue;
+            if (!overlapped_write(c->h, msg, write_timeout_ms_, c->cancel_ev)) {
+                close_if(c);
+            }
+        }
+    }
+
+    DWORD write_timeout_ms_;
+    mutable std::mutex mu_;
+    std::shared_ptr<PipeConn> conn_;
+    std::deque<std::string> ctrl_q_;
+    size_t ctrl_bytes_ = 0;
+    std::deque<std::string> frame_q_;
+    bool writer_stop_ = false;
+    std::condition_variable writer_cv_;
+    std::thread writer_thread_;
 };
 
 }  // namespace
@@ -345,5 +603,8 @@ std::unique_ptr<IIpcServer> make_ipc_server(std::string allowed_exe) {
     return std::make_unique<IpcServer>(std::move(allowed_exe));
 }
 std::unique_ptr<IIpcClient> make_ipc_client() { return std::make_unique<IpcClient>(); }
+std::unique_ptr<IIpcClient> make_ipc_client_for_tests(DWORD write_timeout_ms) {
+    return std::make_unique<IpcClient>(write_timeout_ms);
+}
 
 }  // namespace xg::win

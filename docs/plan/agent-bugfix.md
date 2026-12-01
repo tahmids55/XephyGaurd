@@ -69,7 +69,7 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
   `https://` PAC URLs matching `cfg_.ccc_host` or its resolved IP(s) via `net::resolve_host_ips`, cached for 60 s.)*
 
 ### Wave 2: Rollout blockers — crashes, races, restart, tamper resistance (MUST DO before rollout)
-- [ ] 12. **BUG-12** `agent/platform/windows/ipc_pipe_win.cpp`:
+- [x] 12. **BUG-12** `agent/platform/windows/ipc_pipe_win.cpp`:
   - Server: close `c->h` only under `c->write_mu` with a `closed` flag (never close while `send`/`broadcast` writes).
   - Client: add a finite timeout (e.g., 2 s) to `overlapped_write`, close on write failure, and synchronize `connect`,
     `send`, `receive`, `connected`, and `close` **without self-deadlocking**: use an internal `close_locked()`, and do
