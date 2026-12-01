@@ -22,6 +22,8 @@ std::unique_ptr<IDeviceMonitor> make_device_monitor();
 std::unique_ptr<IExtensionScanner> make_extension_scanner();
 std::unique_ptr<IFileWatcher> make_file_watcher();
 std::unique_ptr<ISystemInfo> make_system_info();
+std::unique_ptr<ISystemInfo> make_system_info_for_tests(HKEY root, std::wstring key_prefix,
+                                                        bool cleanup_on_destroy = true);
 std::unique_ptr<IGpuMonitor> make_gpu_monitor();
 std::unique_ptr<IServiceHost> make_service_host();
 std::unique_ptr<IHelperLauncher> make_helper_launcher(std::string helper_path);
@@ -34,6 +36,8 @@ std::unique_ptr<IClipboardMonitor> make_clipboard_monitor();
 std::unique_ptr<IInputTimingMonitor> make_input_monitor();
 std::unique_ptr<IStudentUi> make_student_ui();
 std::unique_ptr<IHelperSystem> make_helper_system();
+std::unique_ptr<IHelperSystem> make_helper_system_for_tests(HKEY root, std::wstring internet_settings_key,
+                                                            std::wstring managed_key, bool notify_wininet = false);
 bool probe_clipboard(PasteInfo& out);
 
 }  // namespace xg::win

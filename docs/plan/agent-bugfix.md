@@ -41,7 +41,7 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
 - [x] 4. **BUG-09 (agent)** `agent/core/src/enroll.cpp` + `agent.cpp`: on Windows, after `enroll` downloads/verifies
   `ca.crt` and when `on_enroll_approved` writes `ca_pem`, also install the lab CA via `plat_.trust->install(...)` so CLI
   enrolls and CA refreshes trust the lab CA too.
-- [ ] 5. **BUG-14** `agent/platform/windows`: persist what the agent applied (PAC URL, managed extension IDs) under
+- [x] 5. **BUG-14** `agent/platform/windows`: persist what the agent applied (PAC URL, managed extension IDs) under
   `HKLM\SOFTWARE\XephyGuard\Managed`; on start, reconcile from it so a stale PAC or `ExtensionInstallBlocklist` left by a
   crash/reboot is always cleared. Helper (`helper_system_win.cpp`): same for HKCU `AutoConfigURL` under
   `HKCU\Software\XephyGuard`.

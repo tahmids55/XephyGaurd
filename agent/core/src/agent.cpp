@@ -1741,6 +1741,11 @@ int Agent::run(std::atomic<bool>& stop) {
         apply_isolation(true);  // the CCC lifts it with its next ack if the instructor already restored this PC
     }
     apply_network_lock(true);  // also removes a lock left behind by a crash when the policy no longer wants one
+    if (plat_.system) {
+        // Reconcile persisted browser policies (PAC / extension blocklist) on start even without a cached policy.
+        apply_extension_blocklist();
+        plat_.system->set_browser_proxy_pac(effective_pac_url());
+    }
 
     publish_view();
     next_artifact_scan_ = steady_ms() + 5000;  // keep service startup fast

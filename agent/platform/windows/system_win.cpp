@@ -21,6 +21,13 @@ namespace {
 // ---------------------------------------------------------------------------------- system info
 class SystemInfo final : public ISystemInfo {
 public:
+    explicit SystemInfo(HKEY policy_root = HKEY_LOCAL_MACHINE, std::wstring key_prefix = {},
+                        bool cleanup_on_destroy = true)
+        : policy_root_(policy_root),
+          key_prefix_(std::move(key_prefix)),
+          cleanup_on_destroy_(cleanup_on_destroy) {
+        load_managed_state();
+    }
     json fallback_screen_caps(const std::vector<UserSession>&, bool screen_enabled) override {
         return {{"session_type", "win"}, {"snapshot", screen_enabled}, {"live", screen_enabled},
                 {"delta_tiles", screen_enabled}, {"monitors", 1}, {"secure_desktop", true}};
@@ -106,16 +113,21 @@ public:
         return u;
     }
     ~SystemInfo() override {
+        if (!cleanup_on_destroy_) return;
         if (ai_overview_suppressed_) {
             set_browser_ai_overview_suppressed(false);
         }
         if (proxy_pac_active_) {
             set_browser_proxy_pac({});
         }
+        if (!blocked_extensions_.empty()) {
+            set_browser_extension_blocklist({});
+        }
     }
     void set_exam_mode(bool active) override {
+        const std::wstring sub = reg_path(L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System");
         HKEY hk = nullptr;
-        if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+        if (RegCreateKeyExW(policy_root_, sub.c_str(),
                             0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
             if (active) {
                 DWORD one = 1;
@@ -145,33 +157,50 @@ public:
 
     void set_browser_proxy_pac(const std::string& pac_url) override {
         const bool active = !pac_url.empty();
-        if (!active && !proxy_pac_active_) return;
-        proxy_pac_active_ = active;
-        const std::wstring wide_pac = utf8_to_wide(pac_url);
-
-        for (const auto* key_path : kChromiumPolicyKeys) {
-            set_chromium_proxy_policy(key_path, active, wide_pac.c_str());
+        if (!active) {
+            if (!proxy_pac_active_ && persisted_pac_url_.empty()) return;
+            for (const auto* key_path : kChromiumPolicyKeys) {
+                set_chromium_proxy_policy(key_path, false, L"");
+            }
+            set_firefox_proxy_policy(false, L"");
+            proxy_pac_active_ = false;
+            applied_pac_url_.clear();
+            persisted_pac_url_.clear();
+            persist_managed_pac({});
+            log::info("browser policy: proxy PAC disabled");
+            return;
         }
-        set_firefox_proxy_policy(active, wide_pac.c_str());
-
-        if (active) log::info("browser policy: proxy PAC enabled ({})", pac_url);
-        else log::info("browser policy: proxy PAC disabled");
+        if (proxy_pac_active_ && applied_pac_url_ == pac_url && persisted_pac_url_ == pac_url) return;
+        // Persist before mutating browser keys so a mid-update crash is still reconciled on restart (BUG-14).
+        persist_managed_pac(pac_url);
+        persisted_pac_url_ = pac_url;
+        const std::wstring wide_pac = utf8_to_wide(pac_url);
+        for (const auto* key_path : kChromiumPolicyKeys) {
+            set_chromium_proxy_policy(key_path, true, wide_pac.c_str());
+        }
+        set_firefox_proxy_policy(true, wide_pac.c_str());
+        proxy_pac_active_ = true;
+        applied_pac_url_ = pac_url;
+        log::info("browser policy: proxy PAC enabled ({})", pac_url);
     }
 
     // Chromium list policy: HKLM\<browser key>\ExtensionInstallBlocklist with values "1".."N" (REG_SZ). Entries an
-    // administrator added are kept; ids this agent ever managed are replaced (plan alternative F80).
+    // administrator added are kept; ids this agent ever managed (persisted under HKLM\SOFTWARE\XephyGuard\Managed
+    // so crashes/reboots still reconcile them, BUG-14) are replaced (plan alternative F80).
     void set_browser_extension_blocklist(const std::vector<std::string>& ids) override {
-        if (ids == blocked_extensions_) return;
+        if (!ext_state_dirty_ && ids == blocked_extensions_) return;
         for (const auto& id : ids)
             if (std::find(managed_extensions_.begin(), managed_extensions_.end(), id) == managed_extensions_.end())
                 managed_extensions_.push_back(id);
-        blocked_extensions_ = ids;
+        if (!ids.empty()) persist_managed_extensions(managed_extensions_, ids);
         for (const auto* key_path : kChromiumPolicyKeys) {
-            const std::wstring sub = std::wstring(key_path) + L"\\ExtensionInstallBlocklist";
+            const std::wstring sub = reg_path(key_path) + L"\\ExtensionInstallBlocklist";
             HKEY hk = nullptr;
-            if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, sub.c_str(), 0, nullptr, 0, KEY_READ | KEY_SET_VALUE, nullptr, &hk,
-                                nullptr) != ERROR_SUCCESS)
-                continue;
+            const LONG rc = ids.empty()
+                ? RegOpenKeyExW(policy_root_, sub.c_str(), 0, KEY_READ | KEY_SET_VALUE, &hk)
+                : RegCreateKeyExW(policy_root_, sub.c_str(), 0, nullptr, 0, KEY_READ | KEY_SET_VALUE, nullptr, &hk,
+                                  nullptr);
+            if (rc != ERROR_SUCCESS) continue;
             std::vector<std::wstring> keep;
             std::vector<std::wstring> names;
             for (DWORD i = 0;; ++i) {
@@ -189,18 +218,30 @@ public:
                     keep.push_back(v);
             }
             for (const auto& n : names) RegDeleteValueW(hk, n.c_str());
-            for (const auto& id : blocked_extensions_) keep.push_back(utf8_to_wide(id));
+            for (const auto& id : ids) keep.push_back(utf8_to_wide(id));
             for (size_t i = 0; i < keep.size(); ++i) set_reg_sz(hk, std::to_wstring(i + 1).c_str(), keep[i].c_str());
             RegCloseKey(hk);
+            if (keep.empty()) delete_reg_key_if_empty(sub);
         }
+        blocked_extensions_ = ids;
+        managed_extensions_ = ids;
+        ext_state_dirty_ = false;
+        persist_managed_extensions(managed_extensions_, blocked_extensions_);
         log::info("browser policy: {} AI extension(s) blocked", blocked_extensions_.size());
     }
 
 private:
+    HKEY policy_root_ = HKEY_LOCAL_MACHINE;
+    std::wstring key_prefix_;
+    bool cleanup_on_destroy_ = true;
     bool ai_overview_suppressed_ = false;
     bool proxy_pac_active_ = false;
+    std::string applied_pac_url_;
+    std::string persisted_pac_url_;
+    bool ext_state_dirty_ = false;
     std::vector<std::string> blocked_extensions_, managed_extensions_;
 
+    static constexpr const wchar_t* kManagedKey = L"SOFTWARE\\XephyGuard\\Managed";
     static constexpr const wchar_t* kChromiumPolicyKeys[] = {
         L"SOFTWARE\\Policies\\Google\\Chrome",
         L"SOFTWARE\\Policies\\Microsoft\\Edge",
@@ -208,6 +249,8 @@ private:
         L"SOFTWARE\\Policies\\Opera Software\\Opera",
         L"SOFTWARE\\Policies\\Vivaldi",
     };
+
+    std::wstring reg_path(const wchar_t* subkey) const { return key_prefix_ + subkey; }
 
     static std::wstring utf8_to_wide(const std::string& s) {
         if (s.empty()) return {};
@@ -226,6 +269,115 @@ private:
         RegSetValueExW(hk, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(value), DWORD((wcslen(value) + 1) * sizeof(wchar_t)));
     }
 
+    static std::string read_reg_sz(HKEY hk, const wchar_t* name) {
+        DWORD type = 0, bytes = 0;
+        if (RegQueryValueExW(hk, name, nullptr, &type, nullptr, &bytes) != ERROR_SUCCESS) return {};
+        if (type != REG_SZ || bytes == 0 || bytes > 4096) return {};
+        std::wstring buf(bytes / sizeof(wchar_t) + 1, L'\0');
+        DWORD buf_bytes = DWORD(buf.size() * sizeof(wchar_t));
+        if (RegQueryValueExW(hk, name, nullptr, &type, reinterpret_cast<BYTE*>(buf.data()), &buf_bytes) !=
+                ERROR_SUCCESS ||
+            type != REG_SZ)
+            return {};
+        buf.resize(wcsnlen(buf.c_str(), buf_bytes / sizeof(wchar_t)));
+        return to_utf8(buf);
+    }
+
+    static std::vector<std::string> read_reg_multi_sz(HKEY hk, const wchar_t* name) {
+        std::vector<std::string> out;
+        DWORD type = 0, bytes = 0;
+        if (RegQueryValueExW(hk, name, nullptr, &type, nullptr, &bytes) != ERROR_SUCCESS) return out;
+        if (type != REG_MULTI_SZ || bytes < sizeof(wchar_t) || bytes > 64 * 1024) return out;
+        std::wstring buf(bytes / sizeof(wchar_t) + 2, L'\0');
+        DWORD buf_bytes = DWORD(buf.size() * sizeof(wchar_t));
+        if (RegQueryValueExW(hk, name, nullptr, &type, reinterpret_cast<BYTE*>(buf.data()), &buf_bytes) !=
+                ERROR_SUCCESS ||
+            type != REG_MULTI_SZ)
+            return out;
+        const size_t nchars = buf_bytes / sizeof(wchar_t);
+        size_t i = 0;
+        while (i < nchars && buf[i] != L'\0') {
+            const size_t len = wcsnlen(&buf[i], nchars - i);
+            std::string s = to_utf8(std::wstring(&buf[i], len));
+            if (!s.empty() && std::find(out.begin(), out.end(), s) == out.end()) out.push_back(std::move(s));
+            i += len + 1;
+        }
+        return out;
+    }
+
+    static void write_reg_multi_sz(HKEY hk, const wchar_t* name, const std::vector<std::string>& vals) {
+        std::wstring buf;
+        for (const auto& s : vals) {
+            std::wstring w = utf8_to_wide(s);
+            w.erase(std::remove(w.begin(), w.end(), L'\0'), w.end());
+            if (w.empty()) continue;
+            buf += w;
+            buf.push_back(L'\0');
+        }
+        if (buf.empty()) {
+            RegDeleteValueW(hk, name);
+            return;
+        }
+        buf.push_back(L'\0');
+        RegSetValueExW(hk, name, 0, REG_MULTI_SZ, reinterpret_cast<const BYTE*>(buf.data()),
+                       DWORD(buf.size() * sizeof(wchar_t)));
+    }
+
+    void load_managed_state() {
+        const std::wstring path = reg_path(kManagedKey);
+        HKEY hk = nullptr;
+        if (RegOpenKeyExW(policy_root_, path.c_str(), 0, KEY_QUERY_VALUE, &hk) != ERROR_SUCCESS) return;
+        persisted_pac_url_ = read_reg_sz(hk, L"ProxyPacUrl");
+        managed_extensions_ = read_reg_multi_sz(hk, L"ManagedExtensions");
+        for (const auto& id : read_reg_multi_sz(hk, L"BlockedExtensions")) {
+            if (std::find(managed_extensions_.begin(), managed_extensions_.end(), id) == managed_extensions_.end())
+                managed_extensions_.push_back(id);
+        }
+        ext_state_dirty_ = !managed_extensions_.empty();
+        RegCloseKey(hk);
+    }
+
+    void persist_managed_pac(const std::string& pac_url) {
+        const std::wstring path = reg_path(kManagedKey);
+        if (pac_url.empty()) {
+            HKEY hk = nullptr;
+            if (RegOpenKeyExW(policy_root_, path.c_str(), 0, KEY_SET_VALUE, &hk) == ERROR_SUCCESS) {
+                RegDeleteValueW(hk, L"ProxyPacUrl");
+                RegCloseKey(hk);
+            }
+            delete_reg_key_if_empty(path);
+            return;
+        }
+        HKEY hk = nullptr;
+        if (RegCreateKeyExW(policy_root_, path.c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk, nullptr) ==
+            ERROR_SUCCESS) {
+            const std::wstring w = utf8_to_wide(pac_url);
+            set_reg_sz(hk, L"ProxyPacUrl", w.c_str());
+            RegCloseKey(hk);
+        }
+    }
+
+    void persist_managed_extensions(const std::vector<std::string>& managed, const std::vector<std::string>& blocked) {
+        const std::wstring path = reg_path(kManagedKey);
+        if (managed.empty() && blocked.empty()) {
+            HKEY hk = nullptr;
+            if (RegOpenKeyExW(policy_root_, path.c_str(), 0, KEY_SET_VALUE, &hk) == ERROR_SUCCESS) {
+                RegDeleteValueW(hk, L"ManagedExtensions");
+                RegDeleteValueW(hk, L"BlockedExtensions");
+                RegCloseKey(hk);
+            }
+            delete_reg_key_if_empty(path);
+            return;
+        }
+        HKEY hk = nullptr;
+        if (RegCreateKeyExW(policy_root_, path.c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk, nullptr) ==
+            ERROR_SUCCESS) {
+            write_reg_multi_sz(hk, L"ManagedExtensions", managed);
+            write_reg_multi_sz(hk, L"BlockedExtensions", blocked);
+            RegCloseKey(hk);
+        }
+    }
+
     static bool reg_sz_equals(HKEY hk, const wchar_t* name, const wchar_t* expected) {
         DWORD type = 0, bytes = 0;
         if (RegQueryValueExW(hk, name, nullptr, &type, nullptr, &bytes) != ERROR_SUCCESS) return false;
@@ -240,22 +392,23 @@ private:
         return buf == expected;
     }
 
-    static void delete_reg_key_if_empty(const wchar_t* subkey) {
+    void delete_reg_key_if_empty(const std::wstring& full_subkey) const {
         HKEY hk = nullptr;
-        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey, 0, KEY_QUERY_VALUE, &hk) != ERROR_SUCCESS) return;
+        if (RegOpenKeyExW(policy_root_, full_subkey.c_str(), 0, KEY_QUERY_VALUE, &hk) != ERROR_SUCCESS) return;
         DWORD subkeys = 0, values = 0;
         const LONG rc = RegQueryInfoKeyW(hk, nullptr, nullptr, nullptr, &subkeys, nullptr, nullptr, &values, nullptr,
                                          nullptr, nullptr, nullptr);
         RegCloseKey(hk);
         if (rc == ERROR_SUCCESS && subkeys == 0 && values == 0) {
-            RegDeleteKeyW(HKEY_LOCAL_MACHINE, subkey);
+            RegDeleteKeyW(policy_root_, full_subkey.c_str());
         }
     }
 
-    static void set_chromium_search_policy(const wchar_t* subkey, bool active, const wchar_t* search_url) {
+    void set_chromium_search_policy(const wchar_t* subkey, bool active, const wchar_t* search_url) const {
+        const std::wstring full = reg_path(subkey);
         if (active) {
             HKEY hk = nullptr;
-            if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, subkey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
+            if (RegCreateKeyExW(policy_root_, full.c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
                 set_reg_dword(hk, L"DefaultSearchProviderEnabled", 1);
                 set_reg_sz(hk, L"DefaultSearchProviderSearchURL", search_url);
                 set_reg_sz(hk, L"DefaultSearchProviderSuggestURL", L"https://www.google.com/complete/search?output=chrome&q={searchTerms}");
@@ -272,7 +425,7 @@ private:
             }
         } else {
             HKEY hk = nullptr;
-            if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey, 0, KEY_SET_VALUE, &hk) == ERROR_SUCCESS) {
+            if (RegOpenKeyExW(policy_root_, full.c_str(), 0, KEY_SET_VALUE, &hk) == ERROR_SUCCESS) {
                 // Only remove the search/AI-mode values toggled by this feature; never delete installer baseline
                 // GenAI / transport hardening policies (GenAiDefaultSettings, GeminiSettings, HelpMeWriteSettings,
                 // QuicAllowed, DnsOverHttpsMode).
@@ -288,10 +441,11 @@ private:
         }
     }
 
-    static void set_chromium_proxy_policy(const wchar_t* subkey, bool active, const wchar_t* pac_url) {
+    void set_chromium_proxy_policy(const wchar_t* subkey, bool active, const wchar_t* pac_url) const {
+        const std::wstring full = reg_path(subkey);
         if (active) {
             HKEY hk = nullptr;
-            if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, subkey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
+            if (RegCreateKeyExW(policy_root_, full.c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
                 set_reg_sz(hk, L"ProxyMode", L"pac_script");
                 set_reg_sz(hk, L"ProxyPacUrl", pac_url);
                 set_reg_dword(hk, L"QuicAllowed", 0);
@@ -300,7 +454,7 @@ private:
             }
         } else {
             HKEY hk = nullptr;
-            if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, subkey, 0, KEY_SET_VALUE, &hk) == ERROR_SUCCESS) {
+            if (RegOpenKeyExW(policy_root_, full.c_str(), 0, KEY_SET_VALUE, &hk) == ERROR_SUCCESS) {
                 // Keep installer baseline transport hardening (QuicAllowed, DnsOverHttpsMode) intact.
                 RegDeleteValueW(hk, L"ProxyMode");
                 RegDeleteValueW(hk, L"ProxyPacUrl");
@@ -309,18 +463,18 @@ private:
         }
     }
 
-    static void set_firefox_proxy_policy(bool active, const wchar_t* pac_url) {
-        constexpr const wchar_t* kProxyKey = L"SOFTWARE\\Policies\\Mozilla\\Firefox\\Proxy";
-        constexpr const wchar_t* kDohKey = L"SOFTWARE\\Policies\\Mozilla\\Firefox\\DNSOverHTTPS";
+    void set_firefox_proxy_policy(bool active, const wchar_t* pac_url) const {
+        const std::wstring proxy_key = reg_path(L"SOFTWARE\\Policies\\Mozilla\\Firefox\\Proxy");
+        const std::wstring doh_key = reg_path(L"SOFTWARE\\Policies\\Mozilla\\Firefox\\DNSOverHTTPS");
         if (active) {
             HKEY hk = nullptr;
-            if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, kProxyKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
+            if (RegCreateKeyExW(policy_root_, proxy_key.c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
                 set_reg_sz(hk, L"Mode", L"autoConfig");
                 set_reg_sz(hk, L"AutoConfigURL", pac_url);
                 set_reg_dword(hk, L"Locked", 1);
                 RegCloseKey(hk);
             }
-            if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, kDohKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
+            if (RegCreateKeyExW(policy_root_, doh_key.c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
                 set_reg_dword(hk, L"Enabled", 0);
                 set_reg_dword(hk, L"Locked", 1);
                 RegCloseKey(hk);
@@ -328,30 +482,30 @@ private:
         } else {
             // Only remove Proxy values added by this feature; never delete installer baseline DNSOverHTTPS.
             HKEY hk = nullptr;
-            if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kProxyKey, 0, KEY_SET_VALUE, &hk) == ERROR_SUCCESS) {
+            if (RegOpenKeyExW(policy_root_, proxy_key.c_str(), 0, KEY_SET_VALUE, &hk) == ERROR_SUCCESS) {
                 RegDeleteValueW(hk, L"Mode");
                 RegDeleteValueW(hk, L"AutoConfigURL");
                 RegDeleteValueW(hk, L"Locked");
                 RegCloseKey(hk);
             }
-            delete_reg_key_if_empty(kProxyKey);
+            delete_reg_key_if_empty(proxy_key);
         }
     }
 
-    static void set_firefox_search_policy(bool active, const wchar_t* url) {
-        constexpr const wchar_t* kBaseKey = L"SOFTWARE\\Policies\\Mozilla\\Firefox\\SearchEngines";
-        constexpr const wchar_t* kAddKey = L"SOFTWARE\\Policies\\Mozilla\\Firefox\\SearchEngines\\Add";
-        constexpr const wchar_t* kAddEntryKey = L"SOFTWARE\\Policies\\Mozilla\\Firefox\\SearchEngines\\Add\\1";
+    void set_firefox_search_policy(bool active, const wchar_t* url) const {
+        const std::wstring base_key = reg_path(L"SOFTWARE\\Policies\\Mozilla\\Firefox\\SearchEngines");
+        const std::wstring add_key = reg_path(L"SOFTWARE\\Policies\\Mozilla\\Firefox\\SearchEngines\\Add");
+        const std::wstring add_entry_key = reg_path(L"SOFTWARE\\Policies\\Mozilla\\Firefox\\SearchEngines\\Add\\1");
         constexpr const wchar_t* kEngineName = L"Google";
         constexpr const wchar_t* kEngineDesc = L"Google (Web Only)";
         if (active) {
             HKEY hk = nullptr;
-            if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, kBaseKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
+            if (RegCreateKeyExW(policy_root_, base_key.c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
                 set_reg_sz(hk, L"Default", kEngineName);
                 RegCloseKey(hk);
             }
             HKEY hk_add = nullptr;
-            if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, kAddEntryKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk_add, nullptr) == ERROR_SUCCESS) {
+            if (RegCreateKeyExW(policy_root_, add_entry_key.c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk_add, nullptr) == ERROR_SUCCESS) {
                 set_reg_sz(hk_add, L"Name", kEngineName);
                 set_reg_sz(hk_add, L"URLTemplate", url);
                 set_reg_sz(hk_add, L"Method", L"GET");
@@ -364,7 +518,7 @@ private:
             // Only remove the XephyGuard-added SearchEngines entry rather than wiping all of SearchEngines.
             bool removed_entry = false;
             HKEY hk_add = nullptr;
-            if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kAddEntryKey, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &hk_add) == ERROR_SUCCESS) {
+            if (RegOpenKeyExW(policy_root_, add_entry_key.c_str(), 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &hk_add) == ERROR_SUCCESS) {
                 if (reg_sz_equals(hk_add, L"Description", kEngineDesc)) {
                     RegDeleteValueW(hk_add, L"Name");
                     RegDeleteValueW(hk_add, L"URLTemplate");
@@ -377,16 +531,16 @@ private:
                 RegCloseKey(hk_add);
             }
             if (removed_entry) {
-                delete_reg_key_if_empty(kAddEntryKey);
-                delete_reg_key_if_empty(kAddKey);
+                delete_reg_key_if_empty(add_entry_key);
+                delete_reg_key_if_empty(add_key);
                 HKEY hk = nullptr;
-                if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, kBaseKey, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &hk) == ERROR_SUCCESS) {
+                if (RegOpenKeyExW(policy_root_, base_key.c_str(), 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &hk) == ERROR_SUCCESS) {
                     if (reg_sz_equals(hk, L"Default", kEngineName)) {
                         RegDeleteValueW(hk, L"Default");
                     }
                     RegCloseKey(hk);
                 }
-                delete_reg_key_if_empty(kBaseKey);
+                delete_reg_key_if_empty(base_key);
             }
         }
     }
@@ -551,6 +705,10 @@ private:
 }  // namespace
 
 std::unique_ptr<ISystemInfo> make_system_info() { return std::make_unique<SystemInfo>(); }
+std::unique_ptr<ISystemInfo> make_system_info_for_tests(HKEY root, std::wstring key_prefix,
+                                                        bool cleanup_on_destroy) {
+    return std::make_unique<SystemInfo>(root, std::move(key_prefix), cleanup_on_destroy);
+}
 std::unique_ptr<IGpuMonitor> make_gpu_monitor() { return std::make_unique<GpuMonitor>(); }
 std::unique_ptr<IServiceHost> make_service_host() { return std::make_unique<ServiceHost>(); }
 std::unique_ptr<IHelperLauncher> make_helper_launcher(std::string helper_path) {
