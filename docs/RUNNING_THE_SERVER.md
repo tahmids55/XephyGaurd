@@ -19,19 +19,21 @@ Pick one setup:
 | **B** | Linux, native (no Docker) | development, demos | optional |
 | **C** | Windows + WSL2 (Ubuntu inside Windows) | a lab whose only server is a Windows PC | proxy-only, untested |
 | **D** | Windows, native (PHP, nginx and Python for Windows) | development, demos | no |
+| **E** | Native CCC installer (`.deb` on Ubuntu 24.04, `.exe` on Windows 10/11) | single-package lab install without Docker | proxy-only |
 
-> Setups A and B were tested end to end. C and D follow the same steps on a different OS but have
-> **not been run on a real Windows machine yet**. Please report problems.
+> Setups A and B were tested end to end; Setup E (`.deb`) passed an Ubuntu 24.04 VM test (`docs/EVALUATION.md`).
+> Setups C, D and Setup E's Windows `.exe` have **not been run end-to-end on a real Windows machine yet**. Please report problems.
 
 Ports used on the lab network, all setups:
 
 | Port | What |
 |---|---|
-| TCP 80 | CA certificate (`/ca.crt`), agent installers, student notice |
+| TCP 80 | CA certificate (`/ca.crt`), agent installers, student notice, PAC file (`/proxy.pac`) |
 | TCP 443 | dashboard |
 | TCP 8443 | agents (TLS 1.3 with client certificates) |
 | UDP 47474 | agent auto-discovery (optional; you can give agents the IP instead) |
-| UDP/TCP 53, TCP 8080 | DNS and web filter (setup A, C only) |
+| UDP/TCP 53 | DNS sinkhole (setup A, C only) |
+| TCP 8080 | web filter / proxy (setup A, C, E) |
 
 ---
 
@@ -339,6 +341,79 @@ To start everything automatically, wrap each command in a Windows service with
 [NSSM](https://nssm.cc) (`nssm install xg-web C:\php\php.exe artisan serve --host=127.0.0.1 --port=8000`,
 with the app directory set to `C:\xephyguard\server`) or use Task Scheduler. For anything beyond a
 demo, prefer setup A or C.
+
+---
+
+## E. Native CCC installer (no Docker, no WSL; `proxy_only` only)
+
+One self-contained package installs the CCC with bundled MySQL 8.4, Python environment, nginx config,
+mitmproxy web filter (`:8080`), screen gateway (`:8082`) and systemd / Windows services, in `proxy_only`
+mode (gateway / DNS mode is not offered). Build scripts live in `installers/linux-ccc/build-deb.sh` and
+`installers/windows-ccc/build-exe.sh`.
+
+### Option E1: Ubuntu 24.04 `.deb` (tested in a clean VM)
+
+Requirements: Ubuntu 24.04 x64, 4+ GB RAM, 20 GB free on `/var/lib`, ports `80, 443, 8443, 8080, 3306`
+(TCP) and `47474` (UDP) free, fixed IP, and **no** XephyGuard agent on the same host (both use
+`/var/lib/xephyguard`).
+
+```bash
+sudo apt update
+sudo apt install ./xephyguard-server_<version>_amd64.deb
+sudo xephyguard-server setup --ccc-ip=192.168.10.2 --lab-subnet=192.168.10.0/24 --lab-name="Lab 1"
+sudo xephyguard-server doctor
+```
+
+* Program files live in `/opt/xephyguard`; state, DB, CA and logs live in `/var/lib/xephyguard`.
+* Runs 10 systemd units (`xephyguard-{nginx,php,mysql,reverb,queue,scheduler,analysis,proxy,discovery,screen}`
+  under system user `xephyguard`). Note: the Linux `.deb` has no LMS code runner (Docker setup A uses Piston).
+* First-run wizard: open `https://127.0.0.1/setup` on the CCC, or `https://<CCC-IP>/setup` from another PC
+  with the setup token printed by `setup`.
+* Uninstall: `sudo apt remove xephyguard-server` stops and removes the 10 units while keeping
+  `/var/lib/xephyguard`; `sudo apt purge xephyguard-server` deletes `/var/lib/xephyguard` and the
+  `xephyguard` user.
+
+### Option E2: Windows 10 / 11 `.exe` (not yet run end-to-end on Windows)
+
+Requirements: 64-bit Windows 10 or 11, administrator privileges, 4+ GB RAM, 20 GB free, ports
+`80, 443, 8443, 8080, 3306` (TCP) and `47474` (UDP) free, fixed IP.
+
+1. Run `XephyGuard-Server-Setup-<version>.exe` as Administrator and pick the lab IP/subnet and lab name.
+2. Setup unpacks into `C:\Program Files\XephyGuard Server` (read-only) and stores state in
+   `C:\ProgramData\XephyGuard Server` (locked down to `SYSTEM`, `Administrators` and per-service virtual
+   accounts `NT SERVICE\xephyguard-*`), configures Windows Firewall rules (group `XephyGuard Server`, lab
+   subnet only), trusts the lab CA in `LocalMachine\Root` on the CCC PC, and starts 11 WinSW services.
+3. Unlike the `.deb`, the Windows package also runs the 11th service `xephyguard-runner` (`127.0.0.1:2000`,
+   LPAC AppContainer sandbox + Job Object limits) with bundled MinGW-w64, Python and Temurin JDK for LMS
+   coding exams.
+4. Manage services and view logs from the **Start Menu** (`Start`, `Stop`, `XephyGuard Server Status` via
+   `xephyguard-server.ps1`).
+5. Uninstall from Windows Apps & Features: stops and removes all 11 services, deletes the `XephyGuard Server`
+   firewall group and removes the lab CA from `LocalMachine\Root`; prompts (default **No**) before deleting
+   `C:\ProgramData\XephyGuard Server`.
+
+### Backup, restore and migrating from Docker (Setup E)
+
+Run with `XG_ENV_DIR` and `LARAVEL_STORAGE_PATH` pointing at the data folder (`/var/lib/xephyguard` on
+Ubuntu with `/opt/xephyguard/server/artisan`; `C:\ProgramData\XephyGuard Server` on Windows with
+`C:\Program Files\XephyGuard Server\server\artisan`):
+
+```bash
+# Back up DB dump, CA, interception CA and .env into one 0600 zip archive
+php /opt/xephyguard/server/artisan xephyguard:backup /path/to/backup-dir --data-dir=... --program-dir=...
+
+# Restore into a new or existing (--force) native data folder, then refresh templates/ACLs/services
+php /opt/xephyguard/server/artisan xephyguard:restore /path/to/xephyguard-backup-....zip --data-dir=... --program-dir=...
+php /opt/xephyguard/server/artisan xephyguard:install --data-dir=... --program-dir=... --ccc-ip=... --lab-subnet=... --lab-name="..."
+php /opt/xephyguard/server/artisan xephyguard:doctor
+
+# Import a Docker `xephyguard-ccc backup` directory directly into Setup E
+php /opt/xephyguard/server/artisan xephyguard:import-docker /path/to/docker-backup-dir --data-dir=... --program-dir=...
+```
+
+> In `proxy_only` mode (Setup E), configure the lab router to block direct HTTP/HTTPS/DoT (ports 80, 443, 853)
+> and point lab PCs to the proxy on `<CCC-IP>:8080` (the agent also configures browser PAC hints and, in
+> strict/allowlist sessions, blocks direct outbound connections on the lab PC itself).
 
 ---
 

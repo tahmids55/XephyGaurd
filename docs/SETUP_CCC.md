@@ -1,7 +1,7 @@
 # Setting up the CCC (central computer)
 
-> Other options (Windows via WSL2, native Linux/Windows without Docker): see
-> [RUNNING_THE_SERVER.md](RUNNING_THE_SERVER.md).
+> Other options (Windows via WSL2, native Linux/Windows without Docker including Setup E `.deb`/`.exe` installers):
+> see [RUNNING_THE_SERVER.md](RUNNING_THE_SERVER.md).
 
 ## You need
 * A PC or small server with **Ubuntu Server 22.04 or 24.04 LTS**, 4+ cores, 8 GB RAM, 100 GB disk.
@@ -77,3 +77,7 @@ offline and 0600. On the same or a new Ubuntu host, with the repository at `/opt
    sudo docker compose restart && sudo xephyguard-ccc doctor
    ```
    The lab CA fingerprint `doctor` prints must be the one from before: enrolled PCs keep trusting the CCC.
+
+> **Moving from Docker to the native `.deb` / `.exe` installer (Setup E):** pass the five `xephyguard-ccc backup`
+> files directly to `php artisan xephyguard:import-docker <backup-dir> --data-dir=... --program-dir=...`, then run
+> `xephyguard:install` and `xephyguard:doctor`. See [RUNNING_THE_SERVER.md](RUNNING_THE_SERVER.md).

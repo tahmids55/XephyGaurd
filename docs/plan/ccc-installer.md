@@ -173,4 +173,7 @@ New Go dependency `golang.org/x/sys` (approved with #41). Linux keeps Piston.
       `XephyGuard Server` + lab CA from `LocalMachine\Root` and prompt (default No, link-checked) before deleting
       `$DATADIR`; `bash -n`, `linux-ccc/test.sh`, `windows-ccc/test.sh`, and `makensis` compile pass (live `.deb`/`.exe`
       uninstall not run).
-- [ ] 6.4 docs: RUNNING_THE_SERVER setup E, SETUP_CCC, README status.
+- [x] 6.4 docs: RUNNING_THE_SERVER setup E, SETUP_CCC, README status.
+      Done 2026-12-02: added Setup E (`.deb` + `.exe`, backup/restore/import-docker, uninstall) to
+      `docs/RUNNING_THE_SERVER.md`, added native import cross-reference under Restore in `docs/SETUP_CCC.md`, and
+      updated `README.md` repository table (`runner/`, `installers/`) and status table.

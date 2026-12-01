@@ -25,8 +25,9 @@ reports and research data. Specification: [`XephyGUARD_PROJECT_SPEC.md`](XephyGU
 | `server/` | Laravel 13 CCC: agent API, dashboard, Reverb channels, scheduler, reports |
 | `proxy/` | mitmproxy addon, DNS/nftables policy generator (`xg_netpolicy`), nftables + Unbound templates |
 | `analysis/` | Python scoring service (v1 explainable rules, v2 Isolation Forest) |
-| `ccc-deploy/` | Docker Compose stack, `install.sh`, `xephyguard-ccc` admin CLI (doctor, backup, update) |
-| `installers/` | `.deb` scripts and systemd units, Windows NSIS installer, Ansible role, GPO notes, browser policies |
+| `runner/` | Go native Windows code runner (`xephyguard-runner`, LPAC AppContainer + Job Object sandbox for LMS exams) |
+| `ccc-deploy/` | Docker Compose stack, native systemd/WinSW/nginx/MySQL templates, `install.sh`, `xephyguard-ccc` admin CLI |
+| `installers/` | agent + native CCC `.deb` and Windows NSIS `.exe` installers, Ansible role, GPO notes, browser policies |
 | `eval/` | red-team scenarios + harness, load simulator, metrics/paper tables, live checks |
 | `data/` | seed signatures (YAML) and blocklists — never hard-coded in the agent |
 | `docs/` | setup guides, protocol, threat model, ethics/consent, lab-assistant guide, decisions |
@@ -37,7 +38,7 @@ reports and research data. Specification: [`XephyGUARD_PROJECT_SPEC.md`](XephyGU
 
 1. **CCC:** `sudo ./ccc-deploy/install.sh` on Ubuntu Server with two NICs → open `https://<ccc>/` →
    setup wizard → `sudo xephyguard-ccc doctor`. ([guide](docs/SETUP_CCC.md))
-   Running the server on a **Windows** PC, or natively without Docker: [RUNNING_THE_SERVER.md](docs/RUNNING_THE_SERVER.md).
+   Running natively without Docker (`.deb` / `.exe` Setup E, or Windows via WSL2): [RUNNING_THE_SERVER.md](docs/RUNNING_THE_SERVER.md).
 2. **Lab PCs:** dashboard → *Add a PC* → run the one-liner (Linux) or the installer (Windows) → click
    **Approve**. ([Linux](docs/SETUP_LINUX_PC.md), [Windows](docs/SETUP_WINDOWS_PC.md))
 3. **Sessions:** start one from the live view or let the timetable do it.
@@ -48,7 +49,8 @@ reports and research data. Specification: [`XephyGUARD_PROJECT_SPEC.md`](XephyGU
 |---|---|
 | Agent core + Linux adapters | implemented; 24 unit-test cases; live end-to-end tested against the CCC (native and containerized) |
 | Windows adapters, service, helper, installer | implemented; compile-checked only — **run [the checklist](docs/WINDOWS_TEST_CHECKLIST.md) on real Windows** |
-| CCC server + dashboard | implemented; 21 feature tests |
+| CCC server + dashboard | implemented; 496 PHPUnit tests pass on SQLite (incl. LMS exams, setup, backup/restore); MySQL live backup/restore not run |
+| Native CCC installers (`.deb` / `.exe`, Setup E) | Ubuntu `.deb` built and VM-tested (install, `doctor`, agent enrollment, `proxy_only` AI blocking); Windows `.exe` NSIS compiles and `runner/` passed unit + Windows LPAC tests (14/14 non-admin live check on Win 11), full `.exe` install/uninstall and Session 0 `NT SERVICE\xephyguard-runner` not yet run on Windows 10/11 |
 | Network layers (DNS, nftables, proxy) | implemented; 15 tests incl. mitmproxy addon; configs validated in containers |
 | Analysis + research export | implemented; 7 tests on the real schema; verified against MySQL 8.4 |
 | Docker stack | all 5 images build; app (nginx + php-fpm + MySQL 8.4 + Reverb + worker), analysis, DNS/nftables and proxy containers smoke-tested on an isolated Docker network |
