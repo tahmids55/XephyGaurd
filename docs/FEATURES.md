@@ -43,6 +43,7 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 18. [Background jobs](#18-background-jobs) — F107–F111
 19. [Packaging and deployment tools](#19-packaging-and-deployment-tools) — F112–F118, F124
 20. [Evaluation tools](#20-evaluation-tools) — F119–F122
+21. [LMS exams](#21-lms-exams) — F128–F134
 - [Environment variables](#environment-variables)
 - [Config options](#config-options)
 - [Third-party integrations](#third-party-integrations)
@@ -1050,6 +1051,8 @@ No login needed for any of these.
 ### F98. Student notice
 - **Trigger:** `GET /notice` (+ `.html`).
 - **Code:** `PublicController::notice`, `resources/views/public/notice.blade.php`.
+- **Exams section:** the LMS student notice (what the exam editor records, with this lab's retention days;
+  `App\Lms\LmsNotice`, also on `/lms/login`, F128); the "never collected" list names the exam editor exception.
 - **Status:** partly working (see F33).
 - **Test:** 1. Open `/notice` logged out.
 
@@ -1163,7 +1166,8 @@ Defined in `server/routes/console.php`.
 ### F109. Retention purge — daily 03:15
 - **What:** deletes raw events, key stats, paste events, net events, commands (incl. message text) and
   evidence images older than `retention_days_raw`, and alerts, scores, screen-view audits,
-  student–PC assignments and reports older than `retention_days_reports`. The tables and their class
+  student–PC assignments and reports older than `retention_days_reports`. LMS: exam editor records
+  (`lms_attempt_events`) and runs raw; attempts and answers by report. The tables and their class
   are listed in one place; a test fails if a new table is in neither list (S-37).
 - **Code:** `S/Jobs/PurgeRetention.php`, `S/Services/RetentionRegistry.php`.
 - **Status:** working (`…retention_purges_expired_evidence`).
@@ -1478,6 +1482,125 @@ Defined in `server/routes/console.php`.
 
 ---
 
+## 21. LMS exams
+
+Exams in the browser on the CCC (`server/app/Lms`, namespace `App\Lms`, plan `docs/plan/LMS_PLAN.md`, DECISIONS #39).
+What the exam editor records, who sees it and for how long: `docs/ETHICS.md` "LMS exams". Teacher = `assistant` and
+up (route group `role:assistant,instructor`); staff reach it from **Session → Exams** and the rail. Students use
+`/lms/login`. Tables `lms_exams`, `lms_questions`, `lms_options`, `lms_test_cases`, `lms_attempts`, `lms_answers`,
+`lms_attempt_events`, `lms_runs`. Common status: the 81 `Lms*` tests pass (SQLite, Piston faked); never run on
+MySQL, against a real Piston container or in a real lab exam.
+
+### F128. Student exam sign-in ⚠PRIV
+- **What:** `/lms/login`: open exam + roster `student_number` + the exam's PIN (stored as a hash). Failures throttled
+  5 per 5 min per exam and PC address (not per number, the PIN is shared); unknown number and wrong PIN answer alike.
+  Draft, closed and not-yet-started exams refused. One attempt per student and exam: the first entry sets
+  `deadline_at` (server time, entry + duration) and the PC (`pcs.ip` = request address); a later entry re-enters the
+  same attempt. Every entry audited (`lms.login` with student and PC). Separate `student` guard: never grants a staff
+  route; `lms.student` middleware ties the session to that one attempt (a URL naming another attempt: 403). The page
+  shows the LMS student notice (ETHICS "LMS exams").
+- **Code:** `Lms/Http/Controllers/StudentAuthController.php`, `Lms/Http/Middleware/EnsureStudentAttempt.php`,
+  `Attempt::enter`, `resources/views/lms/login.blade.php`, `App\Lms\LmsNotice`.
+- **Status:** working in tests (`LmsStudentLoginTest`, 10).
+- **Test:** 1. Open an exam with a PIN. 2. On a lab PC sign in with a roster number: the exam opens; a wrong PIN five
+  times locks that PC out for 5 min.
+
+### F129. Exam builder
+- **What:** `/lms/exams`: create an exam (type `mcq` or `code`, fixed while it has no questions), title, optional lab
+  session, start time, duration, PIN, paste policy (`allow_log` / `block_log`), shuffle, negative mark, language
+  choice and allowed languages; questions (body, points, language, starter code), MCQ options (exactly one correct,
+  2+ to open), code test cases (stdin, expected stdout, points, hidden). One **Save all** for the page. Questions are
+  editable only in a draft nobody has entered; shuffle and negative mark freeze at the first entry; an exam with
+  attempts cannot be deleted (close it). Every change audited (`lms.exam|question|option|test_case.create|update|delete`;
+  the PIN never logged).
+- **Code:** `ExamController`, `QuestionController`, `OptionController`, `TestCaseController`,
+  `resources/views/lms/manage/{index,show,_settings,_question}.blade.php`, `public/js/lms-builder.js`.
+- **Status:** working in tests (`LmsExamBuilderTest` 6, `LmsQuestionWithChildrenTest` 4, `LmsExamTypeTest` 6); page
+  rendered in headless Chrome, Save all not used by hand.
+- **Test:** 1. Create an MCQ exam with two questions. 2. Open it. 3. Editing a question after a student entered is
+  refused.
+
+### F130. MCQ paper and auto-submit
+- **What:** `/lms/exam`: questions in a per-student order (seed = attempt id, stable on reload), autosave per answer
+  (`POST /lms/attempts/{a}/answers`), countdown from the server deadline, auto-submit at the deadline. Answers refused
+  from `deadline_at` on or once submitted (409), while locked (423). Auto-grade: points of correct answers minus the
+  negative mark per wrong one, total never below 0. The scheduler submits overdue attempts every minute
+  (`xg-lms-autosubmit` in `routes/console.php`).
+- **Code:** `StudentExamController`, `Services/ExamPaper.php`, `Services/AttemptSubmitter.php`, `public/js/lms-exam.js`,
+  `resources/views/lms/exam.blade.php`.
+- **Status:** working in tests (`LmsMcqExamTest`, 12).
+- **Test:** 1. Sign in, answer, reload: the answers and order stay. 2. Let the time run out: the paper is submitted
+  and graded.
+
+### F131. Code editor with edit record and paste capture ⚠PRIV
+- **What:** code exams open a full-window IDE: one tab per question, Monaco editor (bundled by Vite, no CDN; no
+  suggestions, context menu or F1 palette), language picker when allowed (`POST /lms/attempts/{a}/language`), stdin
+  and output panes. Every change is recorded as ops `{at, del, ins, kind}`; the visible editor emits one tick per
+  second, sent every 5 s (1 s in the last 30 s) to `POST /lms/attempts/{a}/events` (format: PROTOCOL.md "LMS exam
+  editor"). Pastes and drops are recorded with their **full text**; `block_log` refuses the paste and still records
+  it. The server replays the ops onto its copy of the code, checks the hash chain, and stores flags (`seq_gap`,
+  `hash_mismatch`, `bad_op`, `doc_mismatch`, `bulk_insert` > 15 non-blank chars without a paste record,
+  `paste_not_blocked`) for staff only; the browser is never told. A reload continues from the server's code.
+  Recording only inside the exam editor (ETHICS "LMS exams").
+- **Code:** `resources/js/lms/editor.js` (+ `sha256.js`), `resources/views/lms/_ide.blade.php`,
+  `EditorEventController`, `Services/EditorReplay.php`.
+- **Status:** working in tests (`LmsEditorEventsTest`, 11); IDE page rendered in headless Chrome; the Monaco editor not
+  yet used by hand in a real browser.
+- **Test:** 1. In a code exam type, paste 20 characters, wait 5 s. 2. The review page (F134) shows the paste with its
+  text; typing the same text by hand shows no flag.
+
+### F132. Code runner (Piston) ⚠SEC
+- **What:** `POST /lms/attempts/{a}/run` (Run / Ctrl+Enter) runs the student's code with their stdin **on the CCC**,
+  never on the lab PC, in the `piston` Docker service on `127.0.0.1:2000` (jobs without network, `PISTON_*` limits).
+  Per run: CPU 3 s, wall 5 s, 256 MB, 64 processes, 64 KB per output stream (compile 10 s / 512 MB). Own attempt and
+  a code question of its exam only; refused while locked (423), after submit or deadline (409), more than once per
+  3 s (429 + `Retry-After`); 8 runs at once (cache-lock slots), a ninth waits up to `XG_PISTON_WAIT` s, then 503.
+  Every run that reached the runner is stored in `lms_runs` (`kind=student`, code SHA-256, stdin, output, status).
+  Languages C, C++ (gcc 10.2.0), Python 3.12.0, Java 15.0.2, installed by `ccc-deploy/bin/xg-piston-packages.sh`;
+  `xephyguard-ccc doctor` checks them. Docker install only: the native install (F124) has no runner.
+- **Code:** `CodeRunController`, `Services/PistonClient.php`, `Services/RunnerSlots.php`, `piston` in
+  `ccc-deploy/docker-compose*.yml`, `config/xephyguard.php` `piston_*`.
+- **Status:** working in tests against a faked Piston API (`LmsCodeRunTest`, 10); not run against a real Piston
+  container.
+- **Test:** 1. `sudo bash ccc-deploy/bin/xg-piston-packages.sh`. 2. In a code exam run `print(input())` with input
+  `hi`: output `hi`. 3. Run `while True: pass`: a time-limit status after about 3 s.
+
+### F133. Teacher live control
+- **What:** `/lms/exams/{exam}/live` (+ `live.json`, polled every 5 s): every student who entered, with PC, state,
+  time left, last activity, paste count and flags by kind. Lock / unlock, extend time (1–240 min) and force submit,
+  for one student (`attempt_id`) or everyone still writing; submitted attempts are never touched; each change audited
+  per attempt (`lms.attempt.lock|unlock|extend`, `lms.submit` by=teacher). While locked the server refuses answers,
+  events, runs, language changes and the student's own submit (423); a lock does not stop the clock. Changes pushed as
+  `attempt.changed` on `private-lms.attempt.{id}` (student, signed at `POST /lms/broadcasting/auth`) and
+  `private-lms.exam.{id}` (staff); the student page also polls `GET /lms/attempts/{a}/state`. A failed push never
+  fails the action.
+- **Code:** `LiveController`, `Services/AttemptControl.php`, `Events/AttemptChanged.php`, `StudentBroadcastController`,
+  `routes/channels.php`, `public/js/lms-live.js`, `resources/views/lms/manage/live.blade.php`, `lms/_lock.blade.php`.
+- **Status:** working in tests (`LmsLiveControlTest`, 9); not run with Reverb in a browser.
+- **Test:** 1. Two students in an exam. 2. Lock one: their page shows the lock within 5 s and a run is refused.
+  3. Extend everyone by 5 min: both timers move.
+
+### F134. Grading, results, review and CSV
+- **What:** code exams are graded by the `GradeAttempt` job on submit and on **Grade again**: every test case
+  (hidden too) runs the submitted code through Piston (`lms_runs.kind=grade`); a case passes when the run ends `ok`
+  and the output matches after CRLF→LF, trailing spaces/tabs per line and trailing blank lines are ignored
+  (`OutputMatch`); a question scores the sum of its passing cases' points. The job is unique per attempt, works in
+  50 s slices that resume, retries a down runner for 30 min, then sets `lms_attempts.grade_error`; a failed dispatch
+  never fails the submit. Pages: `/lms/exams/{exam}/results` (automatic, teacher and final score, grading state),
+  `results.csv` (fixed columns + `q1..qN` + pastes, flags, comment; cells starting with `= + - @` get a leading `'`),
+  `/lms/exams/{exam}/review/{attempt}` (answers, test-case results, final code with lines traced from pastes, replay
+  slider over the recorded edits, paste list with text, runs, flags, and the student's XephyGuard alerts of the same
+  PC in the exam's lab session, else between start and submit). Teacher score + comment (`POST …/score`) wins over the
+  automatic one; clearing it restores it. Integrity flags never change a score. Audited: `lms.review.view` (every
+  view), `lms.score.override` (without the comment text), `lms.export_csv`, `lms.grade.again`.
+- **Code:** `ResultsController`, `Jobs/GradeAttempt.php`, `Services/{CodeGrader,OutputMatch,AttemptReview}.php`,
+  `public/js/lms-review.js`, `resources/views/lms/manage/{results,review}.blade.php`.
+- **Status:** working in tests (`LmsGradingTest`, 13); pages not yet opened in a browser.
+- **Test:** 1. Submit a code exam with one passing and one failing test case. 2. Results shows the points of the
+  passing case. 3. Override with 5 and a comment: the CSV has 5 as the final score.
+
+---
+
 ## Environment variables
 
 ### Server (`server/.env`, Docker `ccc-deploy/.env`)
@@ -1509,6 +1632,9 @@ Defined in `server/routes/console.php`.
 | `XG_ANALYSIS_TOKEN` | — | CCC → analysis `/score` only; ≥ 16 chars, must differ from `XG_INTERNAL_TOKEN` |
 | `XG_INTERNAL_URL` | http://app | where the proxy posts net events |
 | `XG_DEPLOY`, `XG_VERSION`, `XG_SCORING_V` | — | deploy mode, image tag, scoring version |
+| `XG_PISTON_URL` | http://127.0.0.1:2000 | LMS code runner (F132); loopback only |
+| `XG_PISTON_WAIT` | 20 | seconds a run waits for a free runner slot before "runner busy" |
+| `XG_PISTON_IMAGE` (compose only) | ghcr.io/engineer-man/piston:latest | Piston image; pin a digest for a fixed lab build |
 | `SCREEN_GATEWAY_URL`, `SCREEN_GATEWAY_PORT` (8082), `SCREEN_GATEWAY_PATH` (/screen-gw) | | where browsers and agents reach the gateway |
 | `SCREEN_GATEWAY_SECRET` | — | JWT signing secret (shared with the gateway) |
 | `SCREEN_GATEWAY_AGENT_SECRET` | — | shared token for screen agents |
@@ -1594,9 +1720,12 @@ pseudonymisation flag.
 | Chromium/Edge/Firefox enterprise policies | installers, agent | CA trust, PAC, AI Overview suppression |
 | Google Search (`udm=14`) | proxy, agent | AI Overview suppression (external site behaviour) |
 | Docker / Docker Compose, NSIS, CPack, Ansible, GPO, GitHub Actions | deploy, CI | packaging and rollout |
+| Piston (engineer-man, Docker image; isolate sandbox) | ccc-deploy, server | LMS code runner on the CCC (F132) |
+| Monaco editor (bundled by Vite) | server | LMS exam code editor (F131) |
 
-**No outbound integrations**: no email, SMS, Slack or cloud APIs are called. The only outbound HTTP
-call from the CCC is to its own analysis service (`AnalysisClient`).
+**No outbound integrations**: no email, SMS, Slack or cloud APIs are called. The CCC's only outbound HTTP
+calls go to its own services on the same host: the analysis service (`AnalysisClient`) and the LMS code
+runner (`PistonClient`, 127.0.0.1:2000).
 
 ---
 
@@ -1635,4 +1764,8 @@ From `server/database/migrations/`.
 | `users` | staff accounts and roles |
 | `audit_log` | staff actions (append-only) |
 | `settings` | key/value settings (JSON) |
+| `lms_exams`, `lms_questions`, `lms_options`, `lms_test_cases` | LMS exam content (F129; not purged) |
+| `lms_attempts`, `lms_answers` | one attempt per student and exam, answers, final code, scores, comment (report retention) |
+| `lms_attempt_events` | exam editor ticks, pastes with text, replay flags (raw retention, F131) |
+| `lms_runs` | student and grading runs: stdin, output, status (raw retention, F132, F134) |
 | `password_reset_tokens`, `sessions`, `cache`, `cache_locks`, `jobs`, `job_batches`, `failed_jobs` | Laravel framework tables |

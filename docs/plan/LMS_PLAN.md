@@ -5,7 +5,7 @@ Target: one day. Every phase ends with passing tests (`php artisan test`) and on
 ## Fixed decisions
 - Lives in `server/` (Laravel 13, Blade + Alpine + Tailwind, Reverb). Namespace `App\Lms`, routes under `/lms`.
 - DB: MySQL 8.4 (prod) and SQLite (dev/tests), so use `json` columns, not Postgres `jsonb`.
-- Editor: **CodeMirror 6**, bundled with Vite (lab PCs are network-locked, no CDN).
+- Editor: **CodeMirror 6**, bundled with Vite (lab PCs are network-locked, no CDN). Now **Monaco** (P4 follow-up, DECISIONS #39).
 - Code runs **on the CCC server**, never on the student PC, inside a **Piston** container
   (`127.0.0.1:2000`, not reachable from lab PCs). Docker Compose install only; the native install (F124) is out of scope for now.
 - Students log in with roster `student_number` + a per-exam PIN. No staff account.
@@ -90,6 +90,12 @@ submit. Paste trace: pasted lines of 4+ non-space chars looked up among the fina
 `ETHICS.md`: separate LMS section (exam editor records every edit and pasted text, only inside the
 exam editor, staff-only access, retention). Student notice text. `FEATURES.md` entries (F125+),
 `PROTOCOL.md` LMS event format, `THREAT_MODEL.md` (sandbox escape, client tampering).
+**Done:** ETHICS "LMS exams" (table of what the exam editor keeps, what it does not, access, decisions, retention,
+research, student notice text); FEATURES section 21 (F128 sign-in, F129 builder, F130 MCQ paper, F131 editor record,
+F132 runner, F133 live control, F134 grading/review/CSV) plus env vars, integrations, tables, retention; PROTOCOL
+"LMS exam editor" (events format, flags, other student endpoints, `attempt.changed`); THREAT_MODEL #48-#52 (runner
+escape, runner exhaustion, client tampering, sign-in as someone else, exam data leaks) and a privacy bullet;
+DECISIONS #39. The notice is shown on `/lms/login` and `/notice` (`App\Lms\LmsNotice`, separate server commit).
 
 ## Out of scope today
 Question bank import, cross-student plagiarism comparison, native-install sandbox (`isolate`).

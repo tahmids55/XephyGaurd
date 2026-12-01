@@ -34,6 +34,9 @@ immediately.
 The CCC enforces the same rules again on arrival: it stores only the fields listed per event type in
 docs/PROTOCOL.md and drops window titles the PC's title setting does not allow, so a modified agent
 cannot widen what is kept.
+**One exception, by design:** the CCC's own exam editor (LMS, see "LMS exams" below) records what a student
+writes and pastes **inside that editor** during an exam they signed in to. That is the exam answer being handed
+in, not monitoring of the PC; the agent's rules above are unchanged.
 
 Monitor layout (screen Step 35): the number of monitors and each one's position and size in pixels (a few numbers), sent to the viewer during a staff-requested live view so it can offer a monitor picker; no names, no content, not stored.
 
@@ -59,12 +62,67 @@ window in memory on the PC; they are not sent anywhere for this purpose and are 
 Window names and titles are sent to the CCC only under the existing "Name of the focused application" and
 "Window titles" settings above.
 
+## LMS exams (the CCC's exam editor)
+The CCC also runs exams in the browser (`/lms`, FEATURES F128–F134): multiple-choice papers and code questions
+answered in a code editor, with the code run on the CCC. A student signs in with their roster student number and
+the exam's PIN. Unlike the agent, the exam editor keeps **what the student writes and pastes**, because that is the
+answer being marked and the teacher must be able to check that it is the student's own work. It records **only
+inside the exam editor**, only between sign-in and submit, and only for the exam the student signed in to.
+
+| Data (only for an exam the student signed in to) | Kept for |
+|---|---|
+| Sign-in: student number (matched to the roster), exam, the PC (found by its lab address), time; every sign-in also goes to the audit log | report period (attempt) |
+| Chosen MCQ options and, where allowed, the chosen programming language | report period |
+| Code editor, once per second while it is open: every change (position, length deleted, text inserted, and its kind: typed, deleted, pasted, dropped, line move, undo, redo), the number of key presses and of Backspace/Delete presses (not which keys), idle time, whether the editor had the focus, cursor position, code length and a SHA-256 of the code | raw period |
+| Paste or drag-and-drop **into the exam editor**: the **full text** (up to 64 KB), its size and line count, where it went, and whether it equals the student's last copy from an exam editor (`internal`) or came from elsewhere (`external`). With the exam's "block paste" setting the paste is refused, but **its text is still recorded** | raw period |
+| The code as it stands (autosaved) and as submitted | report period |
+| Runs: SHA-256 of the code, the input the student typed into the run box, output, exit code, time; grading runs of the submitted code on the teacher's test cases | raw period |
+| Integrity flags from the server's replay of the edits (missing or out-of-order seconds, code that does not match the recorded edits, more than 15 characters inserted without a paste, a paste under "block paste") | raw period (with the edits) |
+| Automatic score, teacher's score and comment | report period |
+
+**Not recorded by the exam editor:** anything outside it (other windows, browser tabs or programs), the clipboard
+unless its content is pasted or dropped into the editor, the exam PIN (only its hash is stored, per exam), and
+nothing at all before sign-in or after submit. Text copied **from** the exam editor is kept only in the page's
+memory, to tell an internal paste from an external one, and is never sent.
+
+**Who sees it:** staff with the assistant role and up (assistant, instructor, admin), the same people who build
+exams; it is not limited to the exam's author. Opening a student's review page is audited (`lms.review.view`), as
+are score overrides (without the comment text) and CSV exports. Students see their own code, runs, answers and time;
+they do not see the integrity flags, so a modified page cannot learn how to avoid them.
+
+**Decisions:** the automatic score comes only from the answers (correct MCQ options, passed test cases). The
+integrity flags and the paste record never change a score: they are shown to the teacher for review, and the
+teacher can override the score with a comment. Students should be told what a flag was before any action is
+taken. The roster exemption (F56) does not yet hide exam-editor flags; the teacher sees the exemption on the
+roster only.
+
+**Retention:** edits, pastes, flags and runs follow the raw-data period (default 140 days); attempts, answers
+(including the submitted code), scores and comments follow the report period (default 5 years). The daily
+retention purge removes them (`RetentionRegistry`). An exam that a student has entered cannot be deleted.
+
+**Research:** exam-editor data is not part of the research export.
+
+**Student notice (exam sign-in page and `/notice`)**, generated with the lab's retention periods so it cannot
+drift from them (`App\Lms\LmsNotice`):
+
+> When you sign in to an exam, the exam server records your student number, the PC you use and the time. In a
+> code question, the exam editor sends every change you make to the server, second by second: what you type,
+> delete, undo or move, how long you pause, and whether the editor is in front. Anything you paste or drag into
+> the editor is recorded with its full text, also when the exam blocks pasting. Every run is recorded with its
+> input and output. Only the exam editor is recorded: not other windows, tabs or programs, and not your
+> clipboard unless you paste into the editor. Your teachers can replay your work and see your pastes to check
+> that it is your own; every look is logged. These checks never change your mark by themselves: a person reviews
+> them first. The edit and paste record is deleted after *N* days; your answers and marks are kept for *M* days
+> for appeals.
+
 ## Transparency
 * An always-visible indicator on every PC ("Monitored by XephyGuard · mode: Test").
 * A login banner on Windows and Linux.
 * A public page on the CCC (`http://<ccc>/notice`) explaining the table above.
 * The notice text (indicator and `/notice`) is the lab's own text plus sentences generated from the screen features
   that are really on (live view, screenshot evidence), so a custom text cannot leave them out.
+* The exam sign-in page (`/lms/login`) shows the LMS student notice above before the student enters an exam, and
+  `/notice` repeats it in its own section.
 * Students may ask to see the data recorded about them.
 
 ## Decisions
@@ -79,6 +137,8 @@ or research pseudonyms.
 ## Retention and access
 * Raw events, commands (including message text sent to students) and evidence images: deleted after the configured period (default 140 days ≈ one semester).
 * Reports, scores, alerts, screen-view audits and student–PC assignments: kept for the configured period (default 5 years) for academic-integrity appeals.
+* LMS exams: edit and paste records, integrity flags and runs follow the raw period; attempts, answers, scores and
+  comments the report period (see "LMS exams").
 * Access by role (admin / instructor / assistant); every action is recorded in an append-only audit log.
 
 ## Research use
