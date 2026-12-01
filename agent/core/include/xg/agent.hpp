@@ -246,9 +246,10 @@ private:
     bool reevaluate_ = false;
 };
 
-/// `xephyguard-agent enroll`: obtains the CA, generates a key + CSR and registers as Pending.
+/// `xephyguard-agent enroll`: obtains the CA, generates a key + CSR and registers as Pending (or Approved with token).
 struct EnrollOptions {
     std::string key;
+    std::string token;
     std::string ccc_host;
     std::string ca_fingerprint;
     bool wait = true;
@@ -257,6 +258,11 @@ struct EnrollOptions {
 };
 /// Resolves the enrollment key from `--key` or the `XG_ENROLL_KEY` environment variable (BUG-23).
 std::string resolve_enroll_key(const std::string& cli_key);
+/// Resolves the one-time enrollment token from `--token` or `XG_ENROLL_TOKEN` env var (BUG-37).
+std::string resolve_enroll_token(const std::string& cli_token);
+/// Builds the JSON payload for `POST /api/agent/enroll` (exposed for unit tests).
+json build_enroll_request_body(const EnrollOptions& opts, ISystemInfo& sys, const std::string& machine_uid,
+                               const std::string& csr_pem);
 
 int enroll(Config& cfg, const std::string& config_path, const EnrollOptions& opts, ISystemInfo& sys,
            ITrustStore* trust = nullptr);

@@ -48,13 +48,13 @@ void apply_discovery(Config& cfg, const net::DiscoveryResult& d) {
     cfg.api_port = d.api_port;
 }
 
-std::string resolve_enroll_key(const std::string& cli_key) {
-    if (!cli_key.empty()) return cli_key;
+namespace {
+std::string read_env_secret(const char* name) {
 #ifdef _WIN32
-    DWORD len = GetEnvironmentVariableA("XG_ENROLL_KEY", nullptr, 0);
+    DWORD len = GetEnvironmentVariableA(name, nullptr, 0);
     if (len > 1 && len <= 4096) {
         std::string val(len - 1, '\0');
-        DWORD got = GetEnvironmentVariableA("XG_ENROLL_KEY", val.data(), len);
+        DWORD got = GetEnvironmentVariableA(name, val.data(), len);
         if (got > 0 && got < len) {
             val.resize(got);
             return val;
@@ -62,15 +62,40 @@ std::string resolve_enroll_key(const std::string& cli_key) {
     }
     return {};
 #else
-    const char* v = std::getenv("XG_ENROLL_KEY");
+    const char* v = std::getenv(name);
     return (v && *v) ? std::string(v) : std::string{};
 #endif
+}
+}  // namespace
+
+std::string resolve_enroll_key(const std::string& cli_key) {
+    return !cli_key.empty() ? cli_key : read_env_secret("XG_ENROLL_KEY");
+}
+
+std::string resolve_enroll_token(const std::string& cli_token) {
+    return !cli_token.empty() ? cli_token : read_env_secret("XG_ENROLL_TOKEN");
+}
+
+json build_enroll_request_body(const EnrollOptions& o, ISystemInfo& sys, const std::string& machine_uid,
+                               const std::string& csr_pem) {
+    json body{{"hostname", sys.hostname()},
+              {"os", sys.os_name()},
+              {"os_version", sys.os_version()},
+              {"macs", sys.mac_addresses()},
+              {"machine_uid", machine_uid},
+              {"agent_version", XG_VERSION},
+              {"csr_pem", csr_pem}};
+    // Only send enroll_token when non-empty (server checks `($data['enroll_token'] ?? null) !== null`).
+    if (!o.token.empty()) body["enroll_token"] = o.token;
+    if (!o.key.empty()) body["enroll_key"] = o.key;
+    return body;
 }
 
 int enroll(Config& cfg, const std::string& config_path, const EnrollOptions& o, ISystemInfo& sys,
            ITrustStore* trust) {
-    if (o.key.empty()) {
-        std::cerr << "enroll: --key or XG_ENROLL_KEY is required (shown on the CCC 'Add a PC' page)\n";
+    if (o.key.empty() && o.token.empty()) {
+        std::cerr << "enroll: --key (or XG_ENROLL_KEY) or --token (or XG_ENROLL_TOKEN) is required "
+                     "(shown on the CCC 'Add a PC' page)\n";
         return 2;
     }
     // 1. Locate the CCC.
@@ -140,14 +165,7 @@ int enroll(Config& cfg, const std::string& config_path, const EnrollOptions& o, 
     tls.ca_file = cfg.ca_file;
     tls.expected_host = cfg.ccc_host;
     net::HttpsClient api(cfg.ccc_host, cfg.api_port, tls);
-    json body{{"enroll_key", o.key},
-              {"hostname", sys.hostname()},
-              {"os", sys.os_name()},
-              {"os_version", sys.os_version()},
-              {"macs", sys.mac_addresses()},
-              {"machine_uid", load_or_create_machine_uid(cfg.data_dir)},
-              {"agent_version", XG_VERSION},
-              {"csr_pem", *csr}};
+    const json body = build_enroll_request_body(o, sys, load_or_create_machine_uid(cfg.data_dir), *csr);
     auto r = api.request("POST", protocol::kEnrollPath, body.dump());
     if (!r.ok()) {
         std::cerr << "enroll: CCC refused the request (" << r.status << " " << r.error << "): " << r.body << "\n";

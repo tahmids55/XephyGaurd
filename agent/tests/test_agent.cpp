@@ -1178,3 +1178,39 @@ TEST_CASE("resolve_enroll_key prefers --key and falls back to XG_ENROLL_KEY env 
     CHECK(resolve_enroll_key("cli-wins") == "cli-wins");
     set_env(nullptr);
 }
+
+TEST_CASE("enroll supports --token / XG_ENROLL_TOKEN and builds enroll_token payload cleanly (BUG-37)") {
+    auto set_env = [](const char* val) {
+#ifdef _WIN32
+        SetEnvironmentVariableA("XG_ENROLL_TOKEN", val);
+#else
+        if (val) ::setenv("XG_ENROLL_TOKEN", val, 1);
+        else ::unsetenv("XG_ENROLL_TOKEN");
+#endif
+    };
+    set_env(nullptr);
+    CHECK(resolve_enroll_token("").empty());
+    CHECK(resolve_enroll_token("cli-tok") == "cli-tok");
+    set_env("env-tok-123");
+    CHECK(resolve_enroll_token("") == "env-tok-123");
+    CHECK(resolve_enroll_token("cli-wins") == "cli-wins");
+    set_env(nullptr);
+
+    test::FakeSystem sys;
+    EnrollOptions tok_only;
+    tok_only.token = "one-time-token-abc";
+    const json tb = build_enroll_request_body(tok_only, sys, "0123456789abcdef0123456789abcdef", "-----BEGIN CERTIFICATE REQUEST-----");
+    CHECK(tb.value("enroll_token", "") == "one-time-token-abc");
+    CHECK_FALSE(tb.contains("enroll_key"));
+
+    EnrollOptions key_only;
+    key_only.key = "lab-key-xyz";
+    const json kb = build_enroll_request_body(key_only, sys, "0123456789abcdef0123456789abcdef", "-----BEGIN CERTIFICATE REQUEST-----");
+    CHECK(kb.value("enroll_key", "") == "lab-key-xyz");
+    CHECK_FALSE(kb.contains("enroll_token"));
+
+    // Both empty fails with exit code 2.
+    Config cfg = Config::defaults();
+    EnrollOptions empty_opts;
+    CHECK(enroll(cfg, "", empty_opts, sys) == 2);
+}

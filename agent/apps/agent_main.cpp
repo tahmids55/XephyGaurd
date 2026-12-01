@@ -18,8 +18,9 @@ void usage() {
     std::cout << "XephyGuard agent " << XG_VERSION << "\n\n"
               << "Usage:\n"
               << "  xephyguard-agent run      [--config PATH] [--foreground]   run the service (default)\n"
-              << "  xephyguard-agent enroll   [--key KEY | env XG_ENROLL_KEY] [--ccc HOST] [--ca-fingerprint SHA256]\n"
-              << "                            [--no-wait] [--timeout SECONDS] [--trust-on-first-use]\n"
+              << "  xephyguard-agent enroll   [--key KEY | --token TOKEN | env XG_ENROLL_KEY / XG_ENROLL_TOKEN]\n"
+              << "                            [--ccc HOST] [--ca-fingerprint SHA256] [--no-wait]\n"
+              << "                            [--timeout SECONDS] [--trust-on-first-use]\n"
               << "  xephyguard-agent status   [--config PATH]                 show enrollment and queue state\n"
               << "  xephyguard-agent scan     [--config PATH]                 one-shot local scan, print findings\n"
               << "  xephyguard-agent version\n";
@@ -80,6 +81,7 @@ int main(int argc, char** argv) {
         log::init("", log::Level::warn, true);
         EnrollOptions o;
         o.key = resolve_enroll_key(arg_value(args, "--key"));
+        o.token = resolve_enroll_token(arg_value(args, "--token"));
         o.ccc_host = arg_value(args, "--ccc");
         o.ca_fingerprint = arg_value(args, "--ca-fingerprint");
         o.wait = !arg_flag(args, "--no-wait");
