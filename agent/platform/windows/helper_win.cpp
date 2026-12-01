@@ -12,6 +12,7 @@
 #include <thread>
 
 #include "xg/paste.hpp"
+#include "xg/spsc_ring.hpp"
 #include "xg/util.hpp"
 
 namespace xg::win {
@@ -77,6 +78,7 @@ protected:
             wc.lpszClassName = cls_;
             RegisterClassW(&wc);
             hwnd_ = CreateWindowExW(0, cls_, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
+            if (!hwnd_) return;
             SetWindowLongPtrW(hwnd_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
             on_thread_start();
             MSG m;
@@ -92,8 +94,9 @@ protected:
     void stop_thread() {
         if (!running_) return;
         running_ = false;
-        PostThreadMessageW(thread_id_, WM_QUIT, 0, 0);
+        if (const DWORD tid = thread_id_.load()) PostThreadMessageW(tid, WM_QUIT, 0, 0);
         if (thread_.joinable()) thread_.join();
+        thread_id_.store(0);
     }
     virtual void on_thread_start() {}
     virtual void on_thread_stop() {}
@@ -188,40 +191,121 @@ private:
 };
 
 // ------------------------------------------------------------------------------- key timing
-std::function<void(int64_t, bool, bool)> g_key_cb;
+struct KeyEvent {
+    int64_t t = 0;
+    bool backspace = false;
+    bool paste_chord = false;
+};
 
-LRESULT CALLBACK ll_keyboard(int code, WPARAM wp, LPARAM lp) {
-    if (code == HC_ACTION && (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN) && g_key_cb) {
-        const auto* k = reinterpret_cast<KBDLLHOOKSTRUCT*>(lp);
-        {  // injected keys (SendInput, auto-typers) are counted too: they are part of what we measure
-            const DWORD vk = k->vkCode;
-            const bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-            const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-            const bool modifier = vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL || vk == VK_SHIFT ||
-                                  vk == VK_LSHIFT || vk == VK_RSHIFT || vk == VK_MENU || vk == VK_LMENU || vk == VK_RMENU;
-            if (!modifier) g_key_cb(now_ms(), vk == VK_BACK, (ctrl && vk == 'V') || (shift && vk == VK_INSERT));
-        }
-    }
-    return CallNextHookEx(nullptr, code, wp, lp);  // never swallow keys
-}
+class InputMonitor;
+std::atomic<InputMonitor*> g_input_monitor{nullptr};
 
 class InputMonitor final : public IInputTimingMonitor, MsgThread {
 public:
     ~InputMonitor() override { stop(); }
     bool available() const override { return true; }
     bool start(std::function<void(int64_t, bool, bool)> cb) override {
-        g_key_cb = std::move(cb);
+        stop();
+        cb_ = std::move(cb);
+        ring_.reset();
+        wake_pending_.store(false, std::memory_order_relaxed);
+        wake_ev_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        stop_ev_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!wake_ev_ || !stop_ev_) {
+            close_events();
+            cb_ = nullptr;
+            return false;
+        }
+        dispatch_running_.store(true, std::memory_order_release);
+        dispatch_ = std::thread([this] { dispatch_loop(); });
+        g_input_monitor.store(this, std::memory_order_release);
         return start_thread(L"XephyGuardKeyTiming");
     }
-    void stop() override { stop_thread(); }
+    void stop() override {
+        g_input_monitor.store(nullptr, std::memory_order_release);
+        stop_thread();
+        dispatch_running_.store(false, std::memory_order_release);
+        if (stop_ev_) SetEvent(stop_ev_);
+        if (dispatch_.joinable()) dispatch_.join();
+        close_events();
+        cb_ = nullptr;
+    }
+
+    // Called from WH_KEYBOARD_LL: wait-free ring push only, never blocks or allocates (BUG-13).
+    void enqueue_from_hook(const KeyEvent& ev) {
+        if (ring_.push(ev)) {
+            std::atomic_thread_fence(std::memory_order_seq_cst);
+            if (!wake_pending_.exchange(true, std::memory_order_seq_cst) && wake_ev_) {
+                SetEvent(wake_ev_);
+            }
+        }
+    }
 
 private:
+    static LRESULT CALLBACK ll_keyboard(int code, WPARAM wp, LPARAM lp) {
+        if (code == HC_ACTION && (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN)) {
+            if (auto* inst = g_input_monitor.load(std::memory_order_acquire)) {
+                const auto* k = reinterpret_cast<KBDLLHOOKSTRUCT*>(lp);
+                // injected keys (SendInput, auto-typers) are counted too: they are part of what we measure
+                const DWORD vk = k->vkCode;
+                const bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+                const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+                const bool modifier = vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL || vk == VK_SHIFT ||
+                                      vk == VK_LSHIFT || vk == VK_RSHIFT || vk == VK_MENU || vk == VK_LMENU ||
+                                      vk == VK_RMENU;
+                if (!modifier) {
+                    inst->enqueue_from_hook(
+                        KeyEvent{now_ms(), vk == VK_BACK, (ctrl && vk == 'V') || (shift && vk == VK_INSERT)});
+                }
+            }
+        }
+        return CallNextHookEx(nullptr, code, wp, lp);  // never swallow keys
+    }
+
+    void dispatch_loop() {
+        while (dispatch_running_.load(std::memory_order_acquire)) {
+            KeyEvent ev;
+            bool any = false;
+            while (ring_.pop(ev)) {
+                any = true;
+                if (cb_) cb_(ev.t, ev.backspace, ev.paste_chord);
+            }
+            if (any) continue;
+            wake_pending_.store(false, std::memory_order_seq_cst);
+            std::atomic_thread_fence(std::memory_order_seq_cst);
+            if (ring_.pop(ev)) {
+                if (cb_) cb_(ev.t, ev.backspace, ev.paste_chord);
+                continue;
+            }
+            HANDLE waits[2] = {wake_ev_, stop_ev_};
+            WaitForMultipleObjects(2, waits, FALSE, INFINITE);
+        }
+    }
+
+    void close_events() {
+        if (wake_ev_) {
+            CloseHandle(wake_ev_);
+            wake_ev_ = nullptr;
+        }
+        if (stop_ev_) {
+            CloseHandle(stop_ev_);
+            stop_ev_ = nullptr;
+        }
+    }
+
     void on_thread_start() override { hook_ = SetWindowsHookExW(WH_KEYBOARD_LL, ll_keyboard, GetModuleHandleW(nullptr), 0); }
     void on_thread_stop() override {
         if (hook_) UnhookWindowsHookEx(hook_);
         hook_ = nullptr;
     }
     HHOOK hook_ = nullptr;
+    std::function<void(int64_t, bool, bool)> cb_;
+    SpscRing<KeyEvent, 256> ring_;
+    std::atomic<bool> wake_pending_{false};
+    std::atomic<bool> dispatch_running_{false};
+    HANDLE wake_ev_ = nullptr;
+    HANDLE stop_ev_ = nullptr;
+    std::thread dispatch_;
 };
 
 // --------------------------------------------------------------------------------- tray UI

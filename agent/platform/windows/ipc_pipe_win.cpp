@@ -392,16 +392,21 @@ public:
         const bool is_screen_frame =
             line.size() >= 2 && static_cast<uint8_t>(line[0]) == ipc::kBinaryMarker &&
             static_cast<uint8_t>(line[1]) == ipc::kScreenFrame;
+        if (is_screen_frame && frame_q_size_.load(std::memory_order_relaxed) >= kMaxFrameQueue) return false;
+        // Allocate/copy outside mu_ so THREAD_MODE_BACKGROUND_BEGIN screen threads never hold mu_ during large copies.
+        std::string copy;
+        if (!line.empty()) copy = line;
         std::lock_guard lk(mu_);
         if (!conn_ || conn_->closed.load()) return false;
-        if (line.empty()) return true;
+        if (copy.empty()) return true;
         if (is_screen_frame) {
             if (frame_q_.size() >= kMaxFrameQueue) return false;
-            frame_q_.push_back(line);
+            frame_q_.push_back(std::move(copy));
+            frame_q_size_.store(frame_q_.size(), std::memory_order_relaxed);
         } else {
-            if (ctrl_q_.size() >= kMaxControlQueue || ctrl_bytes_ + line.size() > kMaxControlBytes) return false;
-            ctrl_bytes_ += line.size();
-            ctrl_q_.push_back(line);
+            if (ctrl_q_.size() >= kMaxControlQueue || ctrl_bytes_ + copy.size() > kMaxControlBytes) return false;
+            ctrl_bytes_ += copy.size();
+            ctrl_q_.push_back(std::move(copy));
         }
         writer_cv_.notify_one();
         return true;
@@ -547,6 +552,7 @@ private:
         ctrl_q_.clear();
         ctrl_bytes_ = 0;
         frame_q_.clear();
+        frame_q_size_.store(0, std::memory_order_relaxed);
         writer_cv_.notify_one();
         return old;
     }
@@ -577,6 +583,7 @@ private:
                 } else if (!frame_q_.empty()) {
                     msg = std::move(frame_q_.front());
                     frame_q_.pop_front();
+                    frame_q_size_.store(frame_q_.size(), std::memory_order_relaxed);
                 }
             }
             if (!c || c->closed.load() || msg.empty()) continue;
@@ -592,6 +599,7 @@ private:
     std::deque<std::string> ctrl_q_;
     size_t ctrl_bytes_ = 0;
     std::deque<std::string> frame_q_;
+    std::atomic<size_t> frame_q_size_{0};
     bool writer_stop_ = false;
     std::condition_variable writer_cv_;
     std::thread writer_thread_;

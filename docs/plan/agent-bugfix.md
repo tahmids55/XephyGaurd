@@ -75,7 +75,7 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
     `send`, `receive`, `connected`, and `close` **without self-deadlocking**: use an internal `close_locked()`, and do
     **not** hold `mu_` across blocking `WaitForSingleObject` or `overlapped_write` (snapshot/refcount handle or use a
     dedicated IPC writer thread + bounded send queue, which also fixes `BUG-13` priority inversion).
-- [ ] 13. **BUG-13** `agent/apps/helper_main.cpp` + `agent/platform/windows/helper_win.cpp`: `ll_keyboard` must never
+- [x] 13. **BUG-13** `agent/apps/helper_main.cpp` + `agent/platform/windows/helper_win.cpp`: `ll_keyboard` must never
   perform IPC writes, spawn threads, or block on any lock shared with background-priority screen threads — only set an
   atomic flag / push to a tiny lock-free/short-lock queue drained by the helper main loop. Ensure `WindowMonitor` and
   `ClipboardMonitor` also enqueue into the non-blocking IPC writer queue (from step 12) so `THREAD_MODE_BACKGROUND_BEGIN`

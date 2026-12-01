@@ -13,6 +13,7 @@
 
 #include "win_common.hpp"
 #include "xg/ipc_framing.hpp"
+#include "xg/spsc_ring.hpp"
 #include "xg/util.hpp"
 
 using namespace xg;
@@ -283,6 +284,97 @@ TEST_CASE("Windows IpcClient times out stalled writes without blocking callers o
     CHECK(recv_done.load());
     reader.join();
     CloseHandle(srv);
+}
+
+TEST_CASE("SpscRing preserves FIFO order, drops on overflow, and handles SPSC concurrency (BUG-13)", "[bug13]") {
+    SpscRing<int, 8> ring;
+    for (int i = 0; i < 7; ++i) CHECK(ring.push(i));
+    CHECK_FALSE(ring.push(999));  // capacity 8 holds 7 items before full
+    int v = -1;
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(ring.pop(v));
+        CHECK(v == i);
+    }
+    CHECK_FALSE(ring.pop(v));
+
+    SpscRing<int, 256> concurrent;
+    constexpr int kCount = 5000;
+    std::atomic<int> received{0};
+    std::atomic<bool> ordered{true};
+    std::thread consumer([&] {
+        int last = -1;
+        while (received.load() < kCount) {
+            int x = 0;
+            if (concurrent.pop(x)) {
+                if (x <= last) ordered.store(false);
+                last = x;
+                received.fetch_add(1);
+            } else {
+                std::this_thread::yield();
+            }
+        }
+    });
+    for (int i = 0; i < kCount; ++i) {
+        while (!concurrent.push(i)) std::this_thread::yield();
+    }
+    consumer.join();
+    CHECK(ordered.load());
+    CHECK(received.load() == kCount);
+}
+
+TEST_CASE("Background-priority screen frames do not stall control IPC sends (BUG-13)", "[bug13]") {
+    EnvGuard allow("XG_IPC_ALLOW_ANY", "1");
+    const std::string pipe = "\\\\.\\pipe\\XephyGuardTestPrio_" + random_hex(6);
+
+    std::atomic<int> ctrl_rx{0};
+    auto server = win::make_ipc_server("unused.exe");
+    server->set_frame_handler([](const IIpcServer::Peer&, std::string&&) {});
+    REQUIRE(server->start(
+        pipe, [&](const IIpcServer::Peer&, const std::string&) { ctrl_rx.fetch_add(1); },
+        [](const IIpcServer::Peer&, bool) {}));
+
+    auto client = win::make_ipc_client();
+    bool connected = false;
+    for (int i = 0; i < 40 && !connected; ++i) {
+        connected = client->connect(pipe);
+        if (!connected) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    REQUIRE(connected);
+
+    std::atomic<bool> stop_bg{false};
+    std::thread bg_encoder([&] {
+        SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
+        const std::string big_frame(256 * 1024, 'F');
+        while (!stop_bg.load()) {
+            ipc::send_screen_frame(*client, big_frame);
+        }
+        SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END);
+    });
+
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < 20; ++i) {
+        CHECK(client->send("{\"t\":\"window\",\"app\":\"code\",\"title\":\"a.cpp\",\"pid\":1}\n"));
+    }
+    const auto send_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    CHECK(send_ms < 200);
+
+    for (int i = 0; i < 60 && ctrl_rx.load() < 20; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    stop_bg.store(true);
+    bg_encoder.join();
+
+    CHECK(ctrl_rx.load() == 20);
+    client->close();
+    server->stop();
+}
+
+TEST_CASE("Windows InputMonitor starts and stops cleanly with lock-free hook dispatch (BUG-13)", "[bug13]") {
+    auto mon = win::make_input_monitor();
+    REQUIRE(mon->available());
+    REQUIRE(mon->start([](int64_t, bool, bool) {}));
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    mon->stop();
+    mon->stop();  // idempotent
 }
 
 #endif

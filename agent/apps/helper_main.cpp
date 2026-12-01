@@ -19,6 +19,7 @@
 #include "xg/keystats.hpp"
 #include "xg/log.hpp"
 #include "xg/paste.hpp"
+#include "xg/spsc_ring.hpp"
 #include "xg/util.hpp"
 #include "xg/config.hpp"
 #include "screen_streamer.hpp"
@@ -145,7 +146,12 @@ int helper_main() {
     } settings_guard{plat->system.get()};
     HelperState st;
     KeyStatsAggregator keys(5);
-    std::mutex keys_mu;
+    struct KeySample {
+        int64_t t = 0;
+        bool backspace = false;
+        bool paste_chord = false;
+    };
+    SpscRing<KeySample, 512> key_ring;
     const std::string endpoint = default_ipc_endpoint();
     auto send = [&](const json& j) { plat->ipc->send(ipc::line(j)); };
 
@@ -271,13 +277,9 @@ int helper_main() {
         }
         if (plat->input && st.want_keys != st.keys_on) {
             if (st.want_keys)
+                // Keep input hook callback wait-free: enqueue into SPSC ring and drain on main loop (BUG-13).
                 st.keys_on = plat->input->start([&](int64_t t, bool bs, bool paste_chord) {
-                    if (paste_chord) {
-                        handle_paste_chord(true);
-                        return;
-                    }
-                    std::lock_guard lk3(keys_mu);
-                    keys.on_key(t, bs);
+                    key_ring.push(KeySample{t, bs, paste_chord});
                 });
             else {
                 plat->input->stop();
@@ -375,6 +377,8 @@ int helper_main() {
             next_cost_ms = steady_ms() + 10000;
         }
         if (!plat->ipc->connected()) {
+            KeySample dropped;
+            while (key_ring.pop(dropped)) {}
             if (was_connected) plat->ui->set_indicator("XephyGuard service not reachable", "always_on");
             screen_streamer.on_link_lost();
             was_connected = false;
@@ -507,7 +511,14 @@ int helper_main() {
             }
         }
         {
-            std::lock_guard lk(keys_mu);
+            KeySample ks;
+            while (key_ring.pop(ks)) {
+                if (ks.paste_chord) {
+                    handle_paste_chord(true);
+                } else {
+                    keys.on_key(ks.t, ks.backspace);
+                }
+            }
             if (auto w = keys.flush(now_ms())) {
                 json k = w->to_json();
                 k["t"] = "keys";
