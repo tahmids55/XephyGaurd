@@ -165,6 +165,12 @@ New Go dependency `golang.org/x/sys` (approved with #41). Linux keeps Piston.
       refuses symlinks/hardlinks/traversal/wrong root/truncated `.sql.gz`, migrates `.env` to native `proxy_only` while
       keeping secrets and lab settings, loads MySQL via `MYSQL_PWD` env before writing disk, requires `--force` to
       overwrite); `pint --test` and 496/498 server tests pass (2 skipped, 0 failed); not yet run against live MySQL.
-- [ ] 6.3 uninstall: deb remove keeps data, purge deletes; NSIS asks before deleting data; NSIS removes the firewall
+- [x] 6.3 uninstall: deb remove keeps data, purge deletes; NSIS asks before deleting data; NSIS removes the firewall
       group `XephyGuard Server` and the lab CA from LocalMachine\Root (firstrun.ps1 adds both).
+      Done 2026-12-02: added `installers/linux-ccc/debian/{prerm,postrm}` (installed in `build-deb.sh`, stops/removes
+      the 10 CCC systemd units on remove while keeping `/var/lib/xephyguard` and `xephyguard-agent.service`, deletes
+      data + `xephyguard` user on purge) and updated `xephyguard-server.nsi` Uninstall to remove firewall group
+      `XephyGuard Server` + lab CA from `LocalMachine\Root` and prompt (default No, link-checked) before deleting
+      `$DATADIR`; `bash -n`, `linux-ccc/test.sh`, `windows-ccc/test.sh`, and `makensis` compile pass (live `.deb`/`.exe`
+      uninstall not run).
 - [ ] 6.4 docs: RUNNING_THE_SERVER setup E, SETUP_CCC, README status.

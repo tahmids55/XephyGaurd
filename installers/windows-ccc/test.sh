@@ -100,4 +100,12 @@ docker_go=$(sed -n 's/^FROM golang:\([0-9.]*\)-.*/\1/p' "$HERE/../../ccc-deploy/
 [ "$GO_VERSION" = "$gomod" ] && [ "$GO_VERSION" = "$runner_go" ] && [ "$GO_VERSION" = "$docker_go" ] ||
     { echo "FAIL: GO_VERSION=$GO_VERSION, gateway go.mod $gomod, runner go.mod $runner_go, Dockerfile $docker_go"; fail=1; }
 [ "$fail" = 0 ] && echo "windows-ccc tests passed"
+# Uninstall cleans up the firewall group, LocalMachine\Root lab CA, and asks before deleting $DATADIR.
+uninst=$(sed -n '/^Section "Uninstall"/,/^SectionEnd/p' "$HERE/xephyguard-server.nsi")
+grep -qF "Get-NetFirewallRule -Group 'XephyGuard Server' | Remove-NetFirewallRule" <<< "$uninst" &&
+    grep -qF 'Cert:\LocalMachine\Root\' <<< "$uninst" &&
+    grep -qF 'MessageBox MB_YESNO' <<< "$uninst" &&
+    grep -qF 'RMDir /r "$DATADIR"' <<< "$uninst" ||
+    { echo "FAIL: NSIS Uninstall must remove firewall group, LocalMachine\\Root CA, and ask before deleting \$DATADIR"; fail=1; }
+[ "$fail" = 0 ] && echo "windows-ccc tests passed"
 exit "$fail"
