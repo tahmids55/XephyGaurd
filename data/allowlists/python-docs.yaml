@@ -1,0 +1,8 @@
+# docs.python.org serves its own styles, scripts and images (Sphinx _static/). Not included: python.org
+# (would open www.python.org, pypi via links, etc.) and analytics.python.org (page counter only).
+slug: python-docs
+name: Python documentation
+description: >-
+  The official Python documentation at docs.python.org (tutorial, library and language reference).
+domains:
+  - docs.python.org

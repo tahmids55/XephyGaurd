@@ -33,7 +33,7 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 8. [Screen viewing and evidence](#8-screen-viewing-and-evidence) — F43–F47, F123
 9. [Scoring, reports and research](#9-scoring-reports-and-research) — F48–F53
 10. [Roster and consent](#10-roster-and-consent) — F54–F57
-11. [Signatures and blocklists](#11-signatures-and-blocklists) — F58–F63
+11. [Signatures and blocklists](#11-signatures-and-blocklists) — F58–F63, F135
 12. [Network enforcement (gateway, DNS, proxy)](#12-network-enforcement-gateway-dns-proxy) — F64–F71
 13. [Agent: monitoring on lab PCs](#13-agent-monitoring-on-lab-pcs) — F72–F86
 14. [Agent: enforcement on lab PCs](#14-agent-enforcement-on-lab-pcs) — F87–F92
@@ -64,13 +64,14 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 - **Test:** 1. Fresh DB, open `/setup`. 2. Fill the form. 3. You are sent to `/login` and can log in.
 
 ### F2. Bootstrap command
-- **What:** seeds the lab, the 5 built-in profiles, blocklists and rules from `data/`, publishes
+- **What:** seeds the lab, the 5 built-in profiles, blocklists, allowlist templates and rules from `data/`, publishes
   signatures and writes network state.
 - **Trigger:** `php artisan xephyguard:bootstrap`.
 - **Code:** `S/Console/Commands/BootstrapCommand.php`, `S/Services/Bootstrap.php::run`,
-  `BlocklistService::importSeed`, `SignatureCompiler::importSeed/publish`.
-- **In/out/side effects:** reads `data/blocklists/*.txt`, `data/signatures/*.yaml`; writes `labs`,
-  `profiles`, `blocklist_entries`, `rules`, `signature_versions`; writes `state.json`.
+  `BlocklistService::importSeed`, `AllowlistService::importSeed`, `SignatureCompiler::importSeed/publish`.
+- **In/out/side effects:** reads `data/blocklists/*.txt`, `data/allowlists/*.yaml`, `data/signatures/*.yaml`;
+  writes `labs`, `profiles`, `blocklist_entries`, `allowlist_templates`, `allowlist_entries`, `rules`,
+  `signature_versions`; writes `state.json`. Allowlist seeds never change a template staff edited.
 - **Status:** working (`bootstrap_publishes_bundle_with_ai_and_ide_domains`). Seed import inserts missing
   rules and updates the others from the YAML, except rules saved in the dashboard (`rules.edited`), which
   it never overwrites (S-49, `SignatureSeedImportTest`).
@@ -742,6 +743,20 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 - **Trigger:** `python3 scripts/compile_signatures.py [--out file]`.
 - **Status:** working (run today: 72 rules).
 - **Test:** 1. Run it with `--out /tmp/s.json`. 2. It prints the rule count.
+
+### F135. Allowlist templates (planned)
+- **What:** a second network mode: in a session whose profile picks allowlist templates, the PC reaches only the CCC
+  and the templates' domains (and their subdomains); everything else is refused; the blocklist still wins. Templates are
+  named domain sets, seeded from `data/allowlists/*.yaml` (exam-lms-only, cpp-reference, python-docs, java-docs,
+  web-dev-mdn). Plan and state-document contract: `docs/plan/allowlist.md`; DECISIONS #40 (proposed, awaiting owner
+  approval).
+- **Code (Step 1 only):** `S/Services/AllowlistService.php` (normalize: IPs and paths refused with a reason; seed
+  import; staff add / toggle / remove mark a template `edited`), `S/Models/AllowlistTemplate.php`,
+  `S/Models/AllowlistEntry.php`, migration `2026_12_01_000400_create_allowlist_tables.php`; imported by
+  `Bootstrap::run`.
+- **Status:** planned. Step 1 of 10 done: tables, seed templates and seed import (`AllowlistTest`). **Nothing enforces
+  an allowlist yet**: no UI, no profile field, no state-document fields, no proxy support.
+- **Test:** `php artisan test --filter=AllowlistTest`.
 
 ---
 
@@ -1770,6 +1785,7 @@ From `server/database/migrations/`.
 | `timetable_entries` | scheduled sessions |
 | `rules` | detection rules |
 | `blocklist_entries` | blocked domains/paths by group |
+| `allowlist_templates`, `allowlist_entries` | allowlist templates and their allowed domains (F135, planned; not purged) |
 | `signature_versions` | signed bundles and which is active |
 | `events` | raw agent events (purged after `retention_days_raw`) |
 | `alerts` | alerts with severity, reasons, acknowledgement |

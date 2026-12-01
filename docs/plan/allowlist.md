@@ -1,0 +1,84 @@
+# Allowlist mode (F135)
+
+What: a second network mode next to the blocklist. In a session whose profile picks one or more **allowlist
+templates**, a student PC reaches **only** the CCC and the domains in those templates; every other host is refused.
+A template is a named set of allowed domains (e.g. "Python documentation"). Instructor request 2026-12-01.
+
+Status: **planned**, DECISIONS #40 **proposed, awaiting owner approval**. Step 1 (tables, seed templates, seed
+import) is done; nothing enforces an allowlist yet. Today XephyGuard has only the blocklist path:
+`data/blocklists/*.txt` → `blocklist_entries` → `NetworkPolicyWriter` (state document) → `proxy/xg_netpolicy`
+(Unbound, nftables, mitmproxy).
+
+## Open decisions (owner to confirm; the steps below assume these answers)
+1. **The profile picks the templates.** `profiles.network.allowlist = {"templates": ["python-docs", ...]}`; empty or
+   missing = no allowlist (today's behaviour). A session-PC override profile picks its own. No per-session picker in v1.
+2. **Blocklist wins on conflict.** For an allowlist PC a host is reachable only if it is allowed **and** not blocked by
+   the profile's block categories or `always_block` (DoH). Allowing `google.com` does not open `gemini.google.com`
+   while AI is blocked.
+3. **Domain + subdomain matching, no path rules in v1.** `docs.python.org` allows `docs.python.org` and
+   `*.docs.python.org`, not `python.org`. IP and `host/path` entries are refused with a reason
+   (`AllowlistService::normalize`). Path rules would need TLS interception of every allowed host (ETHICS.md, "decrypts
+   only the search hosts"), so they wait for a separate decision.
+4. **Test and Practice only.** Allowed in profiles of mode `test` and `practice`, and only while a session runs
+   (like blocking). Always-on never restricts the network.
+5. **Templates list their own CDNs.** No shared "common CDN" template in v1: each template names the asset hosts its
+   sites need, and prefers a site's own asset host over a general CDN (`data/allowlists/README.md`).
+
+Not decided yet (later steps ask): whether refused hosts of allowlist PCs are logged as "blocked website attempts"
+(ETHICS.md row 22 already allows host names in Test and blocking Practice, but an allowlist refuses far more hosts,
+incl. OS background traffic; the notice text must say so), and what an allowlist PC does about OS services (time sync,
+updates, captive-portal checks), which are refused unless a template lists them.
+
+## State-document contract (server → proxy/xg_netpolicy, used from Step 4)
+Three new fields in the state document `NetworkPolicyWriter` writes. All existing fields keep their meaning.
+
+```json
+{
+  "groups": {"test": [], "block_ai": [], "isolated": [], "exempt": [], "allowlist": ["10.0.0.21", "10.0.0.22"]},
+  "allowlists": {"p7": ["docs.python.org"], "p9": []},
+  "allowlist_clients": {"p7": ["10.0.0.21"], "p9": ["10.0.0.22"]},
+  "group_categories": {"test": [...], "block_ai": [...], "allowlist": ["ai", "ide"]}
+}
+```
+
+- `groups.allowlist`: IPs of PCs in a running session whose effective profile picks at least one template.
+  Group precedence (State._disjoint): `exempt`, `isolated`, `allowlist`, `test`, `block_ai`.
+- `allowlists {key: [domains]}`: one key per distinct allowed set (the union of the enabled entries of the profile's
+  templates, normalized, sorted, deduplicated). The key is an opaque string (`p<profile id>` in v1); the proxy must not
+  read meaning into it.
+- `allowlist_clients {key: [ips]}`: which PCs use which set. Every IP in `groups.allowlist` is in exactly one key.
+- `group_categories.allowlist`: the blocklist categories that still apply to allowlist PCs (open decision 2).
+- The CCC (`ccc_ip` and the names the CCC serves, e.g. the LMS) is always reachable for an allowlist PC; templates
+  never need to list it.
+- **Missing fields = today's behaviour.** A document without `groups.allowlist`, `allowlists` and
+  `allowlist_clients` (an older server) is read exactly as now.
+- **Fail closed.** An IP in `groups.allowlist` with no key in `allowlist_clients`, a key with no list in `allowlists`,
+  or a list that is not a list of strings, gets **nothing** but the CCC (as `exam-lms-only`). A bad entry inside a list
+  is skipped with a warning; the rest of the list is used. An empty list `[]` is valid and means "CCC only".
+
+## Steps (one commit each)
+- [x] 1 docs + data + server: this plan, DECISIONS #40 (proposed), FEATURES F135 (planned); `data/allowlists/*.yaml`
+  seed templates (exam-lms-only, cpp-reference, python-docs, java-docs, web-dev-mdn) + README; migration
+  `allowlist_templates` / `allowlist_entries`, models, `AllowlistService` (normalize, seed import, staff add / toggle /
+  remove that mark a template `edited`), Bootstrap import, RetentionRegistry KEPT; `AllowlistTest`. No proxy, agent or
+  state-document change.
+- [ ] 2 server UI: template pages (list, view, create, rename, add / toggle / remove domain, import a list), admin only,
+  audit rows; changes mark the template edited.
+- [ ] 3 server: profile editor picks templates (`network.allowlist.templates`, only for test / practice profiles,
+  slugs must exist); `PolicyService` unchanged for the agent; tests.
+- [ ] 4 server: `NetworkPolicyWriter` writes `groups.allowlist`, `allowlists`, `allowlist_clients`,
+  `group_categories.allowlist` per the contract; a profile whose templates were deleted gives `[]` (fail closed);
+  net state is rewritten when a template changes; tests. CROSS: proxy reads it from Step 5.
+- [ ] 5 proxy: `xg_netpolicy.state` parses and validates the new fields (missing = today, fail closed, precedence);
+  tests with server-shaped documents.
+- [ ] 6 proxy: Unbound view per allowlist key: answer only allowed names (and CCC names), refuse the rest; blocklist
+  categories still win.
+- [ ] 7 proxy: mitmproxy SNI / Host check for allowlist clients (passthrough only allowed, not blocked hosts; no new
+  decryption); proxy_only PAC unchanged.
+- [ ] 8 proxy: nftables (gateway) and the session network lock (proxy_only, DECISIONS #23): allowlist PCs get strict
+  egress (only the CCC and the proxy path; QUIC, DoT, IP literals dropped).
+- [ ] 9 server + docs: session page and lab map show "allowlist: <templates>"; student notice names the allowed sites;
+  ETHICS.md (refused-host logging, open question above), THREAT_MODEL.md, FEATURES F135 status.
+- [ ] 10 eval: red-team cases (other domain, IP literal, DoH / DoT, QUIC, CDN host of an allowed site, blocklisted
+  subdomain of an allowed domain) and a live run on a lab PC per template; record the refused hosts each template
+  still needs.

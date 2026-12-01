@@ -1,0 +1,10 @@
+# MDN serves its pages and assets from developer.mozilla.org (browser-compat data from
+# bcd.developer.mozilla.org, covered as a subdomain). The interactive examples and the Playground run in
+# frames on mdnplay.dev (PLAYGROUND_BASE_HOST in MDN's client script), so it is listed too.
+slug: web-dev-mdn
+name: Web development (MDN)
+description: >-
+  MDN Web Docs (HTML, CSS, JavaScript, Web APIs), with its interactive examples.
+domains:
+  - developer.mozilla.org
+  - mdnplay.dev
