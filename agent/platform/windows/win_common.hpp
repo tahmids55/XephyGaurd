@@ -41,8 +41,9 @@ std::unique_ptr<IClipboardMonitor> make_clipboard_monitor();
 std::unique_ptr<IInputTimingMonitor> make_input_monitor();
 std::unique_ptr<IStudentUi> make_student_ui();
 std::unique_ptr<IHelperSystem> make_helper_system();
-std::unique_ptr<IHelperSystem> make_helper_system_for_tests(HKEY root, std::wstring internet_settings_key,
-                                                            std::wstring managed_key, bool notify_wininet = false);
+std::unique_ptr<IHelperSystem> make_helper_system_for_tests(
+    HKEY root, std::wstring internet_settings_key, std::wstring managed_key, bool notify_wininet = false,
+    std::wstring policies_system_key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System");
 bool probe_clipboard(PasteInfo& out);
 
 }  // namespace xg::win

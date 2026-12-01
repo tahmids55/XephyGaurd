@@ -556,4 +556,53 @@ TEST_CASE("Windows HelperLauncher kills and relaunches spawned helper that fails
     for (HANDLE h : dup_handles) CloseHandle(h);
 }
 
+TEST_CASE("Windows DisableTaskMgr is written only by SystemInfo (HKLM), never by HelperSystem (HKCU) (BUG-05)",
+          "[bug05]") {
+    TempRegTree tmp;
+    const std::wstring inet = tmp.prefix() + L"Internet Settings";
+    const std::wstring managed = tmp.prefix() + L"XephyGuard";
+    const std::wstring hkcu_pol = tmp.prefix() + L"Policies\\System";
+    const std::wstring hklm_pol = tmp.prefix() + L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System";
+
+    auto reg_has_dword = [](const std::wstring& subkey, const wchar_t* name, DWORD* out_val = nullptr) {
+        HKEY hk = nullptr;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, subkey.c_str(), 0, KEY_QUERY_VALUE, &hk) != ERROR_SUCCESS) return false;
+        DWORD type = 0, val = 0, bytes = sizeof(val);
+        const bool ok = RegQueryValueExW(hk, name, nullptr, &type, reinterpret_cast<BYTE*>(&val), &bytes) ==
+                            ERROR_SUCCESS &&
+                        type == REG_DWORD;
+        RegCloseKey(hk);
+        if (ok && out_val) *out_val = val;
+        return ok;
+    };
+
+    // Helper must never write DisableTaskMgr into HKCU.
+    auto helper = win::make_helper_system_for_tests(HKEY_CURRENT_USER, inet, managed, false, hkcu_pol);
+    helper->set_taskmgr_disabled(true);
+    CHECK_FALSE(reg_has_dword(hkcu_pol, L"DisableTaskMgr"));
+
+    // If a legacy helper version left HKCU DisableTaskMgr behind, set_taskmgr_disabled(false) clears it.
+    {
+        HKEY hk = nullptr;
+        REQUIRE(RegCreateKeyExW(HKEY_CURRENT_USER, hkcu_pol.c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk,
+                                nullptr) == ERROR_SUCCESS);
+        DWORD one = 1;
+        REQUIRE(RegSetValueExW(hk, L"DisableTaskMgr", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&one), sizeof(one)) ==
+                ERROR_SUCCESS);
+        RegCloseKey(hk);
+    }
+    REQUIRE(reg_has_dword(hkcu_pol, L"DisableTaskMgr"));
+    helper->set_taskmgr_disabled(false);
+    CHECK_FALSE(reg_has_dword(hkcu_pol, L"DisableTaskMgr"));
+
+    // Service-side SystemInfo still enforces DisableTaskMgr in its machine policy tree and clears it cleanly.
+    auto sys = win::make_system_info_for_tests(HKEY_CURRENT_USER, tmp.prefix(), false);
+    sys->set_exam_mode(true);
+    DWORD val = 0;
+    REQUIRE(reg_has_dword(hklm_pol, L"DisableTaskMgr", &val));
+    CHECK(val == 1);
+    sys->set_exam_mode(false);
+    CHECK_FALSE(reg_has_dword(hklm_pol, L"DisableTaskMgr"));
+}
+
 #endif

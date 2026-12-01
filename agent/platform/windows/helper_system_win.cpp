@@ -1,5 +1,5 @@
-// Helper-side OS settings for the logged-in user (HKCU): Task Manager lockdown and the WinINet PAC URL.
-// Moved from apps/helper_main.cpp unchanged (plan step 21, I-AGENT-22).
+// Helper-side OS settings for the logged-in user (HKCU): WinINet PAC URL (Task Manager lockdown lives in HKLM
+// only, managed by the LocalSystem service; see BUG-05).
 #include <mutex>
 #include <string>
 
@@ -8,16 +8,10 @@
 namespace xg::win {
 
 namespace {
-void set_user_taskmgr_disabled(bool disabled) {
+void clear_legacy_user_taskmgr(HKEY root, const std::wstring& policies_system_key) {
     HKEY hk = nullptr;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
-                        0, nullptr, 0, KEY_SET_VALUE, nullptr, &hk, nullptr) == ERROR_SUCCESS) {
-        if (disabled) {
-            DWORD one = 1;
-            RegSetValueExW(hk, L"DisableTaskMgr", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&one), sizeof(one));
-        } else {
-            RegDeleteValueW(hk, L"DisableTaskMgr");
-        }
+    if (RegOpenKeyExW(root, policies_system_key.c_str(), 0, KEY_SET_VALUE, &hk) == ERROR_SUCCESS) {
+        RegDeleteValueW(hk, L"DisableTaskMgr");
         RegCloseKey(hk);
     }
 }
@@ -62,16 +56,22 @@ public:
     HelperSystem(HKEY root = HKEY_CURRENT_USER,
                  std::wstring internet_settings_key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
                  std::wstring managed_key = L"Software\\XephyGuard",
-                 bool notify_wininet = true)
+                 bool notify_wininet = true,
+                 std::wstring policies_system_key = L"Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System")
         : root_(root),
           internet_settings_key_(std::move(internet_settings_key)),
           managed_key_(std::move(managed_key)),
+          policies_system_key_(std::move(policies_system_key)),
           notify_wininet_(notify_wininet) {
         // Load any PAC URL persisted by a prior run so a crash/reboot never strands AutoConfigURL (BUG-14).
         persisted_pac_ = to_utf8(read_reg_sz_w(root_, managed_key_, L"ProxyPacUrl"));
     }
 
-    void set_taskmgr_disabled(bool disabled) override { set_user_taskmgr_disabled(disabled); }
+    // Do not write DisableTaskMgr into HKCU (BUG-05): students own HKCU and crashes leave it stuck.
+    // The LocalSystem service enforces DisableTaskMgr in HKLM; clear any legacy HKCU leftover when disabled.
+    void set_taskmgr_disabled(bool disabled) override {
+        if (!disabled) clear_legacy_user_taskmgr(root_, policies_system_key_);
+    }
 
     void set_user_proxy(const std::string& pac_url) override {
         std::lock_guard lk(mu_);
@@ -148,6 +148,7 @@ private:
     HKEY root_;
     std::wstring internet_settings_key_;
     std::wstring managed_key_;
+    std::wstring policies_system_key_;
     bool notify_wininet_;
     std::mutex mu_;
     bool applied_in_process_ = false;
@@ -158,9 +159,10 @@ private:
 
 std::unique_ptr<IHelperSystem> make_helper_system() { return std::make_unique<HelperSystem>(); }
 std::unique_ptr<IHelperSystem> make_helper_system_for_tests(HKEY root, std::wstring internet_settings_key,
-                                                            std::wstring managed_key, bool notify_wininet) {
+                                                            std::wstring managed_key, bool notify_wininet,
+                                                            std::wstring policies_system_key) {
     return std::make_unique<HelperSystem>(root, std::move(internet_settings_key), std::move(managed_key),
-                                          notify_wininet);
+                                          notify_wininet, std::move(policies_system_key));
 }
 
 }  // namespace xg::win
