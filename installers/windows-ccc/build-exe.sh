@@ -116,6 +116,8 @@ mv "$jdk_dir" "$P/runner/jdk"
 echo "== firstrun.ps1 (run by the NSIS script after the files are copied)"
 install -m 0644 "$HERE/firstrun.ps1" "$P/firstrun.ps1"
 install -m 0644 "$HERE/xephyguard-server.ps1" "$P/xephyguard-server.ps1"   # Start menu: start / stop / status
+install -m 0644 "$HERE/xephyguard-control.ps1" "$P/xephyguard-control.ps1"   # control panel window (DECISIONS #38)
+install -m 0644 "$HERE/../windows/app.ico" "$P/app.ico"
 
 echo "== WinSW, vc_redist"
 fetch WINSW
@@ -128,7 +130,8 @@ for f in php/php.exe php/php-cgi.exe php/ext/php_pdo_mysql.dll nginx/nginx.exe n
         "$SITE/mitmproxy_windows" "$SITE/sklearn" server/vendor/autoload.php server/public/build/manifest.json \
         winsw/WinSW-x64.exe redist/vc_redist.x64.exe services/discovery.py firstrun.ps1 xephyguard-server.ps1 screen/xephyguard-screen-gateway.exe \
         runner/xephyguard-runner.exe runner/mingw/bin/gcc.exe runner/mingw/bin/g++.exe runner/python/python.exe \
-        runner/jdk/bin/javac.exe runner/jdk/bin/java.exe; do
+        runner/jdk/bin/javac.exe runner/jdk/bin/java.exe \
+        xephyguard-control.ps1 app.ico; do
     [ -e "$f" ] || [ -e "$P/$f" ] || { echo "staging incomplete, missing: $f" >&2; exit 1; }
 done
 chmod -R go-w "$P"

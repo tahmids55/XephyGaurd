@@ -103,6 +103,14 @@ Gateway mode is not offered (code stays, untouched). The Docker `install.sh` pat
       `-trimpath`) into `screen/`; uninstall removes it; test.sh; rebuild the .exe. Built 0.1.2 .exe + .deb; the Linux
       binary answers /screen-gw/health; Windows not run.
 
+### Phase 5C: Windows control panel (owner 2026-11-30, DECISIONS #38)
+- [x] C.1 installers: `xephyguard-control.ps1` (PowerShell + WinForms), staged with `app.ico`, desktop + Start menu
+      shortcuts, finish-page checkbox, uninstall; test.sh. Window and logic tested on Windows with simulated services;
+      installer not compiled (no NSIS on that PC).
+- [ ] C.2 rebuild the .exe, install, check on Windows as administrator: shortcuts, finish page, real start / stop /
+      restart, logs, health check.
+- [ ] C.3 [ASK] Linux counterpart for the .deb.
+
 ### Phase 5R: native code runner (Opus; owner 2026-12-02, DECISIONS #41)
 Spike (owner, not in the repo): 21/21 tests passed; Windows Defender scans each new .exe for about 2.8 s (so the wall
 clock starts after launch); the Windows job CPU limit is imprecise (so the runner polls job CPU time every 50 ms).

@@ -1579,6 +1579,25 @@ Defined in `server/routes/console.php`.
   6. `python3 -m pytest -q proxy/tests/test_launcher.py` (8 tests, temp dir, no mitmproxy needed).
   7. Render the nginx templates with sed into a temp dir with a self-signed cert, then `nginx -t -c` as a non-root user.
 
+### F125. Server control panel (Windows) ⚠SEC
+- **What:** a window to maintain the native CCC (like the XAMPP control panel): the 11 services with status light, port,
+  Start / Stop, Restart and Logs buttons; Start all / Stop all / Restart all (the last two ask first); Open dashboard;
+  Health check (`xephyguard:doctor`); an activity list; a log viewer (last 200 KB of `install.log`, `logs\*.log`,
+  `storage\logs\*.log`, optional follow); tray icon (minimize and the window's close button hide to it, with a one-time
+  hint; only the tray menu's Exit ends the panel; warns when a service stops by itself).
+  Starts and stops in dependency order; stopping one service names the others that stop with it. Exiting the panel
+  leaves the server running. Opened from the desktop, the Start menu or the installer's finish page; asks for
+  administrator rights through UAC. The F124 Start / Stop / Status shortcuts stay. Classic look (system grey, group
+  boxes, ruled service grid with coloured status cells, sunken status bar); **Agent diagnostics** opens the F126 page.
+- **Code:** `installers/windows-ccc/xephyguard-control.ps1` (PowerShell 5.1 + WinForms); shortcuts and finish page in
+  `xephyguard-server.nsi` (DECISIONS #38).
+- **Status:** window run on Windows 11 against an installed server without administrator rights (live status read
+  only); start / stop / restart, logs and health check tested with simulated services and a stand-in data folder. Not
+  run: elevated start / stop of real services, the real data folder, the shortcuts and finish page (installer not
+  rebuilt).
+- **Test:** 1. `bash installers/windows-ccc/test.sh`. 2. On an installed server open "XephyGuard Control Panel",
+  restart one service, open its Logs, run Health check.
+
 ---
 
 ## 20. Evaluation tools

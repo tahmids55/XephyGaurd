@@ -51,9 +51,17 @@ Var LABNAME
 Var Hwnd_IP
 Var Hwnd_NAME
 
+!define MUI_FINISHPAGE_NOAUTOCLOSE   ; keep the setup details on screen until Next is pressed
+; The control panel window (xephyguard-control.ps1, DECISIONS #38); -Detach closes the console it starts with.
+!define PANEL_ARGS '-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "$INSTDIR\xephyguard-control.ps1" -Detach'
+
 !insertmacro MUI_PAGE_DIRECTORY
 Page custom LabPage LabPageLeave
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_TEXT "Open the XephyGuard Control Panel"
+!define MUI_FINISHPAGE_RUN_FUNCTION OpenControlPanel
+!insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
@@ -102,6 +110,13 @@ Page custom LabPage LabPageLeave
   CreateShortcut "$SMPROGRAMS\XephyGuard Server\${NAME}.lnk" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" \
     '-NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\xephyguard-server.ps1" ${ACTION} -Pause'
 !macroend
+
+; The finish page checkbox. The installer runs elevated, so the panel starts without a second UAC prompt.
+Function OpenControlPanel
+  ${DisableX64FSRedirection}
+  Exec '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" ${PANEL_ARGS}'
+  ${EnableX64FSRedirection}
+FunctionEnd
 
 Function .onInit
   ${If} ${Silent}
@@ -260,6 +275,10 @@ Section "XephyGuard Server" SecMain
   ; No file-system redirection: the shortcuts must name the 64-bit powershell.exe, not SysWOW64.
   WriteINIStr "$SMPROGRAMS\XephyGuard Server\XephyGuard Dashboard.url" "InternetShortcut" "URL" "https://127.0.0.1/"
   ${DisableX64FSRedirection}
+  CreateShortcut "$SMPROGRAMS\XephyGuard Server\XephyGuard Control Panel.lnk" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" \
+    '${PANEL_ARGS}' "$INSTDIR\app.ico" 0 SW_SHOWMINIMIZED
+  CreateShortcut "$DESKTOP\XephyGuard Control Panel.lnk" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" \
+    '${PANEL_ARGS}' "$INSTDIR\app.ico" 0 SW_SHOWMINIMIZED
   !insertmacro ControlShortcut "Start XephyGuard Server" "start"
   !insertmacro ControlShortcut "Stop XephyGuard Server" "stop"
   !insertmacro ControlShortcut "XephyGuard Server Status" "status"
@@ -343,6 +362,9 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\runner"
   Delete "$INSTDIR\firstrun.ps1"
   Delete "$INSTDIR\xephyguard-server.ps1"
+  Delete "$INSTDIR\xephyguard-control.ps1"
+  Delete "$INSTDIR\app.ico"
+  Delete "$DESKTOP\XephyGuard Control Panel.lnk"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   RMDir /r "$SMPROGRAMS\XephyGuard Server"

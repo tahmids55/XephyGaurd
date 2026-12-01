@@ -76,10 +76,10 @@ done
 nsi_env=$(grep -oE 'SetEnv "XG_SETUP_[A-Z_]+"' "$HERE/xephyguard-server.nsi" | grep -oE 'XG_SETUP_[A-Z_]+' | sort -u)
 ps_env=$(grep -oE "Get-Input 'XG_SETUP_[A-Z_]+'" "$HERE/firstrun.ps1" | grep -oE 'XG_SETUP_[A-Z_]+' | sort -u)
 [ -n "$nsi_env" ] && [ "$nsi_env" = "$ps_env" ] || { echo "FAIL: firstrun.ps1 inputs differ from the XG_SETUP_* the NSIS script sets"; fail=1; }
-for ps in firstrun xephyguard-server; do
+for ps in firstrun xephyguard-server xephyguard-control; do
     grep -q "install -m 0644 \"\$HERE/$ps.ps1\" \"\$P/$ps.ps1\"" "$HERE/build-exe.sh" || { echo "FAIL: build-exe.sh does not stage $ps.ps1"; fail=1; }
     grep -q "Delete \"\$INSTDIR\\\\$ps.ps1\"" "$HERE/xephyguard-server.nsi" || { echo "FAIL: the uninstaller leaves $ps.ps1"; fail=1; }
-    # Start-Process only for the one UAC relaunch of xephyguard-server.ps1 (fixed arguments).
+    # Start-Process only for the one UAC relaunch of the two Start menu scripts (fixed arguments).
     if grep -niE 'Invoke-Expression|\biex\b|cmd(\.exe)? +/c|Start-Process' "$HERE/$ps.ps1" | grep -vE '^[0-9]+:    Start-Process -FilePath \(Join-Path \$PSHOME .powershell.exe.\) -ArgumentList \$argv -Verb RunAs$'; then
         echo "FAIL: $ps.ps1 runs a command string; use & exe @(args)"; fail=1
     fi
@@ -89,6 +89,22 @@ for a in $(grep -oE '^  !insertmacro ControlShortcut "[^"]+" "[a-z]+"' "$HERE/xe
     grep -qE "ValidateSet\(([^)]*)'$a'" "$HERE/xephyguard-server.ps1" || { echo "FAIL: shortcut action $a is not in xephyguard-server.ps1"; fail=1; }
 done
 [ "$(grep -c '^  !insertmacro ControlShortcut' "$HERE/xephyguard-server.nsi")" = 3 ] || { echo "FAIL: expected 3 control shortcuts"; fail=1; }
+# Control panel: it names every service, both shortcuts and the finish page run it with the switch it accepts, and the
+# icon and desktop shortcut it brings are staged and uninstalled.
+panel_ids=$(sed -n '/^\$KNOWN = /,/^}/p' "$HERE/xephyguard-control.ps1" | grep -oE "^    'xephyguard-[a-z]+'" | grep -oE 'xephyguard-[a-z]+' | sort)
+[ "$panel_ids" = "$xml_ids" ] || { echo "FAIL: xephyguard-control.ps1 services differ from ccc-deploy/native/winsw"; fail=1; }
+# PowerShell names ignore case: $dashboard (a button) once overwrote $DASHBOARD (the URL). No two script-level
+# variables may differ only in case.
+clash=$(grep -oE '^\$[A-Za-z_][A-Za-z0-9_]* =' "$HERE/xephyguard-control.ps1" | sed 's/ =$//' | sort -u | tr 'A-Z' 'a-z' | sort | uniq -d)
+[ -z "$clash" ] || { echo "FAIL: xephyguard-control.ps1 variables differ only in case: $clash"; fail=1; }
+grep '^!define PANEL_ARGS ' "$HERE/xephyguard-server.nsi" | grep -qF -- '-File "$INSTDIR\xephyguard-control.ps1" -Detach' &&
+    grep -qF 'param([switch]$Detach)' "$HERE/xephyguard-control.ps1" &&
+    [ "$(grep -cF '${PANEL_ARGS}' "$HERE/xephyguard-server.nsi")" = 3 ] ||
+    { echo "FAIL: the Start menu, desktop and finish page must run xephyguard-control.ps1 -Detach"; fail=1; }
+grep -qF 'install -m 0644 "$HERE/../windows/app.ico" "$P/app.ico"' "$HERE/build-exe.sh" && [ -s "$HERE/../windows/app.ico" ] &&
+    grep -qF 'Delete "$INSTDIR\app.ico"' "$HERE/xephyguard-server.nsi" &&
+    grep -qF 'Delete "$DESKTOP\XephyGuard Control Panel.lnk"' "$HERE/xephyguard-server.nsi" ||
+    { echo "FAIL: app.ico or the desktop shortcut is not staged / uninstalled"; fail=1; }
 # Files are copied / removed only after the services have stopped (a running mysqld locks its DLLs).
 [ "$(grep -c '^  !insertmacro ForEachService "stop"' "$HERE/xephyguard-server.nsi")" = 1 ] &&
     [ "$(grep -c '^  !insertmacro StopServicesAndWait' "$HERE/xephyguard-server.nsi")" = 2 ] ||
@@ -99,7 +115,6 @@ runner_go=$(sed -n 's/^go //p' "$HERE/../../runner/go.mod")
 docker_go=$(sed -n 's/^FROM golang:\([0-9.]*\)-.*/\1/p' "$HERE/../../ccc-deploy/docker/screen-gateway.Dockerfile")
 [ "$GO_VERSION" = "$gomod" ] && [ "$GO_VERSION" = "$runner_go" ] && [ "$GO_VERSION" = "$docker_go" ] ||
     { echo "FAIL: GO_VERSION=$GO_VERSION, gateway go.mod $gomod, runner go.mod $runner_go, Dockerfile $docker_go"; fail=1; }
-[ "$fail" = 0 ] && echo "windows-ccc tests passed"
 # Uninstall cleans up the firewall group, LocalMachine\Root lab CA, and asks before deleting $DATADIR.
 uninst=$(sed -n '/^Section "Uninstall"/,/^SectionEnd/p' "$HERE/xephyguard-server.nsi")
 grep -qF "Get-NetFirewallRule -Group 'XephyGuard Server' | Remove-NetFirewallRule" <<< "$uninst" &&
