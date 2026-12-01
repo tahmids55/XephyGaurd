@@ -7,6 +7,7 @@ namespace App\Lms\Http\Controllers;
 use App\Http\Controllers\Controller;
 use App\Lms\Models\CodeTestCase;
 use App\Lms\Models\Question;
+use App\Lms\Services\EditorReplay;
 use App\Services\Audit;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -52,7 +53,7 @@ class TestCaseController extends Controller
             'hidden' => 'sometimes|boolean',
         ]);
         // Browsers submit textareas with CRLF; programs print LF. An empty expected output is allowed.
-        $text = fn (?string $value) => str_replace("\r\n", "\n", (string) $value);
+        $text = fn (?string $value) => EditorReplay::normalize((string) $value);
 
         return [
             'stdin' => $text($data['stdin'] ?? null),

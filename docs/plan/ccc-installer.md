@@ -137,8 +137,12 @@ New Go dependency `golang.org/x/sys` (approved with #41). Linux keeps Piston.
       when `XG_NATIVE=true` and `native.env` setting `XG_PISTON_URL` + `*`), `PistonClient::runtimes()`, and
       `HealthChecks` `Code runner` row for Docker and native Windows (skipped on native Linux `.deb`); `pint --test`
       and 487/489 server tests pass (2 skipped, 0 failed).
-- [ ] R.5 server: CRLF normalization in grading (`OutputMatch` already maps CRLF to LF in output; cover every
+- [x] R.5 server: CRLF normalization in grading (`OutputMatch` already maps CRLF to LF in output; cover every
       compared value with `\r\n` runner output); tests.
+      Done 2026-12-02: normalized runner `stdout`/`stderr`/`message` in `PistonClient::result()`, normalized graded
+      `code` (matching `AttemptReview` `code_hash`) and `stdin` in `CodeGrader`, normalized CR/CRLF in
+      `TestCaseController`, and expanded `LmsGradingTest` to cover CRLF/CR across `OutputMatch`, runner output,
+      expected output, stdin, code hashing, and review lookup; `pint --test` and 488/490 server tests pass (2 skipped, 0 failed).
 - [ ] R.6 [ASK] Windows: runner under its virtual service account (profiles, slot ACLs, limits) and a Windows 10
       test (C, C++, Python, Java; time / memory limit; no network). Fixes as follow-up commits; result in
       docs/EVALUATION.md.

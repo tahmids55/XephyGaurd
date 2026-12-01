@@ -137,10 +137,12 @@ class PistonClient
     /** @param array<string, mixed> $stage */
     private function result(array $stage, string $status, int $elapsedMs): RunResult
     {
-        [$stdout, $cutOut] = self::cut((string) ($stage['stdout'] ?? ''));
-        [$stderr, $cutErr] = self::cut((string) ($stage['stderr'] ?? ''));
+        // Native Windows runner programs emit CRLF; normalize to LF so stored runs and comparisons match Linux Piston.
+        [$stdout, $cutOut] = self::cut(EditorReplay::normalize((string) ($stage['stdout'] ?? '')));
+        [$stderr, $cutErr] = self::cut(EditorReplay::normalize((string) ($stage['stderr'] ?? '')));
         $message = $stage['message'] ?? null;
         if ($status !== 'ok' && $status !== 'runtime_error' && is_string($message) && $message !== '') {
+            $message = EditorReplay::normalize($message);
             [$stderr] = self::cut($stderr === '' ? $message : rtrim($stderr)."\n".$message);
         }
         $wall = $stage['wall_time'] ?? null;
