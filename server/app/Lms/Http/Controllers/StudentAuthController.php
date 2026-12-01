@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Lms\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Lms\LmsNotice;
 use App\Lms\Models\Attempt;
 use App\Lms\Models\Exam;
 use App\Models\Pc;
@@ -24,7 +25,12 @@ class StudentAuthController extends Controller
 
     public function show()
     {
-        return view('lms.login', ['exams' => Exam::query()->where('status', 'open')->orderBy('title')->get(['id', 'title'])]);
+        return view('lms.login', [
+            'exams' => Exam::query()->where('status', 'open')->orderBy('title')->get(['id', 'title']),
+            // shown before the student enters: what the exam editor records (ETHICS "LMS exams")
+            'noticeTitle' => LmsNotice::TITLE,
+            'notice' => LmsNotice::text(),
+        ]);
     }
 
     public function login(Request $request)

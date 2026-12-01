@@ -30,6 +30,7 @@
       <button class="btn btn-solid btn-block">Enter exam</button>
     </form>
     @endif
+    <div class="note small" role="note"><span><b>{{ $noticeTitle }}.</b> {{ $notice }}</span></div>
     <div class="row small"><a href="{{ route('notice') }}">What does XephyGuard collect?</a></div>
   </div>
 </div></div>

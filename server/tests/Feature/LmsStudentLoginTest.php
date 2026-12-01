@@ -14,6 +14,7 @@ use App\Lms\Models\Run;
 use App\Models\AuditLog;
 use App\Models\Lab;
 use App\Models\Pc;
+use App\Models\Setting;
 use App\Models\Student;
 use App\Models\User;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -178,5 +179,25 @@ class LmsStudentLoginTest extends TestCase
 
         $this->assertSame([0, 0, 0, 0, 0, 0], [Option::count(), CodeTestCase::count(), Attempt::count(), Answer::count(),
             AttemptEvent::count(), Run::count()]);
+    }
+
+    public function test_the_sign_in_page_and_the_public_notice_say_what_the_exam_editor_records(): void
+    {
+        Setting::set('retention_days_raw', 90);
+        Setting::set('retention_days_reports', 1000);
+        $this->exam();
+
+        // before entering: the full notice, with this lab's retention periods (ETHICS "LMS exams")
+        foreach (['/lms/login', '/notice'] as $page) {
+            $this->get($page)->assertOk()
+                ->assertSee('Exams: what the exam editor records')
+                ->assertSee('recorded with its full text, also when the exam blocks pasting')
+                ->assertSee('Only the exam editor is recorded')
+                ->assertSee('deleted after 90 days')
+                ->assertSee('kept for 1000 days');
+        }
+        // the public notice no longer claims that nothing typed or pasted is ever kept
+        $this->get('/notice')->assertDontSee('The keys you press are never recorded.</span>', false)
+            ->assertSee('except what you write in the exam editor');
     }
 }
