@@ -33,7 +33,7 @@ Unicode true
 !ifndef CCC_DISCOVERY_PORT
   !define CCC_DISCOVERY_PORT "47474"
 !endif
-!define SVC_FAILURE_ARGS 'reset= 60 actions= restart/0/restart/0/restart/5000'
+!define SVC_FAILURE_ARGS 'reset= 86400 actions= restart/5000/restart/5000/restart/15000'
 
 Name "XephyGuard Agent ${VERSION}"
 OutFile "XephyGuard-Setup-${VERSION}.exe"
@@ -114,8 +114,14 @@ Function RestoreServiceFailure
     DetailPrint "Restoring XephyGuardAgent service recovery settings..."
     nsExec::ExecToLog 'sc.exe failure XephyGuardAgent ${SVC_FAILURE_ARGS}'
     Pop $0
+    ${If} $0 != 0
+      DetailPrint "WARNING: sc.exe failure restore failed (exit $0)."
+    ${EndIf}
     nsExec::ExecToLog 'sc.exe failureflag XephyGuardAgent 1'
     Pop $0
+    ${If} $0 != 0
+      DetailPrint "WARNING: sc.exe failureflag restore failed (exit $0)."
+    ${EndIf}
     StrCpy $SVC_FAILURE_DISABLED "0"
   ${EndIf}
 FunctionEnd
@@ -300,7 +306,7 @@ Section "Agent" SecAgent
     Pop $0
   ${EndIf}
 
-  ; service: LocalSystem, automatic, restart on failure (at once, at once, then after 5 s), reset after 60 s.
+  ; service: LocalSystem, automatic, restart on failure (5 s, 5 s, then 15 s), reset after 24 h (86400 s).
   ; An upgrade reconfigures the existing service: delete + create fails (1072, "marked for deletion") while
   ; anything holds a handle to it (services.msc, Task Manager), which would leave the PC with no service.
   nsExec::ExecToLog 'sc.exe create XephyGuardAgent binPath= "\"$INSTDIR\xephyguard-agent.exe\" run" start= auto obj= LocalSystem DisplayName= "XephyGuard Agent"'
@@ -317,11 +323,24 @@ Section "Agent" SecAgent
   Pop $0
   nsExec::ExecToLog 'sc.exe failure XephyGuardAgent ${SVC_FAILURE_ARGS}'
   Pop $0
+  ${If} $0 != 0
+    DetailPrint "ERROR: sc.exe failure failed (exit $0)."
+    SetErrorLevel 3
+  ${EndIf}
   nsExec::ExecToLog 'sc.exe failureflag XephyGuardAgent 1'
   Pop $0
+  ${If} $0 != 0
+    DetailPrint "ERROR: sc.exe failureflag failed (exit $0)."
+    SetErrorLevel 3
+  ${EndIf}
   StrCpy $SVC_FAILURE_DISABLED "0"
   ; only administrators may stop/reconfigure the service
   nsExec::ExecToLog 'sc.exe sdset XephyGuardAgent "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)"'
+  Pop $0
+  ${If} $0 != 0
+    DetailPrint "ERROR: sc.exe sdset failed (exit $0)."
+    SetErrorLevel 3
+  ${EndIf}
 
   ; outbound firewall rule for the agent only (no inbound ports are opened)
   nsExec::ExecToLog 'netsh advfirewall firewall delete rule name="XephyGuard Agent"'
@@ -425,6 +444,12 @@ Section "Agent" SecAgent
     ${EndIf}
   ${EndIf}
   nsExec::ExecToLog 'sc.exe start XephyGuardAgent'
+  Pop $0
+  ${If} $0 != 0
+  ${AndIf} $0 != 1056
+    DetailPrint "ERROR: sc.exe start XephyGuardAgent failed (exit $0)."
+    SetErrorLevel 4
+  ${EndIf}
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\XephyGuard" "DisplayName" "XephyGuard Agent"

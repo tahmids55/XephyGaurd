@@ -87,7 +87,7 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
   always wait with `GetOverlappedResult(dir, &ov, &n, TRUE)` before freeing stack `buf`/`ov`; keep a running
   `total_bytes` counter; canonicalize & dedupe watched dirs; cap the initial recursive walk and skip junctions. In
   `agent.cpp`, call `restart_watchers()` when the set of logged-in users changes (not only at boot/policy change).
-- [ ] 16. **BUG-02 (installer)** `installers/windows/xephyguard.nsi`: `Pop` and check exit codes of `sc failure`,
+- [x] 16. **BUG-02 (installer)** `installers/windows/xephyguard.nsi`: `Pop` and check exit codes of `sc failure`,
   `sc failureflag`, `sc sdset`, and `sc start`; change failure actions to `reset= 86400 actions= restart/5000/restart/5000/restart/15000`.
 - [ ] 17. **BUG-02 (agent)** `agent/core/src/agent.cpp`: move slow synchronous `netsh`/firewall/isolation/USB startup
   out of `Agent::Agent` constructor and call `plat_.service_host->notify_ready()` before running them in `Agent::run`
