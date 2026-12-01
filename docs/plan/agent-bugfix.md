@@ -48,9 +48,12 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
 - [x] 6. **BUG-10** `agent/apps/agent_main.cpp` + `agent/platform/windows`: call `net::net_init()` at the start of
   `main()` (and inside `NetworkIsolator::resolve` / `NetworkMonitor::open_sni_socket`) so `WSAStartup()` always runs
   before cached-policy firewall locks or raw sockets.
-- [ ] 7. **BUG-35.3** `data/signatures/processes.yaml`: give `proc.gpt4all` an `interpreters` list (or drop
+- [x] 7. **BUG-35.3** `data/signatures/processes.yaml`: give `proc.gpt4all` an `interpreters` list (or drop
   `cmdline_contains`). [ASK] for generic exe names (`jan`, `void`, `amp`, `lms`, `poe`, `comet`, `crush`, `goose`):
-  require a second signal or lower to alert-only. Validate with `compile_signatures.py`.
+  require a second signal or lower to alert-only. Validate with `compile_signatures.py`. *(Decision: lower to
+  alert-only (`severity: medium`): `proc.jan` and `proc.editor.void` lowered to `medium`, `lms`/`comet`/`poe` split
+  into `medium` rules `proc.lmstudio_cli`/`proc.desktop.comet`/`proc.desktop.poe`, `amp`/`crush`/`goose` kept in
+  `medium` `proc.cli.misc`.)*
 - [ ] 8. **BUG-21** `server/app/Services/Ingest/EventSchema.php`: allow `command_result.detail.processes` as a capped
   list of `{pid, exe, killed}` objects instead of letting `map2:32` drop integer-indexed items. Add feature/unit test.
 - [ ] 9. **BUG-22 (agent)** `agent/core/src/uplink.cpp`: on `collected`/`superseded` log an error once and back off
