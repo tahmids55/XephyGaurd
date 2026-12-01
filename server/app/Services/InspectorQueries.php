@@ -24,14 +24,20 @@ class InspectorQueries
     public function forPc(Pc $pc, ?LabSession $session, bool $withEvidence): array
     {
         $since = $session?->started_at ?? now()->subHours(24);
+        // Idle extension rule hits (an installed AI extension nobody is using) stay out of the timeline and AI traffic.
+        $idleExtension = fn ($e) => $e->type === 'rule_hit' && (
+            ($e->data['category'] ?? '') === 'extension'
+            && empty($e->data['context']['activity'] ?? '')
+            && ($e->data['mode'] ?? '') !== 'test'
+        );
+        // command_result: screen view acks a screen_lease every few seconds, which buried the timeline.
         $events = Event::query()->where('pc_id', $pc->id)->where('occurred_at', '>=', $since)
-            ->whereNotIn('type', ['key_stats', 'heartbeat', 'process_snapshot', 'extension_scan', 'artifact_scan'])->latest('occurred_at')->limit(200)->get(['type', 'occurred_at', 'data', 'user'])
-            ->reject(fn ($e) => $e->type === 'rule_hit' && (
-                ($e->data['category'] ?? '') === 'extension'
-                && empty($e->data['context']['activity'] ?? '')
-                && ($e->data['mode'] ?? '') !== 'test'
-            ))
+            ->whereNotIn('type', ['key_stats', 'heartbeat', 'process_snapshot', 'extension_scan', 'artifact_scan', 'command_result'])->latest('occurred_at')->limit(200)->get(['type', 'occurred_at', 'data', 'user'])
+            ->reject($idleExtension)
             ->values();
+        // Each tab reads its own event types, so busy types (window_focus, rule_hit) cannot push its rows out of a shared limit.
+        $ofTypes = fn (array $types, int $limit) => Event::query()->where('pc_id', $pc->id)->where('occurred_at', '>=', $since)
+            ->whereIn('type', $types)->latest('occurred_at')->limit($limit)->get(['type', 'occurred_at', 'data']);
         $latestSnap = Event::query()->where('pc_id', $pc->id)->where('type', 'process_snapshot')->latest('seq')->first(['occurred_at', 'data']);
         $latestExt = Event::query()->where('pc_id', $pc->id)->where('type', 'extension_scan')->latest('seq')->first(['occurred_at', 'data']);
         $latestArt = Event::query()->where('pc_id', $pc->id)->where('type', 'artifact_scan')->latest('seq')->first(['occurred_at', 'data']);
@@ -47,7 +53,7 @@ class InspectorQueries
         $netEvents = NetEvent::query()->where('pc_id', $pc->id)->where('occurred_at', '>=', $since)->latest('occurred_at')
             ->limit(100)->get(['host', 'path', 'layer', 'action', 'category', 'matched', 'occurred_at']);
 
-        $agentAiTraffic = $events->where('type', 'rule_hit')
+        $agentAiTraffic = $ofTypes(['rule_hit'], 500)->reject($idleExtension)
             ->filter(fn ($e) => ! empty($e->data['context']['domain'] ?? ''))
             ->values()
             ->map(fn ($e) => [
@@ -118,7 +124,7 @@ class InspectorQueries
             'traffic' => $this->trafficByHost($pc, $since),
             'log_urls' => PrivacySettings::logUrls()['enabled'],
             'ai_traffic' => $agentAiTraffic->concat($proxyAiTraffic)->sortByDesc('at')->values(),
-            'processes' => $events->whereIn('type', ['process_start', 'process_stop'])->values()
+            'processes' => $ofTypes(['process_start', 'process_stop'], 200)
                 ->map(fn ($e) => ['at' => $e->occurred_at->format('H:i:s'), 'type' => $e->type, 'pid' => $e->data['pid'] ?? null, 'exe' => $e->data['exe'] ?? '', 'rule' => $e->data['rule_id'] ?? '']),
             'adapters' => Event::query()->where('pc_id', $pc->id)->where('type', 'net_adapter')->latest('occurred_at')
                 ->limit(30)->get(['occurred_at', 'data'])->map(fn ($e) => [
@@ -133,7 +139,7 @@ class InspectorQueries
                     'default_route' => (bool) ($e->data['default_route'] ?? false),
                     'kind' => $e->data['kind'] ?? '',
                 ]),
-            'listening_ports' => $events->where('type', 'listening_port')->values()
+            'listening_ports' => $ofTypes(['listening_port'], 100)
                 ->map(fn ($e) => [
                     'at' => $e->occurred_at->format('H:i:s'),
                     'port' => $e->data['port'] ?? 0,
@@ -143,7 +149,7 @@ class InspectorQueries
                     'rule_id' => $e->data['rule_id'] ?? '',
                     'probed' => (bool) ($e->data['probed'] ?? false),
                 ]),
-            'devices' => $events->where('type', 'device')->values()
+            'devices' => $ofTypes(['device'], 100)
                 ->map(fn ($e) => [
                     'at' => $e->occurred_at->format('H:i:s'),
                     'action' => $e->data['action'] ?? '',
