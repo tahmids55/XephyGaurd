@@ -87,6 +87,13 @@ public:
     void on_evidence_jpeg(const IIpcServer::Peer& peer, std::string&& jpeg);
     /// Where checked evidence goes (default: the uplink). Tests capture it.
     void set_evidence_out_for_tests(std::function<void(EvidenceUpload)> f) { evidence_out_ = std::move(f); }
+    /// Override DNS resolution of cfg_.ccc_host (default: net::resolve_host_ips). Tests inject fixed IPs.
+    void set_host_resolver_for_tests(std::function<std::vector<std::string>(const std::string&)> f) {
+        host_resolver_ = std::move(f);
+        ccc_ips_host_.clear();
+        ccc_ips_cache_.clear();
+        ccc_ips_at_ms_ = 0;
+    }
 
     static constexpr int64_t kEvidenceGapMs = 30000;    // at most one auto screenshot per 30 s (DECISIONS #32)
     static constexpr int64_t kEvidenceReplyMs = 10000;  // the helper must answer within this
@@ -127,8 +134,9 @@ private:
     void flush_keystats(int64_t now, bool force);
     void flush_file_activity();
     void push_helper_config();
-    /// The policy's PAC URL if proxy_only and it is https:// on the CCC host; empty otherwise.
+    /// The policy's PAC URL if proxy_only and it is https:// on the CCC host or its resolved IP; empty otherwise.
     std::string effective_pac_url() const;
+    std::vector<std::string> ccc_host_ips() const;
     void apply_extension_blocklist();
     void notify_student(const std::string& title, const std::string& body, bool urgent);
     void restart_watchers();
@@ -223,6 +231,10 @@ private:
     int64_t last_evidence_req_ = 0;  // steady_ms() of the last request sent to a helper; 0 = never
     std::atomic<uint64_t> evidence_wait_conn_{0};  // read by the IPC thread: the one conn allowed to send a JPEG
     std::function<void(EvidenceUpload)> evidence_out_;
+    std::function<std::vector<std::string>(const std::string&)> host_resolver_;
+    mutable std::string ccc_ips_host_;
+    mutable std::vector<std::string> ccc_ips_cache_;
+    mutable int64_t ccc_ips_at_ms_ = 0;
     bool reevaluate_ = false;
 };
 

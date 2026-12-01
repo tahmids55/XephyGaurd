@@ -63,9 +63,10 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
   the agent authenticates its first mTLS call, instead of nulling `issued_token` on the first GET). Add server test.
   *(Decision: Option 1 — 60 s re-fetch window via `enrollments.collected_at` plus immediate burn of `issued_token` on
   first mTLS auth tracked by `agents.credentials_confirmed_at`.)*
-- [ ] 11. **BUG-32** [ASK] `agent/core/src/agent.cpp` + `util.cpp`: accept `proxy_pac_url` when its host matches
+- [x] 11. **BUG-32** [ASK] `agent/core/src/agent.cpp` + `util.cpp`: accept `proxy_pac_url` when its host matches
   `cfg_.ccc_host` or the resolved IP the agent connects to (alternative: server builds `proxy_pac_url` from the host the
-  agent used, or agent builds `https://<ccc_host>/proxy.pac`). Update tests.
+  agent used, or agent builds `https://<ccc_host>/proxy.pac`). Update tests. *(Decision: Option 1 — agent accepts
+  `https://` PAC URLs matching `cfg_.ccc_host` or its resolved IP(s) via `net::resolve_host_ips`, cached for 60 s.)*
 
 ### Wave 2: Rollout blockers — crashes, races, restart, tamper resistance (MUST DO before rollout)
 - [ ] 12. **BUG-12** `agent/platform/windows/ipc_pipe_win.cpp`:

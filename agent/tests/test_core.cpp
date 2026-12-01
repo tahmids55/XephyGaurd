@@ -588,6 +588,16 @@ TEST_CASE("PAC URLs are only trusted as https on the CCC host (F97)") {
     CHECK_FALSE(trusted_pac_url("https://192.168.10.2:80x/p.pac", "192.168.10.2"));
     CHECK_FALSE(trusted_pac_url("https://192.168.10.2/p\".pac", "192.168.10.2"));
     CHECK_FALSE(trusted_pac_url("https://192.168.10.2/proxy.pac", ""));
+    // Resolved IPs of a hostname CCC are also trusted (BUG-32), still requiring https and clean URL syntax.
+    const std::vector<std::string> resolved = {"192.168.10.2", "fd00::2"};
+    CHECK(trusted_pac_url("https://192.168.10.2/proxy.pac", "ccc.lab.edu", resolved));
+    CHECK(trusted_pac_url("https://192.168.10.2:443/proxy.pac", "ccc.lab.edu", resolved));
+    CHECK(trusted_pac_url("https://[FD00::2]/proxy.pac", "ccc.lab.edu", resolved));
+    CHECK(trusted_pac_url("https://[fd00::2]/proxy.pac", "ccc.lab.edu", {"[fd00::2]"}));
+    CHECK_FALSE(trusted_pac_url("http://192.168.10.2/proxy.pac", "ccc.lab.edu", resolved));
+    CHECK_FALSE(trusted_pac_url("https://192.168.10.99/proxy.pac", "ccc.lab.edu", resolved));
+    CHECK_FALSE(trusted_pac_url("https://192.168.10.2@evil/proxy.pac", "ccc.lab.edu", resolved));
+    CHECK_FALSE(trusted_pac_url("https://192.168.10.2/proxy.pac", "", resolved));
 }
 
 TEST_CASE("copy source: focused file attached only to the same app") {

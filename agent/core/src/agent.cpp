@@ -977,16 +977,35 @@ void Agent::apply_extension_blocklist() {
                                                                              : std::vector<std::string>{});
 }
 
+std::vector<std::string> Agent::ccc_host_ips() const {
+    if (cfg_.ccc_host.empty()) return {};
+    constexpr int64_t kCacheTtlMs = 60000;
+    const int64_t now = steady_ms();
+    if (ccc_ips_host_ == cfg_.ccc_host && !ccc_ips_cache_.empty() && now - ccc_ips_at_ms_ < kCacheTtlMs) {
+        return ccc_ips_cache_;
+    }
+    auto ips = host_resolver_ ? host_resolver_(cfg_.ccc_host) : net::resolve_host_ips(cfg_.ccc_host);
+    if (!ips.empty()) {
+        ccc_ips_host_ = cfg_.ccc_host;
+        ccc_ips_cache_ = ips;
+        ccc_ips_at_ms_ = now;
+    }
+    return ips;
+}
+
 std::string Agent::effective_pac_url() const {
     if (policy_.proxy_mode != "proxy_only" || policy_.proxy_pac_url.empty()) return {};
-    // Written into browser policies and HKCU for every user: only an HTTPS PAC on the CCC itself, so neither a
-    // bad policy value nor a LAN host serving a forged PAC over plain HTTP can redirect the lab's traffic (F97).
-    if (!trusted_pac_url(policy_.proxy_pac_url, cfg_.ccc_host)) {
-        log::warn("policy: ignoring proxy_pac_url {} (must be https on {})", limit(policy_.proxy_pac_url, 200),
-                  cfg_.ccc_host);
-        return {};
+    // Written into browser policies and HKCU for every user: only an HTTPS PAC on the CCC itself (either its
+    // configured host or a resolved IP of that host), so neither a bad policy value nor a LAN host serving a
+    // forged PAC over plain HTTP can redirect the lab's traffic (F97, BUG-32).
+    if (trusted_pac_url(policy_.proxy_pac_url, cfg_.ccc_host)) return policy_.proxy_pac_url;
+    if (istarts_with(policy_.proxy_pac_url, "https://") && !cfg_.ccc_host.empty() &&
+        trusted_pac_url(policy_.proxy_pac_url, cfg_.ccc_host, ccc_host_ips())) {
+        return policy_.proxy_pac_url;
     }
-    return policy_.proxy_pac_url;
+    log::warn("policy: ignoring proxy_pac_url {} (must be https on {} or its resolved IP)",
+              limit(policy_.proxy_pac_url, 200), cfg_.ccc_host);
+    return {};
 }
 
 void Agent::notify_student(const std::string& title, const std::string& body, bool urgent) {

@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace xg::net {
 
@@ -40,6 +41,8 @@ private:
 
 /// Plain TCP connect helper shared with TLS (returns socket fd/handle or -1).
 long long tcp_connect(const std::string& host, uint16_t port, int timeout_ms, std::string* err);
+/// Resolves `host` (DNS name or IP literal, optional IPv6 brackets) to canonical lowercase IP strings.
+std::vector<std::string> resolve_host_ips(const std::string& host);
 void socket_close(long long s);
 bool net_init();  // WSAStartup on Windows, no-op elsewhere
 

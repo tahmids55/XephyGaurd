@@ -687,6 +687,50 @@ TEST_CASE("agent pushes proxy_pac_url to helper in proxy_only mode") {
     CHECK(h.ipc->count_containing("\"proxy_pac_url\":\"\"") >= 1);
 }
 
+TEST_CASE("agent accepts proxy_pac_url matching resolved IP of ccc_host (BUG-32)") {
+    Harness h("ccc.lab.edu");
+    int resolve_calls = 0;
+    h.agent->set_host_resolver_for_tests([&](const std::string& host) {
+        ++resolve_calls;
+        CHECK(host == "ccc.lab.edu");
+        return std::vector<std::string>{"192.168.10.2", "fd00::2"};
+    });
+
+    auto p = Policy::default_for(Mode::practice);
+    p.proxy_mode = "proxy_only";
+
+    // Matching ccc_host directly works without invoking DNS resolution.
+    p.proxy_pac_url = "https://ccc.lab.edu/proxy.pac";
+    h.agent->apply_policy(p);
+    CHECK(h.ipc->count_containing("https://ccc.lab.edu/proxy.pac") >= 1);
+    CHECK(resolve_calls == 0);
+
+    // Server sends https://<ccc_ip>/proxy.pac while agent connects by DNS hostname: accepted and cached.
+    p.proxy_pac_url = "https://192.168.10.2/proxy.pac";
+    h.agent->apply_policy(p);
+    CHECK(h.ipc->count_containing("https://192.168.10.2/proxy.pac") >= 1);
+    CHECK(resolve_calls == 1);
+
+    // IPv6 resolved address also accepted using cached resolution.
+    p.proxy_pac_url = "https://[fd00::2]/proxy.pac";
+    h.agent->apply_policy(p);
+    CHECK(h.ipc->count_containing("https://[fd00::2]/proxy.pac") >= 1);
+    CHECK(resolve_calls == 1);
+
+    // Plain HTTP and unrelated IPs/hosts are still rejected.
+    p.proxy_pac_url = "http://192.168.10.2/proxy.pac";
+    h.agent->apply_policy(p);
+    CHECK(h.ipc->count_containing("http://192.168.10.2/proxy.pac") == 0);
+
+    p.proxy_pac_url = "https://192.168.10.99/proxy.pac";
+    h.agent->apply_policy(p);
+    CHECK(h.ipc->count_containing("192.168.10.99") == 0);
+
+    p.proxy_pac_url = "https://evil.example/proxy.pac";
+    h.agent->apply_policy(p);
+    CHECK(h.ipc->count_containing("evil.example") == 0);
+}
+
 TEST_CASE("agent heartbeat reports honest capabilities.gpu from IGpuMonitor::available") {
     struct StubGpu final : public IGpuMonitor {
         bool avail = false;

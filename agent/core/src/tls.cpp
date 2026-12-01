@@ -4,6 +4,7 @@
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
 
+#include <algorithm>
 #include <cstring>
 
 #include "xg/util.hpp"
@@ -47,6 +48,32 @@ void socket_close(long long s) {
 #else
     ::close(int(s));
 #endif
+}
+
+std::vector<std::string> resolve_host_ips(const std::string& host) {
+    std::vector<std::string> out;
+    std::string h = host;
+    if (h.size() > 2 && h.front() == '[' && h.back() == ']') h = h.substr(1, h.size() - 2);
+    if (h.empty() || !net_init()) return out;
+    addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* res = nullptr;
+    if (getaddrinfo(h.c_str(), nullptr, &hints, &res) != 0 || !res) return out;
+    for (addrinfo* a = res; a; a = a->ai_next) {
+        char buf[INET6_ADDRSTRLEN]{};
+        const char* p = nullptr;
+        if (a->ai_family == AF_INET) {
+            p = inet_ntop(AF_INET, &reinterpret_cast<const sockaddr_in*>(a->ai_addr)->sin_addr, buf, sizeof buf);
+        } else if (a->ai_family == AF_INET6) {
+            p = inet_ntop(AF_INET6, &reinterpret_cast<const sockaddr_in6*>(a->ai_addr)->sin6_addr, buf, sizeof buf);
+        }
+        if (!p) continue;
+        std::string ip = to_lower(p);
+        if (std::find(out.begin(), out.end(), ip) == out.end()) out.push_back(std::move(ip));
+    }
+    freeaddrinfo(res);
+    return out;
 }
 
 static void set_timeouts(sock_t s, int ms) {
