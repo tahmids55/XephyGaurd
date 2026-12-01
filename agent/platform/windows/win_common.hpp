@@ -42,6 +42,10 @@ private:
 std::unique_ptr<INetworkIsolator> make_network_isolator();
 std::vector<std::string> resolve_ipv4_for_tests(const std::string& host);
 std::unique_ptr<IDeviceMonitor> make_device_monitor();
+std::string device_path_to_instance_id_for_tests(const std::string& sym_link);
+bool extract_usb_vid_pid_for_tests(const std::string& id, std::string& vid, std::string& pid);
+std::optional<DeviceInfo> parse_usbstor_with_parent_for_tests(const std::string& sym_link, const char* action,
+                                                              const std::string& parent_dev_id);
 std::unique_ptr<IExtensionScanner> make_extension_scanner();
 std::unique_ptr<IFileWatcher> make_file_watcher();
 std::unique_ptr<ISystemInfo> make_system_info();

@@ -147,7 +147,7 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
   - [ASK] CDN false positives: require SNI / 5-tuple match rather than raw shared-CDN IP mapping. *(Decision: Option A —
     strict SNI 5-tuple match via bounded 5-min TTL `SniFlowTable` plus `hints_.process_domains` fallback for dedicated AI
     apps; drop `DnsGetCacheDataTable`/`DnsQuery_W` and raw `ip_to_domains_` completely.)*
-- [ ] 27. **BUG-18** `agent/platform/windows/device_win.cpp`: fix Session 0 USB arrival/removal notifications by using
+- [x] 27. **BUG-18** `agent/platform/windows/device_win.cpp`: fix Session 0 USB arrival/removal notifications by using
   `CM_Register_Notification` (`cfgmgr32.dll`, works natively in Session 0 without any window) or
   `RegisterDeviceNotificationW(..., DEVICE_NOTIFY_SERVICE_HANDLE)`; fix early-`stop()` deadlock, unregister handles on
   stop, and resolve VID/PID for `USBSTOR` parent devices.

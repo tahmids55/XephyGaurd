@@ -649,4 +649,39 @@ TEST_CASE("Windows SniFlowTable enforces 5-tuple matching, TTL, cap, and port-re
     }
 }
 
+TEST_CASE("Windows DeviceMonitor uses CM_Register_Notification, stops cleanly, and resolves USBSTOR VID/PID (BUG-18)") {
+    CHECK(win::device_path_to_instance_id_for_tests(
+              R"(\\?\USBSTOR#Disk&Ven_SanDisk&Prod_Ultra&Rev_1.00#4C53000123456789&0#{53f56307-b6bf-11d0-94f2-00a0c91efb8b})") ==
+          R"(USBSTOR\Disk&Ven_SanDisk&Prod_Ultra&Rev_1.00\4C53000123456789&0)");
+
+    auto d = win::parse_usbstor_with_parent_for_tests(
+        R"(\\?\USBSTOR#Disk&Ven_SanDisk&Prod_Ultra&Rev_1.00#4C53000123456789&0#{53f56307-b6bf-11d0-94f2-00a0c91efb8b})",
+        "add", R"(USB\VID_0781&PID_5583\4C53000123456789)");
+    REQUIRE(d.has_value());
+    CHECK(d->devclass == "usb_storage");
+    CHECK(d->action == "add");
+    CHECK(d->vendor_id == "0781");
+    CHECK(d->product_id == "5583");
+    CHECK(d->serial_hash.size() == 16);
+
+    // Internal non-USBSTOR disks are ignored.
+    CHECK_FALSE(win::parse_usbstor_with_parent_for_tests(
+                    R"(\\?\SCSI#Disk&Ven_NVMe&Prod_SSD#4&1234&0&000000#{53f56307-b6bf-11d0-94f2-00a0c91efb8b})",
+                    "add", R"(PCI\VEN_144D&DEV_A808\0000)")
+                    .has_value());
+
+    std::string vid, pid;
+    CHECK_FALSE(win::extract_usb_vid_pid_for_tests("USB\\VID_ZZZZ&PID_12", vid, pid));
+    CHECK(vid.empty());
+    CHECK(pid.empty());
+
+    // Repeated start + immediate stop exercises CM_Register_Notification / CM_Unregister_Notification without deadlock.
+    auto dm = win::make_device_monitor();
+    (void)dm->scan();
+    for (int i = 0; i < 5; ++i) {
+        REQUIRE(dm->start([](const DeviceInfo&) {}));
+        dm->stop();
+    }
+}
+
 #endif
