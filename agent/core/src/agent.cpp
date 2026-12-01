@@ -1204,20 +1204,22 @@ void Agent::on_file_activity(const FileActivity& a) {
 void Agent::on_key(int64_t t, bool backspace, bool paste_chord) {
     if (paste_chord) {
         // Ask the user's helper to measure the clipboard being pasted (size/lines/code-likeness only).
-        ++paste_chords_;
+        if (input_running_) keys_.on_paste_chord(t, now_ms());
+        else ++paste_chords_;
         if (plat_.ipc && policy_.collect.clipboard) plat_.ipc->broadcast(ipc::line({{"t", "paste_probe"}}));
         return;
     }
-    if (input_running_) keys_.on_key(t, backspace);
+    if (input_running_) keys_.on_key(t, backspace, now_ms());
 }
 
 void Agent::flush_keystats(int64_t now, bool force) {
-    const std::optional<KeyStatsWindow> w = keys_.flush(now, force);
-    const uint32_t chords = std::exchange(paste_chords_, 0u);
-    if (!w && chords == 0) return;
+    const int64_t wall = now_ms();
+    const std::optional<KeyStatsWindow> w = keys_.flush(now, force, wall);
+    const uint32_t legacy_chords = std::exchange(paste_chords_, 0u);
+    if (!w && legacy_chords == 0) return;
     if (!policy_.collect.keys) return;
-    json j = w ? w->to_json() : json{{"window_start", now}, {"keys", 0}};
-    j["paste_chords"] = chords;
+    json j = w ? w->to_json() : json{{"window_start", wall}, {"keys", 0}};
+    j["paste_chords"] = (w ? w->paste_chords : 0u) + legacy_chords;
     j["user"] = active_user();
     j["source"] = "service";
     sink_->emit(ev::key_stats, j);
@@ -1703,7 +1705,7 @@ void Agent::run_periodic(int64_t now) {
     if (p.collect.network && due("tunnels", 10)) scan_tunnels();
     if (p.collect.extensions && (std::exchange(rescan_extensions_, false) || due("ext", p.intervals.extension_scan_s)))
         scan_extensions();
-    flush_keystats(now_ms(), false);
+    flush_keystats(steady_ms(), false);
     if (due("files", 10)) flush_file_activity();
     if (p.collect.gpu && due("gpu", p.intervals.gpu_sample_s)) sample_gpu();
     if (due("integrity", p.intervals.integrity_check_s)) check_integrity(false);
@@ -1885,7 +1887,7 @@ int Agent::run(std::atomic<bool>& stop) {
     log::info("agent stopping");
     if (plat_.service_host) plat_.service_host->notify_stopping();
     sink_->emit(ev::agent_stopping, {{"reason", "service_stop"}, {"uptime_s", (steady_ms() - started_steady_) / 1000}});
-    flush_keystats(now_ms(), true);
+    flush_keystats(steady_ms(), true);
     flush_file_activity();
     // Stop producers first, so nothing posts into a core that no longer runs.
     if (plat_.processes) plat_.processes->stop();

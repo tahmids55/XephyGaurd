@@ -841,3 +841,52 @@ TEST_CASE("scan_artifacts deduplicates canonical paths, skips step-1 junctions/s
     fs::remove(root_link, ec);
     fs::remove_all(base, ec);
 }
+
+TEST_CASE("KeyStatsAggregator uses monotonic steady timestamps for IKI and includes paste_chords in the same window (BUG-29)") {
+    KeyStatsAggregator agg(5);
+    // Steady clock advances monotonically while wall clock jumps backwards mid-window (NTP step).
+    const int64_t s0 = 100'000;
+    const int64_t wall_initial = 1'700'000'000'000LL;
+    for (int i = 0; i < 10; ++i) {
+        const int64_t wall = (i < 5) ? (wall_initial + i * 100) : (wall_initial - 3'600'000 + i * 100);
+        agg.on_key(s0 + i * 100, i == 3, wall);
+    }
+    agg.on_paste_chord(s0 + 1200, wall_initial - 3'600'000);
+    agg.on_paste_chord(s0 + 2200, wall_initial - 3'600'000);
+
+    CHECK_FALSE(agg.flush(s0 + 4000, false, wall_initial));
+    const auto w = agg.flush(s0 + 6000, false, wall_initial);
+    REQUIRE(w);
+    CHECK(w->keys == 10);
+    CHECK(w->backspaces == 1);
+    CHECK(w->paste_chords == 2);
+    CHECK(w->iki_mean_ms == Catch::Approx(100.0));
+    CHECK(w->bursts == 1);
+    CHECK(w->window_start_ms == wall_initial);  // wall clock start preserved
+    const json j = w->to_json();
+    CHECK(j["paste_chords"] == 2);
+    CHECK(keystats_from_helper(j)["paste_chords"] == 2);
+
+    // Paste-chord-only window still flushes with keys=0, paste_chords=1 (no separate service row needed).
+    agg.on_paste_chord(s0 + 10'500, wall_initial + 10'500);
+    const auto w2 = agg.flush(s0 + 16'000, false, wall_initial + 16'000);
+    REQUIRE(w2);
+    CHECK(w2->keys == 0);
+    CHECK(w2->paste_chords == 1);
+}
+
+TEST_CASE("isolation::blocked_ipv6_ranges carves public IPv6 CCC addresses out of 2000::/3 (BUG-31)") {
+    CHECK(isolation::blocked_ipv6_ranges({}) == std::vector<std::string>{"2000::/3"});
+    CHECK(isolation::blocked_ipv6_ranges({"192.168.1.10", "fe80::1", "fd00::1", "::1"}) ==
+          std::vector<std::string>{"2000::/3"});
+
+    const auto carved = isolation::blocked_ipv6_ranges({"2001:db8::10"});
+    REQUIRE(carved.size() == 2);
+    CHECK(carved[0] == "2000::-2001:db8::f");
+    CHECK(carved[1] == "2001:db8::11-3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff");
+
+    // Edge of global unicast space (2000::) produces a single remaining range.
+    const auto edge = isolation::blocked_ipv6_ranges({"2000::"});
+    REQUIRE(edge.size() == 1);
+    CHECK(edge[0] == "2000::1-3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff");
+}

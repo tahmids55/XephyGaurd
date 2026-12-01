@@ -25,4 +25,8 @@ bool is_public_ip(const std::string& ip);
 /// IPv6 global-unicast space (everything else - link-local, ULA, multicast - stays reachable).
 inline const char* blocked_ipv6_prefix() { return "2000::/3"; }
 
+/// IPv6 global-unicast space (2000::/3) with any public IPv6 addresses in `exempt_ips` carved out (BUG-31).
+/// Returns {"2000::/3"} when no global-unicast IPv6 address is exempted.
+std::vector<std::string> blocked_ipv6_ranges(const std::vector<std::string>& exempt_ips);
+
 }  // namespace xg::isolation

@@ -9,9 +9,9 @@ namespace xg {
 json KeyStatsWindow::to_json() const {
     auto r = [](double v) { return std::round(v * 10.0) / 10.0; };
     return json{{"window_start", window_start_ms}, {"window_s", window_s}, {"keys", keys}, {"backspaces", backspaces},
-                {"backspace_ratio", r(backspace_ratio() * 100.0) / 100.0}, {"iki_mean", r(iki_mean_ms)},
-                {"iki_median", r(iki_median_ms)}, {"iki_p90", r(iki_p90_ms)}, {"iki_std", r(iki_std_ms)},
-                {"bursts", bursts}, {"max_pause", max_pause_ms}};
+                {"paste_chords", paste_chords}, {"backspace_ratio", r(backspace_ratio() * 100.0) / 100.0},
+                {"iki_mean", r(iki_mean_ms)}, {"iki_median", r(iki_median_ms)}, {"iki_p90", r(iki_p90_ms)},
+                {"iki_std", r(iki_std_ms)}, {"bursts", bursts}, {"max_pause", max_pause_ms}};
 }
 
 json keystats_from_helper(const json& m) {
@@ -37,19 +37,32 @@ json keystats_from_helper(const json& m) {
     return out;
 }
 
-void KeyStatsAggregator::on_key(int64_t t, bool is_backspace) {
-    if (times_.empty() && start_ == 0) start_ = t - (t % window_ms_);
-    times_.emplace_back(t, is_backspace);
-    last_key_ = t;
+void KeyStatsAggregator::open_window_if_needed(int64_t steady_t, int64_t wall_ms) {
+    if (start_ != 0) return;
+    start_ = steady_t >= 0 ? (steady_t - (steady_t % window_ms_)) : steady_t;
+    wall_start_ = (wall_ms > 0) ? (wall_ms - (steady_t - start_)) : start_;
 }
 
-std::optional<KeyStatsWindow> KeyStatsAggregator::flush(int64_t now, bool force) {
+void KeyStatsAggregator::on_key(int64_t steady_t, bool is_backspace, int64_t wall_ms) {
+    if (!times_.empty() && steady_t < times_.back().first) steady_t = times_.back().first;
+    open_window_if_needed(steady_t, wall_ms);
+    times_.emplace_back(steady_t, is_backspace);
+    last_key_ = steady_t;
+}
+
+void KeyStatsAggregator::on_paste_chord(int64_t steady_t, int64_t wall_ms) {
+    if (!paste_chords_.empty() && steady_t < paste_chords_.back()) steady_t = paste_chords_.back();
+    open_window_if_needed(steady_t, wall_ms);
+    paste_chords_.push_back(steady_t);
+}
+
+std::optional<KeyStatsWindow> KeyStatsAggregator::flush(int64_t steady_now, bool force, int64_t wall_now) {
     if (start_ == 0) return std::nullopt;
-    if (!force && now < start_ + window_ms_) return std::nullopt;
+    if (!force && steady_now < start_ + window_ms_) return std::nullopt;
     KeyStatsWindow w;
-    w.window_start_ms = start_;
+    w.window_start_ms = wall_start_;
     w.window_s = window_s_;
-    // Keys belonging to the closed window; anything later stays for the next window.
+    // Keys and paste chords belonging to the closed window; anything later stays for the next window.
     const int64_t end = force ? INT64_MAX : start_ + window_ms_;
     auto split = std::partition_point(times_.begin(), times_.end(), [&](const auto& k) { return k.first < end; });
     std::vector<int64_t> in;
@@ -58,11 +71,16 @@ std::optional<KeyStatsWindow> KeyStatsAggregator::flush(int64_t now, bool force)
         if (it->second) ++w.backspaces;
     }
     times_.erase(times_.begin(), split);
+
+    auto p_split = std::partition_point(paste_chords_.begin(), paste_chords_.end(), [&](int64_t t) { return t < end; });
+    w.paste_chords = uint32_t(std::distance(paste_chords_.begin(), p_split));
+    paste_chords_.erase(paste_chords_.begin(), p_split);
+
     w.keys = uint32_t(in.size());
     if (in.size() >= 2) {
         std::vector<double> iki;
         iki.reserve(in.size() - 1);
-        for (size_t i = 1; i < in.size(); ++i) iki.push_back(double(in[i] - in[i - 1]));
+        for (size_t i = 1; i < in.size(); ++i) iki.push_back(double(std::max<int64_t>(0, in[i] - in[i - 1])));
         const double mean = std::accumulate(iki.begin(), iki.end(), 0.0) / double(iki.size());
         double var = 0;
         for (double v : iki) var += (v - mean) * (v - mean);
@@ -80,9 +98,20 @@ std::optional<KeyStatsWindow> KeyStatsAggregator::flush(int64_t now, bool force)
         }
         if (run >= 8) ++w.bursts;
     }
-    if (times_.empty()) start_ = 0;
-    else start_ = times_.front().first - (times_.front().first % window_ms_);
-    if (w.keys == 0) return std::nullopt;
+    if (times_.empty() && paste_chords_.empty()) {
+        start_ = 0;
+        wall_start_ = 0;
+    } else {
+        int64_t next_t = INT64_MAX;
+        if (!times_.empty()) next_t = std::min(next_t, times_.front().first);
+        if (!paste_chords_.empty()) next_t = std::min(next_t, paste_chords_.front());
+        const int64_t new_start = next_t >= 0 ? (next_t - (next_t % window_ms_)) : next_t;
+        if (wall_now > 0) wall_start_ = wall_now - (steady_now - new_start);
+        else if (wall_start_ != start_) wall_start_ += (new_start - start_);
+        else wall_start_ = new_start;
+        start_ = new_start;
+    }
+    if (w.keys == 0 && w.paste_chords == 0) return std::nullopt;
     return w;
 }
 

@@ -6,6 +6,7 @@
 #include "win_common.hpp"  // must precede other Windows SDK headers
 #include <shellapi.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -224,6 +225,7 @@ public:
     bool start(std::function<void(int64_t, bool, bool)> cb) override {
         stop();
         cb_ = std::move(cb);
+        held_.fill(0);
         ring_.reset();
         wake_pending_.store(false, std::memory_order_relaxed);
         wake_ev_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
@@ -258,21 +260,36 @@ public:
         }
     }
 
+    static bool filter_key_event(std::array<uint8_t, 256>& held, WPARAM wp, DWORD vk, DWORD flags) {
+        if (wp == WM_KEYUP || wp == WM_SYSKEYUP) {
+            if (vk < held.size()) held[vk] = 0;
+            return false;
+        }
+        if (wp != WM_KEYDOWN && wp != WM_SYSKEYDOWN) return false;
+        const bool modifier = vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL || vk == VK_SHIFT ||
+                              vk == VK_LSHIFT || vk == VK_RSHIFT || vk == VK_MENU || vk == VK_LMENU ||
+                              vk == VK_RMENU;
+        if (modifier) return false;
+        // Ignore OS key-repeat events while a physical key stays held down (BUG-29); injected events still count.
+        if (vk < held.size() && (flags & LLKHF_INJECTED) == 0) {
+            if (held[vk] != 0) return false;
+            held[vk] = 1;
+        }
+        return true;
+    }
+
 private:
     static LRESULT CALLBACK ll_keyboard(int code, WPARAM wp, LPARAM lp) {
-        if (code == HC_ACTION && (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN)) {
+        if (code == HC_ACTION) {
             if (auto* inst = g_input_monitor.load(std::memory_order_acquire)) {
                 const auto* k = reinterpret_cast<KBDLLHOOKSTRUCT*>(lp);
                 // injected keys (SendInput, auto-typers) are counted too: they are part of what we measure
                 const DWORD vk = k->vkCode;
-                const bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-                const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-                const bool modifier = vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL || vk == VK_SHIFT ||
-                                      vk == VK_LSHIFT || vk == VK_RSHIFT || vk == VK_MENU || vk == VK_LMENU ||
-                                      vk == VK_RMENU;
-                if (!modifier) {
+                if (filter_key_event(inst->held_, wp, vk, k->flags)) {
+                    const bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+                    const bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
                     inst->enqueue_from_hook(
-                        KeyEvent{now_ms(), vk == VK_BACK, (ctrl && vk == 'V') || (shift && vk == VK_INSERT)});
+                        KeyEvent{steady_ms(), vk == VK_BACK, (ctrl && vk == 'V') || (shift && vk == VK_INSERT)});
                 }
             }
         }
@@ -317,6 +334,7 @@ private:
     }
     HHOOK hook_ = nullptr;
     std::function<void(int64_t, bool, bool)> cb_;
+    std::array<uint8_t, 256> held_{};
     SpscRing<KeyEvent, 256> ring_;
     std::atomic<bool> wake_pending_{false};
     std::atomic<bool> dispatch_running_{false};
@@ -606,6 +624,13 @@ private:
 std::unique_ptr<IWindowMonitor> make_window_monitor() { return std::make_unique<WindowMonitor>(); }
 std::unique_ptr<IClipboardMonitor> make_clipboard_monitor() { return std::make_unique<ClipboardMonitor>(); }
 std::unique_ptr<IInputTimingMonitor> make_input_monitor() { return std::make_unique<InputMonitor>(); }
+bool filter_ll_key_for_tests(uint8_t held[256], WPARAM wp, DWORD vk, DWORD flags) {
+    std::array<uint8_t, 256> arr{};
+    std::memcpy(arr.data(), held, arr.size());
+    const bool keep = InputMonitor::filter_key_event(arr, wp, vk, flags);
+    std::memcpy(held, arr.data(), arr.size());
+    return keep;
+}
 std::unique_ptr<IStudentUi> make_student_ui() { return std::make_unique<TrayUi>(); }
 std::unique_ptr<IStudentUi> make_student_ui_for_tests(TrayTestHooks hooks, HWND* out_hwnd, UINT* out_taskbar_msg) {
     return std::make_unique<TrayUi>(std::move(hooks), out_hwnd, out_taskbar_msg);

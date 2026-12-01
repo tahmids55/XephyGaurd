@@ -51,6 +51,9 @@ private:
 };
 std::unique_ptr<INetworkIsolator> make_network_isolator();
 std::vector<std::string> resolve_ipv4_for_tests(const std::string& host);
+std::string blocked_remote_for_tests(const std::vector<std::string>& exempt_ips);
+bool firewall_rule_enforced_for_tests(bool enabled, long action, long direction, long protocol,
+                                      const std::wstring& remote_ports, bool expect_udp_443);
 std::unique_ptr<IDeviceMonitor> make_device_monitor();
 std::string device_path_to_instance_id_for_tests(const std::string& sym_link);
 bool extract_usb_vid_pid_for_tests(const std::string& id, std::string& vid, std::string& pid);
@@ -75,6 +78,8 @@ std::unique_ptr<ITrustStore> make_trust_store();
 std::unique_ptr<IWindowMonitor> make_window_monitor();
 std::unique_ptr<IClipboardMonitor> make_clipboard_monitor();
 std::unique_ptr<IInputTimingMonitor> make_input_monitor();
+/// Helper for unit-testing Windows WH_KEYBOARD_LL held-key auto-repeat filtering (BUG-29).
+bool filter_ll_key_for_tests(uint8_t held[256], WPARAM wp, DWORD vk, DWORD flags);
 std::unique_ptr<IStudentUi> make_student_ui();
 /// Test hooks for Windows TrayUi (BUG-25 + BUG-36) avoiding real shell/MessageBox side effects.
 struct TrayIconSnapshot {

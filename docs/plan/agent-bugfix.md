@@ -213,7 +213,7 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
   - [ASK] whether Windows needs `set_lab_dns()` for `gateway` mode (skip if using `proxy_only` or router/DHCP DNS).
     *(Decision: Option A — keep `set_lab_dns()` as a documented no-op on Windows logging once when gateway mode requests
     DNS pinning; document that Windows gateway deployments rely on `proxy_only` or router/DHCP DNS.)*
-- [ ] 38. **BUG-29 + BUG-31** `agent/platform/windows` + `agent/core`:
+- [x] 38. **BUG-29 + BUG-31** `agent/platform/windows` + `agent/core`:
   - `BUG-29`: ignore held-key auto-repeat in `ll_keyboard`; compute IKI from `steady_ms()` in `KeyStatsAggregator`; track
     `paste_chords` inside the helper's `KeyStatsAggregator` window on Windows instead of emitting separate zero-key
     `"service"` rows.

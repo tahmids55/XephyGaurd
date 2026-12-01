@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "win_common.hpp"
+#include <netfw.h>
 #include <shellapi.h>
 #include "xg/ipc_framing.hpp"
 #include "xg/policy.hpp"
@@ -947,6 +948,59 @@ TEST_CASE("Windows SystemInfo retries GetAdaptersAddresses, resolves session pro
     // set_lab_dns() is a documented no-op on Windows (Option A).
     CHECK_NOTHROW(sys->set_lab_dns("192.168.10.2"));
     CHECK_NOTHROW(sys->set_lab_dns(""));
+}
+
+TEST_CASE("Windows WH_KEYBOARD_LL filter ignores physical held-key auto-repeat and keeps injected keys (BUG-29)") {
+    uint8_t held[256] = {};
+    // Modifier keys are never counted.
+    CHECK_FALSE(win::filter_ll_key_for_tests(held, WM_KEYDOWN, VK_CONTROL, 0));
+    CHECK_FALSE(win::filter_ll_key_for_tests(held, WM_KEYDOWN, VK_LSHIFT, 0));
+
+    // Physical key press counts once; repeated WM_KEYDOWN while held is ignored until WM_KEYUP.
+    CHECK(win::filter_ll_key_for_tests(held, WM_KEYDOWN, 'A', 0));
+    CHECK_FALSE(win::filter_ll_key_for_tests(held, WM_KEYDOWN, 'A', 0));
+    CHECK_FALSE(win::filter_ll_key_for_tests(held, WM_KEYDOWN, 'A', 0));
+    CHECK_FALSE(win::filter_ll_key_for_tests(held, WM_KEYUP, 'A', 0));
+    CHECK(win::filter_ll_key_for_tests(held, WM_KEYDOWN, 'A', 0));
+
+    // Injected SendInput/auto-typer keydowns are always counted.
+    CHECK(win::filter_ll_key_for_tests(held, WM_KEYDOWN, 'B', LLKHF_INJECTED));
+    CHECK(win::filter_ll_key_for_tests(held, WM_KEYDOWN, 'B', LLKHF_INJECTED));
+}
+
+TEST_CASE("Windows NetworkIsolator carves IPv6 CCC addresses and verifies COM firewall rule properties (BUG-31)") {
+    const std::string remote = win::blocked_remote_for_tests({"203.0.113.5", "2001:db8::42"});
+    CHECK(remote.find("203.0.113.4") != std::string::npos);
+    CHECK(remote.find("203.0.113.6") != std::string::npos);
+    CHECK(remote.find("2000::-2001:db8::41") != std::string::npos);
+    CHECK(remote.find("2001:db8::43-3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff") != std::string::npos);
+
+    // Enforced full-block outbound rule passes; disabled, allow, inbound, or wrong-protocol rules fail.
+    CHECK(win::firewall_rule_enforced_for_tests(true, NET_FW_ACTION_BLOCK, NET_FW_RULE_DIR_OUT,
+                                                NET_FW_IP_PROTOCOL_ANY, L"*", false));
+    CHECK_FALSE(win::firewall_rule_enforced_for_tests(false, NET_FW_ACTION_BLOCK, NET_FW_RULE_DIR_OUT,
+                                                      NET_FW_IP_PROTOCOL_ANY, L"*", false));
+    CHECK_FALSE(win::firewall_rule_enforced_for_tests(true, NET_FW_ACTION_ALLOW, NET_FW_RULE_DIR_OUT,
+                                                      NET_FW_IP_PROTOCOL_ANY, L"*", false));
+    CHECK_FALSE(win::firewall_rule_enforced_for_tests(true, NET_FW_ACTION_BLOCK, NET_FW_RULE_DIR_IN,
+                                                      NET_FW_IP_PROTOCOL_ANY, L"*", false));
+    CHECK_FALSE(win::firewall_rule_enforced_for_tests(true, NET_FW_ACTION_BLOCK, NET_FW_RULE_DIR_OUT,
+                                                      NET_FW_IP_PROTOCOL_UDP, L"443", false));
+
+    // Observe-mode QUIC lock requires UDP + port 443.
+    CHECK(win::firewall_rule_enforced_for_tests(true, NET_FW_ACTION_BLOCK, NET_FW_RULE_DIR_OUT,
+                                                NET_FW_IP_PROTOCOL_UDP, L"443", true));
+    CHECK_FALSE(win::firewall_rule_enforced_for_tests(true, NET_FW_ACTION_BLOCK, NET_FW_RULE_DIR_OUT,
+                                                      NET_FW_IP_PROTOCOL_UDP, L"80", true));
+
+    // Live in-process COM check on Windows must complete quickly without spawning netsh.
+    auto iso = win::make_network_isolator();
+    const auto t0 = std::chrono::steady_clock::now();
+    (void)iso->active();
+    const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now() - t0)
+                                .count();
+    CHECK(elapsed_ms < 2000);
 }
 
 #endif

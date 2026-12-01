@@ -337,15 +337,17 @@ int helper_main() {
 
     std::atomic<int64_t> last_paste_trigger_ms{0};
     auto handle_paste_chord = [&](bool from_local_input) {
-        const int64_t now = now_ms();
+        const int64_t now_s = steady_ms();
         const int64_t last = last_paste_trigger_ms.load();
-        if (now - last < 250) {
+        if (now_s - last < 250) {
             return;  // debounce auto-repeats from holding Ctrl+V
         }
-        last_paste_trigger_ms.store(now);
+        last_paste_trigger_ms.store(now_s);
 
         if (from_local_input) {
-            send({{"t", "paste_chord"}});
+            // Keep paste_chords inside the helper's KeyStatsAggregator window on Windows instead of
+            // emitting a separate zero-key "service" row (BUG-29).
+            keys.on_paste_chord(now_s, now_ms());
         }
 
         // Wait 50 ms on the single paste worker so the target app (e.g. VS Code) finishes its clipboard read first.
@@ -692,10 +694,10 @@ int helper_main() {
                 if (ks.paste_chord) {
                     handle_paste_chord(true);
                 } else {
-                    keys.on_key(ks.t, ks.backspace);
+                    keys.on_key(ks.t, ks.backspace, now_ms());
                 }
             }
-            if (auto w = keys.flush(now_ms())) {
+            if (auto w = keys.flush(steady_ms(), false, now_ms())) {
                 json k = w->to_json();
                 k["t"] = "keys";
                 send(k);
