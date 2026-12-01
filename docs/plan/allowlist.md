@@ -5,7 +5,7 @@ templates**, a student PC reaches **only** the CCC and the domains in those temp
 A template is a named set of allowed domains (e.g. "Python documentation"). Instructor request 2026-12-01.
 
 Status: **planned**, DECISIONS #40 **approved by the owner 2026-12-01** (with the open-decision answers and the
-contract below). Steps 1-2 (tables, seed templates, seed import, admin pages) are done; nothing enforces an allowlist yet. Today XephyGuard has only the blocklist path:
+contract below). Steps 1-3 (tables, seed templates, seed import, admin pages, profile picker) are done; nothing enforces an allowlist yet. Today XephyGuard has only the blocklist path:
 `data/blocklists/*.txt` → `blocklist_entries` → `NetworkPolicyWriter` (state document) → `proxy/xg_netpolicy`
 (Unbound, nftables, mitmproxy).
 
@@ -72,8 +72,19 @@ Three new fields in the state document `NetworkPolicyWriter` writes. All existin
   (`AllowlistService::MAX_ENTRIES`). No template delete yet: profiles will reference templates by slug (Step 3), so
   deleting needs that check first. Net state is not rewritten (nothing reads templates until Step 4). Pages only
   rendered in tests (`AllowlistUiTest`, CSP check in `UiRegressionTest`), not looked at in a browser.
-- [ ] 3 server: profile editor picks templates (`network.allowlist.templates`, only for test / practice profiles,
+- [x] 3 server: profile editor picks templates (`network.allowlist.templates`, only for test / practice profiles,
   slugs must exist); `PolicyService` unchanged for the agent; tests.
+  Done 2026-12-01. Profiles page: an "Allowlist" group with one checkbox per template (name, enabled domain count),
+  shown for Test and Practice profiles (and for an Always-on one that still has ticks, with a warning), plus a "not
+  enforced yet" note. `ProfileController::saveProfile` stores the slugs sorted and de-duplicated, omits the field when
+  none are ticked, refuses unknown slugs (`Unknown allowlist template "x".`) and any ticks on an `always_on` profile
+  (also when a profile with ticks is switched to Always-on). The form sends `allowlist_form=1`; a request without it
+  keeps the stored ticks, so older forms and scripts never drop them. The `profile.save` audit row carries
+  `allowlist_templates`. Built-in profiles have none; Bootstrap neither adds nor removes one. `Profile::allowlistTemplates()`
+  reads the field; `PolicyService` does not (agent policy and version unchanged). Template delete
+  (`DELETE /allowlists/{slug}`, admin, audit `allowlist.template_delete` with the domains): refused for built-in templates
+  (owner 2026-12-01: the seed import would bring them back) and while a profile picks the template (names the profiles);
+  the template page shows "Used by". Tests: `ProfileAllowlistTest`. Not looked at in a browser.
 - [ ] 4 server: `NetworkPolicyWriter` writes `groups.allowlist`, `allowlists`, `allowlist_clients`,
   `group_categories.allowlist` per the contract; a profile whose templates were deleted gives `[]` (fail closed);
   net state is rewritten when a template changes; tests. CROSS: proxy reads it from Step 5.

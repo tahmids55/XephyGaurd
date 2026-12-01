@@ -22,8 +22,12 @@
           'collect' => $coll,
           'titles' => $tc === 'app_only' ? 'app' : $tc,
           'kill' => implode("\n", $rules),
+          'allow' => $pr->allowlistTemplates(),
       ];
   })->all() : [];
+  $liveTemplates = collect($allowlistTemplates ?? [])->map(fn ($t) => [
+      'slug' => $t->slug, 'name' => $t->name, 'count' => (int) $t->enabled_count,
+  ])->values()->all();
 
   $liveEntries = isset($entries) && $entries->count() ? $entries->values()->map(function ($e) use ($daysMap) {
       return [
@@ -44,6 +48,7 @@
 <script type="application/json" id="xg-page-data">{!! json_encode([
   'profiles' => $liveProfiles,
   'items' => $liveEntries,
+  'templates' => $liveTemplates,
   'formProfile' => $liveProfiles[0]['name'] ?? '',
   'canAdmin' => (bool) auth()->user()?->hasRole('admin'),
 ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) !!}</script>
@@ -78,6 +83,14 @@
             <div class="checks-grid"><template x-for="c in cats" :key="c[0]"><label class="check"><input type="checkbox" name="block_categories[]" :value="c[0]" :checked="has(p.block, c[0])" :disabled="!canAdmin" @change="flip(p.block, c[0])"> <span x-text="c[1]"></span></label></template></div>
             <label class="check"><span class="switch"><input type="checkbox" name="strict_egress" value="1" x-model="p.strict" :disabled="!canAdmin"><i></i></span> Strict outbound: only approved destinations</label>
             <label class="check"><span class="switch"><input type="checkbox" name="google_udm14" value="1" x-model="p.aiov" :disabled="!canAdmin"><i></i></span> Hide AI summaries in search results</label>
+          </div>
+          <input type="hidden" name="allowlist_form" value="1">
+          <div class="fgroup stack" x-show="p.mode !== 'always' || (p.allow || []).length">
+            <div><h2 class="h2">Allowlist</h2><p class="muted small">During a Test or Practice session, PCs could reach only the CCC and the sites in the ticked templates. None ticked: no allowlist.</p></div>
+            <div class="note"><svg class="i i-sm" aria-hidden="true"><use href="#i-info"/></svg><span>Allowlists are not enforced yet: ticking templates here does not change what any PC can reach.</span></div>
+            <div class="note warn" x-show="p.mode === 'always' && (p.allow || []).length"><svg class="i i-sm" aria-hidden="true"><use href="#i-warn"/></svg><span>Always-on profiles cannot use an allowlist. Untick the templates or choose another type.</span></div>
+            <div class="checks-grid"><template x-for="t in templates" :key="t.slug"><label class="check"><input type="checkbox" name="allowlist_templates[]" :value="t.slug" :checked="has(p.allow, t.slug)" :disabled="!canAdmin" @change="flip(p.allow, t.slug)"> <span x-text="t.name"></span> <span class="muted small" x-text="t.count ? '(' + t.count + (t.count === 1 ? ' domain)' : ' domains)') : '(CCC only)'"></span></label></template></div>
+            <p class="muted small" x-show="!templates.length">No allowlist templates yet.</p>
           </div>
           <div class="fgroup stack">
             <div><h2 class="h2">What the agent notices</h2><p class="muted small">Keys pressed and pasted text are never collected.</p></div>

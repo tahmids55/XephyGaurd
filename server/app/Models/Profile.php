@@ -22,4 +22,20 @@ class Profile extends Model
     public const MODES = ['always_on', 'practice', 'test'];
 
     public const CATEGORIES = ['ai', 'ide', 'marketplace', 'vpn', 'custom'];
+
+    /** Modes whose profiles may pick allowlist templates (docs/plan/allowlist.md decision 4). */
+    public const ALLOWLIST_MODES = ['practice', 'test'];
+
+    /**
+     * Allowlist template slugs this profile picks (`network.allowlist.templates`, F135); [] = no allowlist.
+     * Not sent to agents: only the CCC network layers will read it (plan Step 4).
+     *
+     * @return list<string>
+     */
+    public function allowlistTemplates(): array
+    {
+        $t = $this->network['allowlist']['templates'] ?? [];
+
+        return is_array($t) ? array_values(array_filter($t, 'is_string')) : [];
+    }
 }

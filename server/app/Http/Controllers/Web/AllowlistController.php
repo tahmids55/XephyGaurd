@@ -7,14 +7,16 @@ namespace App\Http\Controllers\Web;
 use App\Http\Controllers\Controller;
 use App\Models\AllowlistEntry;
 use App\Models\AllowlistTemplate;
+use App\Models\Profile;
 use App\Services\AllowlistService;
 use App\Services\Audit;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
 /**
- * Allowlist template editor (docs/plan/allowlist.md Step 2, F135). Admin only, every change audited in the same
+ * Allowlist template editor (docs/plan/allowlist.md Steps 2-3, F135). Admin only, every change audited in the same
  * transaction. Templates are not enforced yet, so nothing here rewrites the network state (Step 4).
  */
 class AllowlistController extends Controller
@@ -50,7 +52,38 @@ class AllowlistController extends Controller
             'tpl' => $template,
             'entries' => $template->entries()->orderBy('value')->get(),
             'max' => AllowlistService::MAX_ENTRIES,
+            'usedBy' => self::profilesUsing($template->slug),
         ]);
+    }
+
+    /**
+     * Deletes a staff-made template with its domains (Step 3). Refused for built-in templates (the seed import would
+     * bring them back) and while any profile picks the template (that profile would silently lose part of its allowlist).
+     */
+    public function destroy(AllowlistTemplate $template)
+    {
+        if ($template->builtin) {
+            return back()->withErrors(['template' => "Built-in templates cannot be deleted (the next bootstrap would bring \"{$template->name}\" back). Remove or switch off its domains instead."]);
+        }
+        $usedBy = self::profilesUsing($template->slug);
+        if ($usedBy->isNotEmpty()) {
+            return back()->withErrors(['template' => "\"{$template->name}\" is used by the profile".($usedBy->count() > 1 ? 's ' : ' ')
+                .$usedBy->map(fn ($p) => "\"$p->name\"")->implode(', ').'. Untick it there first.']);
+        }
+        DB::transaction(function () use ($template) {
+            Audit::log('allowlist.template_delete', $template, ['slug' => $template->slug, 'name' => $template->name,
+                'domains' => $template->entries()->orderBy('value')->pluck('value')->all()]);
+            $template->delete();                                 // entries go with it (cascade)
+        });
+
+        return redirect()->route('allowlists.index')->with('status', "Template \"{$template->name}\" deleted.");
+    }
+
+    /** Profiles whose `network.allowlist.templates` names this slug. Profiles are few, so filtered in PHP (portable). */
+    private static function profilesUsing(string $slug): Collection
+    {
+        return Profile::query()->orderBy('name')->get()
+            ->filter(fn (Profile $p) => in_array($slug, $p->allowlistTemplates(), true))->values();
     }
 
     public function update(Request $request, AllowlistTemplate $template, AllowlistService $svc)

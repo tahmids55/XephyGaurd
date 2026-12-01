@@ -195,11 +195,12 @@ Route::group([], function () {
             Route::post('/signatures/publish', [SignatureController::class, 'publish'])->name('signatures.publish');
             Route::post('/signatures/{version}/activate', [SignatureController::class, 'activate'])->name('signatures.activate');
 
-            // allowlist templates (F135, docs/plan/allowlist.md Step 2); not enforced yet
+            // allowlist templates (F135, docs/plan/allowlist.md Steps 2-3); not enforced yet
             Route::get('/allowlists', [AllowlistController::class, 'index'])->name('allowlists.index');
             Route::post('/allowlists', [AllowlistController::class, 'store'])->name('allowlists.store');
             Route::get('/allowlists/{template:slug}', [AllowlistController::class, 'show'])->name('allowlists.show');
             Route::post('/allowlists/{template:slug}', [AllowlistController::class, 'update'])->name('allowlists.update');
+            Route::delete('/allowlists/{template:slug}', [AllowlistController::class, 'destroy'])->name('allowlists.destroy');
             Route::post('/allowlists/{template:slug}/entries', [AllowlistController::class, 'addEntry'])->name('allowlists.add');
             Route::post('/allowlists/{template:slug}/import', [AllowlistController::class, 'import'])->name('allowlists.import');
             Route::post('/allowlist-entries/{entry}/toggle', [AllowlistController::class, 'toggleEntry'])->whereNumber('entry')->name('allowlists.toggle');

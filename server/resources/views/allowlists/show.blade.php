@@ -1,7 +1,7 @@
 @extends('layouts.app', ['activePage' => 'allowlists.html'])
 @section('title', $tpl->name.' · Allowlists')
 @section('content')
-<div class="doc" x-data="{ editOpen: {{ $errors->has('name') || $errors->has('description') ? 'true' : 'false' }}, importOpen: {{ $errors->has('file') || $errors->has('text') ? 'true' : 'false' }} }"><div class="optbar"><a class="btn btn-sm btn-quiet" href="{{ route('allowlists.index') }}" aria-label="All templates"><svg class="i i-sm" aria-hidden="true"><use href="#i-back"/></svg></a><span class="otitle">{{ $tpl->name }}</span><span class="osub mono">{{ $tpl->slug }}</span><span class="grow"></span>@if ($tpl->builtin)<span class="chip">Built-in</span>@if ($tpl->edited) <span class="chip watch">Edited</span>@endif @else<span class="chip">Staff</span>@endif<button type="button" class="btn btn-sm" @click="editOpen = !editOpen">Rename</button></div><div class="canvas">
+<div class="doc" x-data="{ editOpen: {{ $errors->has('name') || $errors->has('description') ? 'true' : 'false' }}, importOpen: {{ $errors->has('file') || $errors->has('text') ? 'true' : 'false' }} }"><div class="optbar"><a class="btn btn-sm btn-quiet" href="{{ route('allowlists.index') }}" aria-label="All templates"><svg class="i i-sm" aria-hidden="true"><use href="#i-back"/></svg></a><span class="otitle">{{ $tpl->name }}</span><span class="osub mono">{{ $tpl->slug }}</span><span class="grow"></span>@if ($tpl->builtin)<span class="chip">Built-in</span>@if ($tpl->edited) <span class="chip watch">Edited</span>@endif @else<span class="chip">Staff</span>@endif<button type="button" class="btn btn-sm" @click="editOpen = !editOpen">Rename</button>@unless ($tpl->builtin)<form method="post" action="{{ route('allowlists.destroy', $tpl) }}" style="display:inline" @submit="if (!confirm('Delete this template and all its domains?')) $event.preventDefault()">@csrf @method('DELETE')<button type="submit" class="btn btn-sm btn-danger">Delete template</button></form>@endunless</div><div class="canvas">
   @if ($errors->any())
   <div class="note warn" style="margin-bottom:16px"><svg class="i i-sm" aria-hidden="true"><use href="#i-warn"/></svg><span>{{ $errors->first() }}</span></div>
   @endif
@@ -9,6 +9,7 @@
   <div class="note warn" style="margin-bottom:16px"><svg class="i i-sm" aria-hidden="true"><use href="#i-warn"/></svg><div><div>Not imported:</div><ul class="small" style="margin:4px 0 0 16px">@foreach (session('refused') as $why)<li>{{ $why }}</li>@endforeach</ul></div></div>
   @endif
   @if ($tpl->description)<p class="muted" style="margin:0 0 12px">{{ $tpl->description }}</p>@endif
+  <p class="muted small" style="margin:0 0 12px">@if ($usedBy->isEmpty())Not used by any profile.@else Used by: {{ $usedBy->pluck('name')->implode(', ') }}@endif</p>
   @if ($tpl->builtin && ! $tpl->edited)
   <div class="note" style="margin-bottom:16px"><svg class="i i-sm" aria-hidden="true"><use href="#i-info"/></svg><span>Built-in template: it follows <span class="mono">data/allowlists/{{ $tpl->slug }}.yaml</span> until you change it here. After a change, updates of that file no longer apply to it.</span></div>
   @endif

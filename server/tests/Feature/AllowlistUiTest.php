@@ -49,7 +49,7 @@ class AllowlistUiTest extends TestCase
 
         $this->actingAs($this->user('admin'));
         $this->get('/allowlists')->assertOk()->assertSee('Python documentation')->assertSee('none (CCC only)')
-            ->assertSee('no profile uses them yet');
+            ->assertSee('profiles can pick templates');
         $this->get('/allowlists/web-dev-mdn')->assertOk()->assertSee('developer.mozilla.org')->assertSee('mdnplay.dev')
             ->assertSee('data/allowlists/web-dev-mdn.yaml');
         $this->get('/allowlists/no-such-template')->assertNotFound();

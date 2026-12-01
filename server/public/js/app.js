@@ -1762,13 +1762,14 @@ document.addEventListener('alpine:init', () => {
       addOpen: false,
       canAdmin: !!(d.canAdmin ?? window.XG_APP?.canAdmin),
       profiles: Array.isArray(d.profiles) ? d.profiles : [],
+      templates: Array.isArray(d.templates) ? d.templates : [],
       cats: [['ai', 'AI chat sites'], ['ide', 'Editor assistants'], ['marketplace', 'Code marketplaces'], ['vpn', 'VPNs and proxies'], ['doh', 'Encrypted DNS'], ['custom', 'Custom list']],
       coll: [['window', 'Active window'], ['clipboard', 'Paste size'], ['keys', 'Typing pace'], ['files', 'File activity'], ['gpu', 'GPU use'], ['artifacts', 'Installed AI files']],
       get p() { return this.profiles[this.cur] || null; },
       has(arr, k) { return (arr || []).includes(k); },
       flip(arr, k) { const i = arr.indexOf(k); i >= 0 ? arr.splice(i, 1) : arr.push(k); },
       newProfile() {
-        this.profiles.push({ id: null, builtin: false, name: 'Custom profile ' + (this.profiles.length + 1), mode: 'test', desc: 'Custom policy profile.', block: ['ai', 'ide'], strict: false, aiov: true, collect: ['window', 'clipboard', 'keys', 'artifacts'], titles: 'app', kill: 'proc.ollama' });
+        this.profiles.push({ id: null, builtin: false, name: 'Custom profile ' + (this.profiles.length + 1), mode: 'test', desc: 'Custom policy profile.', block: ['ai', 'ide'], strict: false, aiov: true, collect: ['window', 'clipboard', 'keys', 'artifacts'], titles: 'app', kill: 'proc.ollama', allow: [] });
         this.cur = this.profiles.length - 1;
       },
       deleteCurrent() {

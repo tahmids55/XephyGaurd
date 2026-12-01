@@ -386,13 +386,15 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 
 ### F29. Profiles
 - **What:** list of profiles; admin creates, edits and deletes them (mode, collectors, intervals,
-  actions, title capture, proxy options, notice text).
+  actions, title capture, proxy options, notice text). Test and Practice profiles can pick allowlist templates
+  (`network.allowlist.templates`, F135; not enforced yet, not sent to agents).
 - **Trigger:** `GET /profiles` (+ `.html`, instructor and up); `POST /profiles/{profile?}`,
   `DELETE /profiles/{profile}` (admin).
 - **Code:** `S/Http/Controllers/Web/ProfileController.php`, `S/Models/Profile.php`, `PolicyService`.
-- **In/out/side effects:** writes `profiles`; rewrites net state; audit.
-- **Status:** partly working (saving tested by the udm14 test; 5 built-ins exist; the `google_udm14`
-  default flipped to off, `docs/HISTORY.md` batch 5).
+- **In/out/side effects:** writes `profiles`; rewrites net state; audit (`profile.save` carries
+  `allowlist_templates`).
+- **Status:** partly working (saving tested by the udm14 test and `ProfileAllowlistTest`; 5 built-ins exist; the
+  `google_udm14` default flipped to off, `docs/HISTORY.md` batch 5).
 - **Test:** 1. Edit a profile's scan interval. 2. A PC in that profile gets the new interval (agent log).
 
 ### F30. Built-in profiles
@@ -401,8 +403,9 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 - **Code:** `S/Services/Bootstrap.php:15-27`.
 - **Status:** working; matches ETHICS.md since S-21: Always-on has window/clipboard/keys/files off and
   titles off; Practice has files off and titles `app_only`; Test `app_only`, Exam `full` (capped by the
-  Test title setting). Bootstrap clamps existing built-in rows to this (only switches off). Tests:
-  `BootstrapProfilesTest`.
+  Test title setting). Bootstrap clamps existing built-in rows to this (only switches off). No built-in profile
+  picks an allowlist template; Bootstrap never adds or removes one (F135). Tests: `BootstrapProfilesTest`,
+  `ProfileAllowlistTest`.
 - **Test:** 1. `/profiles`: 5 profiles. 2. Open Always-on and check which collectors are on.
 
 ### F31. Timetable
@@ -755,16 +758,25 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
   Menu Plan → Allowlists, rail, command palette. Every change writes an audit row (`allowlist.create`, `.update`,
   `.add`, `.import`, `.toggle`, `.delete`) in the same transaction and marks the template `edited`.
   At most 1000 domains per template.
+- **Trigger (Step 3):** Profiles page, "Allowlist" group (Test and Practice profiles): tick templates, saved with
+  `POST /profiles/{profile?}` as `network.allowlist.templates` (sorted, de-duplicated; none ticked = field absent =
+  no allowlist). Unknown slugs and ticks on an Always-on profile are refused. `DELETE /allowlists/{slug}` (admin,
+  audit `allowlist.template_delete` with the domains) deletes a staff-made template; refused for built-in templates
+  and while a profile picks it (the refusal names the profiles; the template page shows "Used by").
 - **Code:** `S/Services/AllowlistService.php` (normalize: IPs and paths refused with a reason; seed import; staff
   create / rename / add / import / toggle / remove), `S/Http/Controllers/Web/AllowlistController.php`,
   `resources/views/allowlists/`, `S/Models/AllowlistTemplate.php`,
   `S/Models/AllowlistEntry.php`, migration `2026_12_01_000400_create_allowlist_tables.php`; imported by
-  `Bootstrap::run`.
-- **Status:** planned. Steps 1-2 of 10 done: tables, seed templates, seed import (`AllowlistTest`) and the admin
-  pages (`AllowlistUiTest`; rendered in tests, not looked at in a browser). **Nothing enforces an allowlist yet**:
-  no profile field, no state-document fields, no proxy support; template edits do not rewrite the network state.
+  `Bootstrap::run`. Profile pick: `ProfileController::saveProfile`, `Profile::allowlistTemplates()`,
+  `resources/views/profiles/index.blade.php`.
+- **Status:** planned. Steps 1-3 of 10 done: tables, seed templates, seed import (`AllowlistTest`), the admin
+  pages (`AllowlistUiTest`) and the profile picker with template delete (`ProfileAllowlistTest`); pages rendered in
+  tests, not looked at in a browser. **Nothing enforces an allowlist yet**: the profile field is stored but neither
+  sent to agents nor written to the state document, no proxy support; template edits do not rewrite the network state.
 - **Test:** 1. `php artisan test --filter=Allowlist`. 2. As admin open Plan → Allowlists, open "Python documentation",
   add `peps.python.org`, then try `10.0.0.1`: refused with the reason; the audit log shows `allowlist.add`.
+  3. Profiles → "Test: AI blocked": tick "Python documentation", save; the audit log's `profile.save` row lists
+  `python-docs`; the template page says "Used by: Test: AI blocked" and refuses a delete of a staff template in use.
 
 ---
 
@@ -1724,6 +1736,8 @@ agent IPC); reads `DISPLAY`, `XDG_SESSION_TYPE`, `DBUS_SESSION_BUS_ADDRESS`, `NO
 - Proxy/browser: `proxy_mode`, `proxy_pac_url`, `suppress_ai_overview`, `google_search_url`,
   `google_udm14`.
 - Other: `work_dirs`, `notice_text`, `session_id`, `signatures_version`, screen config.
+- Not sent to agents (CCC network layers only): `network.allowlist.templates` (F135, allowlist template slugs;
+  Test and Practice profiles only).
 
 ### CCC settings (`settings` table, edited on `/settings`)
 `lab_name`, `network_mode`, `ccc_ip`, `retention_days_raw`, `retention_days_reports`, `notice_text`,

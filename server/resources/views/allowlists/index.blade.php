@@ -2,7 +2,7 @@
 @section('title', 'Allowlists')
 @section('content')
 <div class="doc" x-data="{ createOpen: {{ $errors->any() ? 'true' : 'false' }} }"><div class="optbar"><span class="otitle">Allowlists</span><span class="osub">Named sets of websites a PC may reach in allowlist mode; everything else is refused.</span><span class="grow"></span><button type="button" class="btn btn-sm btn-solid" @click="createOpen = !createOpen"><svg class="i i-sm" aria-hidden="true"><use href="#i-plus"/></svg> New template</button></div><div class="canvas">
-  <div class="note" style="margin-bottom:16px"><svg class="i i-sm" aria-hidden="true"><use href="#i-info"/></svg><span>Planned feature: templates can be edited here, but no profile uses them yet, so they do not change what any PC can reach.</span></div>
+  <div class="note" style="margin-bottom:16px"><svg class="i i-sm" aria-hidden="true"><use href="#i-info"/></svg><span>Planned feature: profiles can pick templates (Profiles page), but allowlists are not enforced yet, so they do not change what any PC can reach.</span></div>
   @if ($errors->any())
   <div class="note warn" style="margin-bottom:16px"><svg class="i i-sm" aria-hidden="true"><use href="#i-warn"/></svg><span>{{ $errors->first() }}</span></div>
   @endif
