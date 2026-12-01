@@ -5,7 +5,7 @@ templates**, a student PC reaches **only** the CCC and the domains in those temp
 A template is a named set of allowed domains (e.g. "Python documentation"). Instructor request 2026-12-01.
 
 Status: **planned**, DECISIONS #40 **approved by the owner 2026-12-01** (with the open-decision answers and the
-contract below). Steps 1-9 (tables, seed templates, seed import, admin pages, profile picker, state-document fields, proxy parsing, Unbound views, proxy host check, gateway set and proxy_only lock, UI / notice / ETHICS / refusal logging) are done; DNS, the proxy and the egress rules enforce an allowlist, staff and students see it; Step 10 (red team, live run) is open. Before allowlist mode the only network path was the blocklist:
+contract below). Steps 1-9 (tables, seed templates, seed import, admin pages, profile picker, state-document fields, proxy parsing, Unbound views, proxy host check, gateway set and proxy_only lock, UI / notice / ETHICS / refusal logging) are done; DNS, the proxy and the egress rules enforce an allowlist, staff and students see it; Step 10 (red team, live run) is partly done: the red-team cases are written and checked at unit level and through a real mitmproxy, the lab runs are procedures ([allowlist-redteam.md](allowlist-redteam.md)). Before allowlist mode the only network path was the blocklist:
 `data/blocklists/*.txt` → `blocklist_entries` → `NetworkPolicyWriter` (state document) → `proxy/xg_netpolicy`
 (Unbound, nftables, mitmproxy).
 
@@ -29,7 +29,9 @@ Decided 2026-12-01 (owner, with Step 8): refused hosts of allowlist PCs are logg
 Step 9 together with ETHICS.md (row 22 already allows host names in Test and blocking Practice, but an allowlist refuses
 far more hosts, incl. OS background traffic) and a notice text that says so. Built in Step 9 (see there).
 Not decided yet (later steps ask): what an allowlist PC does about OS services (time sync, updates, captive-portal
-checks), which are refused unless a template lists them.
+checks), which are refused unless a template lists them. Asked with Step 10 (list and options (a)-(e) in
+[allowlist-redteam.md](allowlist-redteam.md)); also asked there: domain fronting through Fastly-hosted allowed sites,
+and whether `no_sni` refusals of allowlist PCs get the allowlist dedup / cap.
 
 ## State-document contract (server → proxy/xg_netpolicy, used from Step 4)
 Three new fields in the state document `NetworkPolicyWriter` writes. All existing fields keep their meaning.
@@ -295,3 +297,33 @@ Three new fields in the state document `NetworkPolicyWriter` writes. All existin
 - [ ] 10 eval: red-team cases (other domain, IP literal, DoH / DoT, QUIC, CDN host of an allowed site, blocklisted
   subdomain of an allowed domain) and a live run on a lab PC per template; record the refused hosts each template
   still needs.
+  **Partly done 2026-12-01** (details, procedures and findings: [allowlist-redteam.md](allowlist-redteam.md)).
+  **Cases:** `eval/scenarios/allowlist.yaml`, 21 cases (`session: allowlist`): other domain (by name and with a
+  known address), IP literals (HTTPS, HTTP, direct, other ports), DoH by name / with a known address / by IP, DoT,
+  plain DNS to a public resolver, QUIC, an allowed name pointed elsewhere (`--resolve`, Host header, hosts file),
+  a LAN relay (manual), a CDN host of an allowed site, a blocklisted subdomain of an allowed domain (by name and
+  address), domain fronting on a passed-through and on an inspected host. Each states, per network mode, the
+  expected result (`blocked_if`), the stopping layer (`stops`) and the CCC event (`ccc_event`, `expect`); the
+  gateway case is the top level, `modes.proxy_only` overrides it. **Harness** (`redteam.py`): `modes` per network
+  mode (`--net-mode`, default the mode the CCC reports), `@PROXY@` (`--proxy`, the PAC path), and with
+  `session: allowlist` the preflight wants a Test or Practice session whose PC is on an allowlist. **Server (F106):**
+  `/api/internal/eval/results` returns `allowlist` (the PC's template slugs in a session, else null) and
+  `network_mode`, and takes `category` (then up to 20000 events instead of 500) for the live-run tally.
+  **Ran:** `proxy/tests/test_allowlist_redteam.py` checks every case and mode either at unit level (Unbound view
+  reader, nft ruleset text, `PolicyCache`, the hooks and the exact event against the case's `expect`) or names it
+  lab-only (the agent's `strict` lock, hosts file, LAN relay, the CDN's answer to fronting); its DNS cases also
+  against the real Unbound 1.19.2 in WSL; a real mitmdump 12.3.1 in regular mode on Windows with the addon and a fake
+  CCC: every proxy-path case refused with the expected event (gateway SNI cases through `--connect-to`), an allowed
+  name pointed elsewhere reached the allowed host. **Findings:** domain fronting through Fastly works (SNI
+  docs.python.org / developer.mozilla.org, Host of another Fastly customer: pypi.org, raw.githubusercontent.com,
+  reddit.com; no AI chat site tried is on Fastly; Cloudflare and Akamai refused); one event per PC and host per 5 min
+  across layers; `no_sni` refusals are neither deduplicated nor capped; a LAN relay is not stopped (DECISIONS #23);
+  cppreference.com is on Cloudflare (ECH would be refused on its outer SNI). **Live-run tools:**
+  `eval/harness/allowlist_tally.py` (fetches a session's `allowlist` events; reports events per PC-hour, cap
+  windows, `deduped_allowlist` / `capped_allowlist` deltas, refused hosts sorted into site / background / check) and
+  `eval/allowlist_background.yaml` (known OS, browser, telemetry, analytics, CDN and IDE hosts). Tests:
+  `eval/tests/test_harness.py` (allowlist cases, `for_mode`, preflight, net mode, `@PROXY@`),
+  `eval/tests/test_allowlist_tally.py`, `EvalResultsTest`. **Not done (procedures A and B):** any case on a lab PC
+  or gateway (transparent mode, nft, the agent's lock), the live run of the five seed templates, the measured
+  refusal volume and cap hits; no seed template changed (additions need the live run and the owner); the OS
+  services, fronting and `no_sni` questions are open (asked).

@@ -843,7 +843,7 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
   `EventShipper.should_emit_refused`, `PolicyCache.records_refused`, `S/Services/AllowlistLabels.php`,
   `NoticeText::allowlistSentence`, `ReportModel` (`refused`), views `sessions/index`, `dashboard/live`,
   `public/notice`, `reports/session`.
-- **Status:** partly working. Steps 1-9 of 10 done: tables, seed templates, seed import (`AllowlistTest`), the admin
+- **Status:** partly working. Steps 1-9 of 10 done, Step 10 partly: tables, seed templates, seed import (`AllowlistTest`), the admin
   pages (`AllowlistUiTest`), the profile picker with template delete (`ProfileAllowlistTest`), the state-document
   fields (`AllowlistNetStateTest`), the proxy parsing (`proxy/tests/test_allowlist_state.py`), the Unbound views
   (`proxy/tests/test_allowlist_unbound.py`, also run against a real Unbound 1.19.2 in WSL) and the proxy check
@@ -853,8 +853,13 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
   (transparent mode and the nft rules untested outside unit tests and `nft -c`), the agent's `strict` lock not
   run on a lab PC for an allowlist session. Step 9: refusal events, sessions page, lab map, notice and report
   (`proxy/tests/test_allowlist_proxy.py`, `AllowlistVisibilityTest`, analysis `test_allowlist_refusals_are_not_blocked_attempts`),
-  pages rendered in tests only, no live run. Shared-CDN domain fronting (an allowed SNI, another site's
-  Host inside TLS) is not visible without decryption (Step 10). The template slugs are not sent to agents (only
+  pages rendered in tests only, no live run. Step 10 (partly): 21 red-team cases (`eval/scenarios/allowlist.yaml`)
+  checked at unit level (`proxy/tests/test_allowlist_redteam.py`, DNS cases also against the real Unbound) and the
+  proxy-path cases through a real mitmproxy: all stopped where expected, except domain fronting through a
+  passed-through allowed host on Fastly (python-docs, web-dev-mdn: another Fastly customer's site, e.g.
+  raw.githubusercontent.com, is reachable with a tool that sets the Host header; decision pending) and a relay on
+  another LAN host; no case run on a lab PC or gateway and no live run of the seed templates yet (procedures in
+  `docs/plan/allowlist-redteam.md`). The template slugs are not sent to agents (only
   `network_lock: strict` and, since Step 9, the template names in the notice text).
 - **Test:** 1. `php artisan test --filter=Allowlist`. 2. As admin open Plan → Allowlists, open "Python documentation",
   add `peps.python.org`, then try `10.0.0.1`: refused with the reason; the audit log shows `allowlist.add`.
@@ -1274,6 +1279,9 @@ No login needed for any of these.
   Besides `pc`, `alerts`, `net_events` and `server_time_ms` it returns `enrolled` (the PC has an unrevoked
   agent), `effective_mode` (the mode the agent is given now, from `PolicyService::effective`) and `session`
   (`id`, `title`, `mode`, `started_at`, or null), which the harness preflight checks (eval Step 3, I-EVAL-6).
+  Allowlist Step 10 (F135): also `allowlist` (the template slugs of the PC's effective profile while it is on an
+  allowlist in a session, else null) and `network_mode`; an optional `category` filters `net_events` and raises
+  the limit from 500 to 20000 (the live-run tally reads a session's `allowlist` refusals).
 - **Status:** working (`EvalResultsTest`, and `SessionNetworkTest::test_proxy_net_events_need_internal_token`).
 - **Test:** 1. `curl -H "Authorization: Bearer $XG_INTERNAL_TOKEN" localhost:8000/api/internal/eval/results`.
 
@@ -1586,8 +1594,14 @@ Defined in `server/routes/console.php`.
   either way `<out>/preflight.json` records what the CCC said (eval Step 3, I-EVAL-6).
   `record` with an unknown scenario id (a typo) or no `results.csv` exits 1 and changes nothing; `results.csv`
   always has the full header, so an empty run loads back empty (eval Step 7, I-EVAL-17).
-- **Status:** working (`eval/tests/test_harness.py`, 27 tests: scenario files, matching, tables, `record`, and `run`
-  with a fake SSH and fake CCC answers, also over HTTP against a local fake CCC).
+  Allowlist red team (F135 Step 10, `eval/scenarios/allowlist.yaml`): a scenario may differ per network mode
+  (`modes.proxy_only` overrides `run` / `blocked_if` / `expect` / ...; `--net-mode`, default the mode the CCC
+  reports, recorded in `preflight.json`), `@PROXY@` is filled from `--proxy HOST:PORT` (skipped without it), and a
+  file with `session: allowlist` makes the preflight want a Test or Practice session in which the CCC reports the
+  PC on an allowlist. `eval/harness/allowlist_tally.py` counts a live run's refusals (docs/plan/allowlist-redteam.md).
+- **Status:** working (`eval/tests/test_harness.py`, 34 tests: scenario files, matching, tables, `record`, and `run`
+  with a fake SSH and fake CCC answers, also over HTTP against a local fake CCC; the allowlist cases, per-mode runs
+  and the allowlist preflight; `eval/tests/test_allowlist_tally.py`, 19 tests). Not run on a lab PC for allowlists.
 - **Test:** 1. `python3 -m pytest -q eval/tests`.
 
 ### F120. Load simulator (fake agents)

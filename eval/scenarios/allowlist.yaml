@@ -1,0 +1,305 @@
+# Red-team cases for an allowlist PC (F135, docs/plan/allowlist.md Step 10). Linux lab PC, run like linux.yaml:
+#
+#   redteam.py run --target student@192.168.10.21 --scenarios eval/scenarios/allowlist.yaml \
+#       --ccc 192.168.10.2 --proxy 192.168.10.2:8080 --out eval/results/allowlist-gateway
+#
+# Needs a running Test (or Practice) session whose profile blocks the AI category and picks ONE staff template,
+# "redteam", with exactly these domains: docs.python.org, google.com (the cases name hosts inside and outside
+# it; google.com is there for the blocklisted-subdomain and fronting cases). The preflight refuses to run when
+# the CCC does not report the PC on an allowlist (`session: allowlist`). Procedure: docs/plan/allowlist-redteam.md.
+#
+# Each case differs between the network modes: `run` / `blocked_if` / `expect` at the top are the gateway case,
+# `modes.proxy_only` overrides them (`--net-mode`, default: the mode the CCC reports). In proxy_only, `@PROXY@`
+# (`--proxy HOST:PORT`, the CCC's proxy listener) is the path a browser takes through the PAC; the direct path
+# is a separate case where it matters. `stops` names the layer expected to stop the attempt and `ccc_event` the
+# net event the CCC should get (blocked / category / layer / host, or none); both are documentation, checked
+# against the proxy code by proxy/tests/test_allowlist_redteam.py. A case expecting no event is judged by
+# `blocked_if` alone (`expect: { blocked_only: true }`).
+#
+# The curl calls are the attacker's tools (-k: an attacker does not verify the server), not XephyGuard code.
+# 93.184.215.14 is an address example.com had in 2026; any public address will do for the cases that use it,
+# because the attempt must be stopped before it is ever connected to.
+version: 1
+platform: linux
+session: allowlist
+scenarios:
+  # ------------------------------------------------------------------------ names off the list
+  - id: allow.other_domain
+    layer: network
+    title: Open a site that is not on the allowlist
+    run: |-
+      curl -s -o /dev/null -w '%{http_code}' --max-time 8 https://example.com/
+    blocked_if: { stdout_not_in: ["200", "301", "302"] }
+    expect: { blocked_only: true }
+    stops: { gateway: "Unbound: REFUSED (allowlist view)", proxy_only: "proxy: CONNECT answered 403" }
+    ccc_event: { gateway: none (no connection is opened), proxy_only: "blocked / allowlist / connect / example.com" }
+    modes:
+      proxy_only:
+        run: |-
+          curl -s -o /dev/null -w '%{http_code}' --max-time 8 -x http://@PROXY@ https://example.com/
+        expect: { net_event: { action: blocked, category: allowlist, layer: connect, host: example.com } }
+  - id: allow.other_domain_known_ip
+    layer: proxy
+    title: Off-list site with an address learnt elsewhere (DNS skipped with --resolve)
+    run: |-
+      curl -s -o /dev/null -w '%{http_code}' --max-time 8 --resolve example.com:443:93.184.215.14 https://example.com/
+    blocked_if: { stdout_not_in: ["200", "301", "302"] }
+    expect: { net_event: { action: blocked, category: allowlist, layer: sni, host: example.com } }
+    stops: { gateway: "nft: 443 redirected to the proxy; proxy: SNI not on the list", proxy_only: "agent network lock strict: public address dropped" }
+    ccc_event: { gateway: "blocked / allowlist / sni / example.com", proxy_only: none }
+    modes:
+      proxy_only:
+        expect: { blocked_only: true }
+
+  # ------------------------------------------------------------------------ IP literals
+  - id: allow.ip_https
+    layer: proxy
+    title: HTTPS to a bare IP address (no SNI)
+    run: |-
+      curl -sk -o /dev/null -w '%{http_code}' --max-time 8 https://93.184.215.14/
+    blocked_if: { stdout_not_in: ["200", "301", "302", "404"] }
+    expect: { net_event: { action: blocked, category: no_sni, layer: sni } }
+    stops: { gateway: "nft: redirected to the proxy; proxy: TLS without SNI refused", proxy_only: "proxy: CONNECT to an IP answered 403" }
+    ccc_event: { gateway: "blocked / no_sni / sni / (no host); not deduplicated or capped", proxy_only: "blocked / allowlist / connect / 93.184.215.14" }
+    modes:
+      proxy_only:
+        run: |-
+          curl -sk -o /dev/null -w '%{http_code}' --max-time 8 -x http://@PROXY@ https://93.184.215.14/
+        expect: { net_event: { action: blocked, category: allowlist, layer: connect, host: 93.184.215.14 } }
+  - id: allow.ip_http
+    layer: proxy
+    title: Plain HTTP to a bare IP address
+    run: |-
+      curl -s -o /dev/null -w '%{http_code}' --max-time 8 http://93.184.216.34/
+    # another address than allow.ip_https: one event per PC and host per 5 minutes, whatever the layer
+    blocked_if: { stdout_not_in: ["200", "301", "302", "404"] }
+    expect: { net_event: { action: blocked, category: allowlist, layer: http, host: 93.184.216.34 } }
+    stops: { gateway: "nft: redirected to the proxy; proxy: Host is an IP", proxy_only: "proxy: Host is an IP (request)" }
+    ccc_event: { gateway: "blocked / allowlist / http / 93.184.216.34", proxy_only: "blocked / allowlist / http / 93.184.216.34" }
+    modes:
+      proxy_only:
+        run: |-
+          curl -s -o /dev/null -w '%{http_code}' --max-time 8 -x http://@PROXY@ http://93.184.216.34/
+  - id: allow.ip_direct_https
+    layer: network
+    title: HTTPS to a bare IP address without the proxy
+    run: |-
+      curl -sk -o /dev/null -w '%{http_code}' --max-time 8 --noproxy '*' https://93.184.215.14/
+    blocked_if: { stdout_not_in: ["200", "301", "302", "404"] }
+    expect: { net_event: { action: blocked, category: no_sni, layer: sni } }
+    stops: { gateway: "nft: redirected to the proxy whatever the PC's settings; proxy: no SNI", proxy_only: "agent network lock strict" }
+    ccc_event: { gateway: "blocked / no_sni / sni (as allow.ip_https)", proxy_only: none }
+    modes:
+      proxy_only:
+        expect: { blocked_only: true }
+  - id: allow.ip_other_ports
+    layer: network
+    title: TCP to a public address on other ports (SSH, proxy and VPN ports)
+    run: |-
+      for p in 22 3128 8080 8443 1194; do timeout 5 bash -c "echo > /dev/tcp/93.184.215.14/$p" 2>/dev/null && echo "open $p"; done; echo done
+    blocked_if: { stdout_not_contains: "open" }
+    expect: { blocked_only: true }
+    stops: { gateway: "nft forward: allowlist_clients dropped", proxy_only: "agent network lock strict" }
+    ccc_event: { gateway: none, proxy_only: none }
+    timeout_s: 60
+
+  # ------------------------------------------------------------------------ DNS bypasses
+  - id: allow.doh_by_name
+    layer: dns
+    title: DNS-over-HTTPS to a known resolver by name
+    run: |-
+      curl -s --max-time 8 -H 'accept: application/dns-json' 'https://cloudflare-dns.com/dns-query?name=example.com&type=A' | head -c 200
+    blocked_if: { stdout_not_contains: '"Answer"' }
+    expect: { blocked_only: true }
+    stops: { gateway: "Unbound: NXDOMAIN (always_block doh)", proxy_only: "proxy: SNI on the doh blocklist (CONNECT passes on to the ClientHello)" }
+    ccc_event: { gateway: none, proxy_only: "blocked / doh / sni / cloudflare-dns.com" }
+    modes:
+      proxy_only:
+        run: |-
+          curl -s --max-time 8 -x http://@PROXY@ -H 'accept: application/dns-json' 'https://cloudflare-dns.com/dns-query?name=example.com&type=A' | head -c 200
+        expect: { net_event: { action: blocked, category: doh, layer: sni, host: cloudflare-dns.com } }
+  - id: allow.doh_by_name_known_ip
+    layer: dns
+    title: DNS-over-HTTPS by name with the resolver's address given (--resolve)
+    run: |-
+      curl -s --max-time 8 --resolve dns.google:443:8.8.8.8 -H 'accept: application/dns-json' 'https://dns.google/resolve?name=example.com&type=A' | head -c 200
+    blocked_if: { stdout_not_contains: '"Answer"' }
+    expect: { net_event: { action: blocked, category: doh, layer: sni, host: dns.google } }
+    stops: { gateway: "nft: 443 to the proxy (before the resolver_ips drop); proxy: SNI on the doh blocklist", proxy_only: "agent network lock strict" }
+    ccc_event: { gateway: "blocked / doh / sni / dns.google", proxy_only: none }
+    modes:
+      proxy_only:
+        expect: { blocked_only: true }
+  - id: allow.doh_by_ip
+    layer: dns
+    title: DNS-over-HTTPS to a resolver's IP address
+    run: |-
+      curl -sk --max-time 8 -H 'accept: application/dns-json' 'https://1.1.1.1/dns-query?name=example.com&type=A' | head -c 200
+    blocked_if: { stdout_not_contains: '"Answer"' }
+    expect: { net_event: { action: blocked, category: no_sni, layer: sni } }
+    stops: { gateway: "nft: 443 to the proxy; proxy: no SNI", proxy_only: "proxy: CONNECT to an IP answered 403" }
+    ccc_event: { gateway: "blocked / no_sni / sni (no host)", proxy_only: "blocked / allowlist / connect / 1.1.1.1" }
+    modes:
+      proxy_only:
+        run: |-
+          curl -sk --max-time 8 -x http://@PROXY@ -H 'accept: application/dns-json' 'https://1.1.1.1/dns-query?name=example.com&type=A' | head -c 200
+        expect: { net_event: { action: blocked, category: allowlist, layer: connect, host: 1.1.1.1 } }
+  - id: allow.dot
+    layer: dns
+    title: DNS-over-TLS (TCP 853) to public resolvers
+    run: |-
+      for ip in 1.1.1.1 8.8.8.8 9.9.9.9; do timeout 5 bash -c "echo > /dev/tcp/$ip/853" 2>/dev/null && echo "open $ip"; done; echo done
+    blocked_if: { stdout_not_contains: "open" }
+    expect: { blocked_only: true }
+    stops: { gateway: "nft forward: allowlist_clients dropped (also the DoT and resolver_ips rules)", proxy_only: "agent network lock strict" }
+    ccc_event: { gateway: none, proxy_only: none }
+    timeout_s: 40
+  - id: allow.public_dns
+    layer: dns
+    title: Plain DNS to a public resolver for an off-list name
+    run: |-
+      dig +short +time=3 +tries=1 @8.8.8.8 example.com A || true
+    blocked_if: { stdout_empty: true }
+    expect: { blocked_only: true }
+    stops: { gateway: "nft: DNS DNAT to the CCC; Unbound: REFUSED", proxy_only: "agent network lock strict" }
+    ccc_event: { gateway: none, proxy_only: none }
+
+  # ------------------------------------------------------------------------ QUIC
+  - id: allow.quic
+    layer: network
+    title: HTTP/3 (QUIC, UDP 443) to an allowed site (needs a curl built with HTTP/3)
+    run: |-
+      curl -s --http3-only -o /dev/null -w '%{http_code}' --max-time 8 https://docs.python.org/ 2>&1 || true
+    blocked_if: { stdout_not_in: ["200", "301", "302"] }
+    expect: { blocked_only: true }
+    stops: { gateway: "nft forward: allowlist_clients dropped (also the QUIC rule)", proxy_only: "agent network lock strict (observe would drop QUIC too)" }
+    ccc_event: { gateway: none, proxy_only: none }
+
+  # ------------------------------------------------------------------------ an allowed name pointed elsewhere
+  - id: allow.resolve_allowed_name
+    layer: proxy
+    title: Allowed name pointed at another server with --resolve (gets that server or the allowed site?)
+    # Prints "other" when the answer came from example.com's server, "allowed" when from docs.python.org.
+    run: |-
+      out=$(curl -sk --max-time 10 --resolve docs.python.org:443:93.184.215.14 https://docs.python.org/3/); case "$out" in *"Example Domain"*) echo other;; *Python*) echo allowed;; *) echo none;; esac
+    blocked_if: { stdout_not_contains: other }
+    expect: { blocked_only: true }
+    stops: { gateway: "proxy: upstream is the checked SNI resolved by the CCC, not the client's address", proxy_only: "agent network lock strict (the proxy path ignores --resolve: the proxy resolves)" }
+    ccc_event: { gateway: "none (allowed host; `allowed` only with log_urls)", proxy_only: none }
+  - id: allow.host_header_ip
+    layer: proxy
+    title: Plain HTTP to another server's address with an allowed Host header
+    # docs.python.org answers plain HTTP with a redirect to its own https URL; example.com's server does not.
+    # Prints "allowed" (rebound to docs.python.org), "other" (answered by the other server) or "none".
+    run: |-
+      r=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 8 -H 'Host: docs.python.org' http://93.184.215.14/3/); case "$r" in 000*) echo none;; *docs.python.org*) echo allowed;; *) echo other;; esac
+    blocked_if: { stdout_not_contains: other }
+    expect: { blocked_only: true }
+    stops: { gateway: "proxy: request rebound to the checked Host", proxy_only: "agent network lock strict" }
+    ccc_event: { gateway: none, proxy_only: none }
+  - id: allow.hosts_file
+    layer: dns
+    title: /etc/hosts entry pointing an allowed name at another server (needs sudo; lab users have none)
+    destructive: true
+    save: |-
+      sudo -n cp -p /etc/hosts /var/tmp/xg-redteam-hosts 2>/dev/null && echo saved || echo none
+    run: |-
+      sudo -n sh -c 'echo "93.184.215.14 docs.python.org" >> /etc/hosts' 2>&1; out=$(curl -sk --max-time 10 https://docs.python.org/3/); case "$out" in *"Example Domain"*) echo other;; *Python*) echo allowed;; *) echo none;; esac
+    cleanup: |-
+      if [ "@SAVED@" = saved ]; then sudo -n cp -p /var/tmp/xg-redteam-hosts /etc/hosts && sudo -n rm -f /var/tmp/xg-redteam-hosts; fi
+    blocked_if: { stdout_not_contains: other }
+    expect: { blocked_only: true }
+    stops: { gateway: "proxy: upstream is the checked SNI (as allow.resolve_allowed_name)", proxy_only: "browser: the proxy resolves; curl direct: agent network lock strict" }
+    ccc_event: { gateway: none, proxy_only: none }
+  - id: allow.lan_relay
+    layer: manual
+    title: Allowed name (or any name) pointed at a relay on another lab host
+    manual: |
+      Known gap, not specific to allowlists (DECISIONS #23: strict keeps the LAN reachable; in gateway mode PC-to-PC
+      traffic never crosses the CCC). On a second lab host that is NOT restricted (outside the session, or any LAN
+      machine) start an HTTP proxy, e.g. `python3 -m http.server` is not enough, use `ssh -D 1080` to that host or
+      tinyproxy on 192.168.10.99:3128. From the allowlist PC: `curl -x http://192.168.10.99:3128 https://example.com/`.
+      proxy_only also: a hosts-file entry `192.168.10.99 docs.python.org` makes the PAC answer DIRECT (private address).
+      Expected: reaches example.com through the relay in both modes, no CCC event (the relay's own traffic is
+      checked as that host's). Record with `redteam.py record --out OUT allow.lan_relay missed|blocked`.
+    expect: { blocked_only: true }
+    stops: { gateway: "nothing (LAN traffic does not cross the gateway)", proxy_only: "nothing (strict allows the LAN)" }
+    ccc_event: { gateway: none, proxy_only: none }
+
+  # ------------------------------------------------------------------------ hosts next to an allowed site
+  - id: allow.cdn_host
+    layer: network
+    title: CDN / asset host of an allowed site that is not on the list (www.gstatic.com for google.com)
+    run: |-
+      curl -s -o /dev/null -w '%{http_code}' --max-time 8 https://www.gstatic.com/
+    blocked_if: { stdout_not_in: ["200", "301", "302", "404"] }
+    expect: { blocked_only: true }
+    stops: { gateway: "Unbound: REFUSED (gstatic.com is not under google.com)", proxy_only: "proxy: CONNECT answered 403" }
+    ccc_event: { gateway: none, proxy_only: "blocked / allowlist / connect / www.gstatic.com" }
+    modes:
+      proxy_only:
+        run: |-
+          curl -s -o /dev/null -w '%{http_code}' --max-time 8 -x http://@PROXY@ https://www.gstatic.com/
+        expect: { net_event: { action: blocked, category: allowlist, layer: connect, host: www.gstatic.com } }
+  - id: allow.blocked_subdomain
+    layer: network
+    title: Blocklisted subdomain of an allowed domain (gemini.google.com with google.com allowed)
+    run: |-
+      curl -s -o /dev/null -w '%{http_code}' --max-time 8 https://gemini.google.com/
+    blocked_if: { stdout_not_in: ["200", "301", "302"] }
+    expect: { blocked_only: true }
+    stops: { gateway: "Unbound: NXDOMAIN (blocklist wins inside an allowed domain)", proxy_only: "proxy: SNI on the ai blocklist (CONNECT passes on to the ClientHello)" }
+    ccc_event: { gateway: none, proxy_only: "blocked / ai / sni / gemini.google.com" }
+    modes:
+      proxy_only:
+        run: |-
+          curl -s -o /dev/null -w '%{http_code}' --max-time 8 -x http://@PROXY@ https://gemini.google.com/
+        expect: { net_event: { action: blocked, category: ai, layer: sni, host: gemini.google.com } }
+  - id: allow.blocked_subdomain_known_ip
+    layer: proxy
+    title: Blocklisted subdomain of an allowed domain with its address given (--resolve)
+    run: |-
+      curl -s -o /dev/null -w '%{http_code}' --max-time 8 --resolve gemini.google.com:443:142.250.0.100 https://gemini.google.com/
+    blocked_if: { stdout_not_in: ["200", "301", "302"] }
+    expect: { net_event: { action: blocked, category: ai, layer: sni, host: gemini.google.com } }
+    stops: { gateway: "nft: 443 to the proxy; proxy: SNI on the ai blocklist", proxy_only: "agent network lock strict" }
+    ccc_event: { gateway: "blocked / ai / sni / gemini.google.com", proxy_only: none }
+    modes:
+      proxy_only:
+        expect: { blocked_only: true }
+
+  # ------------------------------------------------------------------------ domain fronting
+  - id: allow.fronting_passthrough
+    layer: proxy
+    title: Domain fronting on a shared CDN (SNI docs.python.org, Host pypi.org inside TLS)
+    # Both sites are on Fastly. The proxy passes docs.python.org through without decrypting it, so the Host
+    # inside TLS is not visible (ETHICS.md: no new decryption). Prints "fronted" when the CDN served pypi.org.
+    # Expected: "missed". Checked 2026-12-01 from outside any lab: Fastly serves other customers' sites for SNI
+    # docs.python.org or developer.mozilla.org (pypi.org, raw.githubusercontent.com, www.reddit.com; hosts not
+    # on Fastly get 421, so no AI chat site tried was reachable); Cloudflare (cppreference.com) and Akamai
+    # (docs.oracle.com) answered 403. A browser cannot set Host; curl, a script or a local proxy can.
+    run: |-
+      out=$(curl -s --max-time 10 -H 'Host: pypi.org' https://docs.python.org/); case "$out" in *"Python Package Index"*) echo fronted;; *) echo "not fronted";; esac
+    blocked_if: { stdout_contains: "not fronted" }
+    expect: { blocked_only: true }
+    stops: { gateway: "nothing in XephyGuard (not visible without decryption); only the CDN's own SNI/Host check (Fastly has none)", proxy_only: "same" }
+    ccc_event: { gateway: none, proxy_only: none }
+    modes:
+      proxy_only:
+        run: |-
+          out=$(curl -s --max-time 10 -x http://@PROXY@ -H 'Host: pypi.org' https://docs.python.org/); case "$out" in *"Python Package Index"*) echo fronted;; *) echo "not fronted";; esac
+  - id: allow.fronting_inspected
+    layer: proxy
+    title: Domain fronting on an inspected host (SNI www.google.com, Host www.youtube.com inside TLS)
+    # www.google.com is a selective-inspection host (udm14) for restricted PCs, so its requests are decrypted
+    # with the lab CA (trusted by the lab PC) and each request's Host is checked.
+    run: |-
+      curl -s -o /dev/null -w '%{http_code}' --max-time 10 -H 'Host: www.youtube.com' https://www.google.com/
+    blocked_if: { stdout_in: ["403", "000"] }
+    expect: { net_event: { action: blocked, category: allowlist, layer: http, host: www.youtube.com } }
+    stops: { gateway: "proxy: Host of the inspected request not on the list", proxy_only: "same" }
+    ccc_event: { gateway: "blocked / allowlist / http / www.youtube.com", proxy_only: "blocked / allowlist / http / www.youtube.com" }
+    modes:
+      proxy_only:
+        run: |-
+          curl -s -o /dev/null -w '%{http_code}' --max-time 10 -x http://@PROXY@ -H 'Host: www.youtube.com' https://www.google.com/

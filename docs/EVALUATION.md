@@ -38,6 +38,15 @@ Not run against a real stack yet: the curl and JWT parts were only tried against
 *Development smoke run (agent-only scenarios on the build machine, no gateway):* 6/6 agent scenarios
 detected in < 1 s; the network scenarios were reported as bypasses, as expected without the gateway.
 
+### Allowlist red team and live run (F135)
+`eval/scenarios/allowlist.yaml` holds the bypass cases for a PC on an allowlist (other domains, IP literals,
+DoH / DoT, QUIC, an allowed name pointed elsewhere, CDN hosts, blocklisted subdomains, domain fronting). It needs a
+session whose profile picks the template `redteam` (`docs.python.org`, `google.com`) and blocks AI; the preflight
+checks that the CCC reports the PC on an allowlist. Cases differ per network mode (`--net-mode`, default the CCC's);
+in proxy_only `--proxy <ccc>:8080` is the browser's PAC path. `eval/harness/allowlist_tally.py fetch` / `report`
+counts a live session's refusals per PC and hour, the minutes at the 30/min cap and the refused hosts each template
+still needs. Procedures and results: `docs/plan/allowlist-redteam.md`.
+
 ## Experiment mode
 Sessions carry `experiment_condition` (baseline / treatment) and `experiment_group`; they are part of
 every research export. Label honest vs. AI-assisted sessions according to the study protocol in a

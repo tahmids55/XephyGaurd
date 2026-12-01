@@ -7,6 +7,8 @@ results.csv and a bypass table (markdown + LaTeX) with no manual data entry, exc
 that are manual by nature (phone hotspot), which are recorded with `record`.
 
     redteam.py run --target student@192.168.10.21 --scenarios eval/scenarios/linux.yaml --out eval/results/run1
+    redteam.py run --target student@192.168.10.21 --scenarios eval/scenarios/allowlist.yaml --ccc 192.168.10.2 \
+        --proxy 192.168.10.2:8080 --out eval/results/allowlist-gateway        (F135, an allowlist session)
     redteam.py record --out eval/results/run1 behavior.phone_hotspot detected
     redteam.py table  --out eval/results/run1
 """
@@ -78,13 +80,14 @@ def fetch_results(api: str, token: str, pc_ip: str, since_ms: int, tries: int = 
     return None, err
 
 
-def preflight(api: str, token: str, pc_ip: str) -> tuple[list[str], dict]:
+def preflight(api: str, token: str, pc_ip: str, allowlist: bool = False) -> tuple[list[str], dict]:
     """Problems that make a run meaningless (I-EVAL-6): CCC unreachable, unknown or unenrolled PC, no Test
-    session. Returns (problems, what the CCC said)."""
+    session. With `allowlist` (a scenario file with `session: allowlist`, F135) the PC must instead be on an
+    allowlist in a running Test or Practice session. Returns (problems, what the CCC said)."""
     res, err = fetch_results(api, token, pc_ip, int(time.time() * 1000))
     if res is None:
         return [f"the CCC did not answer ({err})"], {}
-    state = {k: res.get(k) for k in ("pc", "enrolled", "effective_mode", "session")}
+    state = {k: res.get(k) for k in ("pc", "enrolled", "effective_mode", "session", "allowlist", "network_mode")}
     problems = []
     if not res.get("pc"):
         problems.append(f"the CCC knows no active PC at {pc_ip}")
@@ -92,9 +95,31 @@ def preflight(api: str, token: str, pc_ip: str) -> tuple[list[str], dict]:
         problems.append(f"{res['pc'].get('name', pc_ip)} has no enrolled agent")
     if "effective_mode" not in res:
         problems.append("the CCC does not report the PC's mode (server older than eval Step 3)")
+    elif allowlist:
+        if "allowlist" not in res:
+            problems.append("the CCC does not report allowlists (server older than allowlist Step 10)")
+        elif not res.get("session") or res.get("effective_mode") not in ("test", "practice"):
+            problems.append(f"the PC is in {res.get('effective_mode') or 'no'} mode, not in a Test or Practice session")
+        elif not res.get("allowlist"):
+            problems.append("the PC is not on an allowlist (its profile picks no allowlist template)")
     elif res.get("effective_mode") != "test":
         problems.append(f"the PC is in {res.get('effective_mode') or 'no'} mode, not in a Test session")
     return problems, state
+
+
+NET_MODES = ("gateway", "proxy_only")
+# keys a scenario's `modes.<net mode>` may override (allowlist.yaml: the gateway case at the top level)
+MODE_KEYS = ("run", "blocked_if", "expect", "manual", "save", "cleanup", "destructive", "timeout_s", "layer")
+
+
+def for_mode(sc: dict, mode: str) -> dict:
+    """The scenario as run in network mode `mode`: its `modes.<mode>` keys over the top-level ones. A
+    scenario without `modes` is the same in both."""
+    over = (sc.get("modes") or {}).get(mode) or {}
+    bad = set(over) - set(MODE_KEYS)
+    if bad:
+        raise ValueError(f"{sc['id']}: modes.{mode} may not set {sorted(bad)}")
+    return {**sc, **over}
 
 
 def run_cleanup(target: str, cmd: str | None) -> None:
@@ -109,11 +134,12 @@ def run_cleanup(target: str, cmd: str | None) -> None:
         print(f"    !! cleanup failed: {type(e).__name__}: {e}", flush=True)
 
 
-def expand_ccc(cmd: str, ccc: str) -> str:
-    """Replaces @CCC@ in a scenario command with the quoted-safe CCC host (letters, digits, dots, dashes, colons)."""
+def expand_ccc(cmd: str, ccc: str, placeholder: str = "@CCC@", option: str = "--ccc") -> str:
+    """Replaces @CCC@ (or `placeholder`, e.g. @PROXY@) in a scenario command with the quoted-safe host
+    (letters, digits, dots, dashes, colons)."""
     if not re.fullmatch(r"[A-Za-z0-9.:\-]+", ccc):
-        raise ValueError(f"bad --ccc value: {ccc!r}")
-    return cmd.replace("@CCC@", ccc)
+        raise ValueError(f"bad {option} value: {ccc!r}")
+    return cmd.replace(placeholder, ccc)
 
 
 def expand_saved(cmd: str, saved: str, elapsed_s: int) -> str:
@@ -199,9 +225,13 @@ def run(a: argparse.Namespace) -> int:
     a.out.mkdir(parents=True, exist_ok=True)
     pc_ip = a.pc_ip or a.target.split("@")[-1]
     token = a.token or os.environ.get("XG_INTERNAL_TOKEN", "")
-    problems, state = preflight(a.api, token, pc_ip)
+    problems, state = preflight(a.api, token, pc_ip, allowlist=doc.get("session") == "allowlist")
+    # network mode for scenarios that differ (allowlist.yaml): --net-mode, else what the CCC reports
+    net_mode = getattr(a, "net_mode", None) or state.get("network_mode") or "gateway"
+    if net_mode not in NET_MODES and any(sc.get("modes") for sc in doc["scenarios"]):
+        problems.append(f"unknown network mode {net_mode!r}")
     (a.out / "preflight.json").write_text(json.dumps({"problems": problems, "forced": bool(problems and a.force),
-                                                      **state}, indent=1, default=str))
+                                                      "net_mode": net_mode, **state}, indent=1, default=str))
     if problems:
         for p in problems:
             print(f"preflight: {p}", file=sys.stderr)
@@ -215,6 +245,7 @@ def run(a: argparse.Namespace) -> int:
     for sc in doc["scenarios"]:
         if only and sc["id"] not in only:
             continue
+        sc = for_mode(sc, net_mode)
         if sc.get("manual") or sc.get("layer") == "manual":
             results.append(Result(sc["id"], sc["layer"], sc["title"], "skipped", False, False, None, "manual scenario", "", 0))
             write(a.out, results)
@@ -225,6 +256,12 @@ def run(a: argparse.Namespace) -> int:
                 write(a.out, results)
                 continue
             sc = {**sc, "run": expand_ccc(sc["run"], a.ccc)}
+        if "@PROXY@" in sc.get("run", ""):  # proxy_only: the CCC's proxy listener, the path a browser's PAC gives
+            if not getattr(a, "proxy", None):
+                results.append(Result(sc["id"], sc["layer"], sc["title"], "skipped", False, False, None, "needs --proxy", "", 0))
+                write(a.out, results)
+                continue
+            sc = {**sc, "run": expand_ccc(sc["run"], a.proxy, "@PROXY@", "--proxy")}
         if sc.get("destructive") and not a.allow_destructive:   # changes the PC itself (I-EVAL-5)
             results.append(Result(sc["id"], sc["layer"], sc["title"], "skipped", False, False, None,
                                   "destructive: needs --allow-destructive", "", 0))
@@ -353,6 +390,10 @@ def main() -> int:
     r.add_argument("--out", type=pathlib.Path, required=True)
     r.add_argument("--api", default="http://127.0.0.1:8000")
     r.add_argument("--ccc", help="CCC host or IP as the lab PC reaches it; fills @CCC@ in scenarios that attack the CCC")
+    r.add_argument("--proxy", help="HOST:PORT of the CCC's proxy listener as the lab PC reaches it; fills @PROXY@ "
+                                   "(allowlist.yaml, proxy_only: the path a browser takes through the PAC)")
+    r.add_argument("--net-mode", choices=NET_MODES,
+                   help="network mode for scenarios with `modes` (default: the mode the CCC reports, else gateway)")
     r.add_argument("--token", help="internal token (default: $XG_INTERNAL_TOKEN)")
     r.add_argument("--wait", type=float, default=15.0, help="seconds to wait for CCC evidence")
     r.add_argument("--pause", type=float, default=2.0)

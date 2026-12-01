@@ -371,3 +371,113 @@ def test_record_validates_the_scenario_id(tmp_path, monkeypatch, capsys):
     assert _main(monkeypatch, "record", "--out", str(out), "behavior.phone_hotspot", "detected") == 0
     r = redteam.load(out)[0]
     assert (r.outcome, r.detected, r.evidence) == ("detected", True, "manual")
+
+
+# ---- allowlist red team (F135, allowlist Step 10): eval/scenarios/allowlist.yaml --------------------------------
+ALLOWLIST_CASES = ["allow.other_domain", "allow.other_domain_known_ip", "allow.ip_https", "allow.ip_http",
+                   "allow.ip_direct_https", "allow.ip_other_ports", "allow.doh_by_name", "allow.doh_by_name_known_ip",
+                   "allow.doh_by_ip", "allow.dot", "allow.public_dns", "allow.quic", "allow.resolve_allowed_name",
+                   "allow.host_header_ip", "allow.hosts_file", "allow.lan_relay", "allow.cdn_host",
+                   "allow.blocked_subdomain", "allow.blocked_subdomain_known_ip", "allow.fronting_passthrough",
+                   "allow.fronting_inspected"]
+
+
+def _allowlist_doc():
+    return yaml.safe_load((ROOT / "scenarios" / "allowlist.yaml").read_text())
+
+
+def test_allowlist_cases_state_layer_and_event_for_both_modes():
+    doc = _allowlist_doc()
+    assert doc["session"] == "allowlist"
+    sc = {s["id"]: s for s in doc["scenarios"]}
+    assert list(sc) == ALLOWLIST_CASES
+    for sid, s in sc.items():
+        for mode in redteam.NET_MODES:
+            assert s["stops"][mode] and s["ccc_event"][mode], (sid, mode)
+            m = redteam.for_mode(s, mode)
+            assert m.get("run") or m.get("manual"), (sid, mode)
+            if m.get("run"):
+                assert m["blocked_if"] and m["expect"], (sid, mode)
+                # the browser's path through the PAC exists only in proxy_only
+                assert ("@PROXY@" in m["run"]) == (mode == "proxy_only" and "-x http://@PROXY@" in m["run"]), sid
+                if mode == "gateway":
+                    assert "@PROXY@" not in m["run"], sid
+            # an expected event is stated in ccc_event too, and "none" means the run is judged by blocked_if alone
+            ev = m["expect"].get("net_event")
+            if ev:
+                assert all(str(v) in s["ccc_event"][mode] for v in ev.values()), (sid, mode)
+            else:
+                assert m["expect"] == {"blocked_only": True}, (sid, mode)
+    assert sc["allow.hosts_file"]["destructive"] and sc["allow.hosts_file"]["save"]
+
+
+def test_for_mode_overrides_and_refuses_unknown_keys():
+    s = {"id": "x", "run": "a", "expect": {"any": True}, "modes": {"proxy_only": {"run": "b"}}}
+    assert redteam.for_mode(s, "gateway")["run"] == "a"
+    assert redteam.for_mode(s, "proxy_only") | {} == {**s, "run": "b"}
+    assert redteam.for_mode({"id": "y", "run": "c"}, "proxy_only")["run"] == "c"
+    with pytest.raises(ValueError, match="may not set"):
+        redteam.for_mode({"id": "z", "modes": {"gateway": {"id": "other"}}}, "gateway")
+
+
+def _allow_ccc(mode="test", allowlist=("redteam",), network_mode="gateway", session=True):
+    def answer(*a):
+        res = {"pc": {"name": "PC-01"}, "enrolled": True, "effective_mode": mode,
+               "session": {"id": 7, "mode": mode} if session else None, "network_mode": network_mode,
+               "alerts": [], "net_events": []}
+        if allowlist != "absent":
+            res["allowlist"] = list(allowlist) if allowlist else None
+        return res
+    return answer
+
+
+def _allow_scenarios(tmp_path):
+    doc = {"session": "allowlist", "scenarios": [
+        {"id": "a", "layer": "network", "title": "A", "run": "gw-a", "expect": {"blocked_only": True},
+         "modes": {"proxy_only": {"run": "curl -x http://@PROXY@ x"}}},
+        {"id": "b", "layer": "network", "title": "B", "run": "both-b", "expect": {"blocked_only": True}}]}
+    p = tmp_path / "allow.yaml"
+    p.write_text(yaml.safe_dump(doc))
+    return p
+
+
+@pytest.mark.parametrize("answer, why", [
+    (_allow_ccc(allowlist="absent"), "older than allowlist Step 10"),
+    (_allow_ccc(allowlist=None), "not on an allowlist"),
+    (_allow_ccc("always_on", session=False), "not in a Test or Practice session"),
+])
+def test_allowlist_preflight_refuses(tmp_path, monkeypatch, harness, capsys, answer, why):
+    monkeypatch.setattr(redteam, "ccc_results", answer)
+    assert redteam.run(_args(tmp_path, _allow_scenarios(tmp_path), wait=0.01, force=False)) == 2
+    assert harness == [] and why in capsys.readouterr().err
+
+
+def test_allowlist_run_follows_the_network_mode(tmp_path, monkeypatch, harness):
+    # Practice is enough for an allowlist (decision 4); the mode the CCC reports picks each case's variant
+    monkeypatch.setattr(redteam, "ccc_results", _allow_ccc("practice", network_mode="proxy_only"))
+    a = _args(tmp_path, _allow_scenarios(tmp_path), wait=0.01, force=False)
+    assert redteam.run(a) == 0
+    assert harness == ["both-b"]                                  # "a" needs --proxy in proxy_only
+    rows = {r.id: r for r in redteam.load(tmp_path / "out")}
+    assert rows["a"].outcome == "skipped" and rows["a"].evidence == "needs --proxy"
+    pf = json.loads((tmp_path / "out" / "preflight.json").read_text())
+    assert pf["net_mode"] == "proxy_only" and pf["allowlist"] == ["redteam"] and pf["problems"] == []
+    harness.clear()
+    a.proxy = "192.168.10.2:8080"
+    assert redteam.run(a) == 0
+    assert harness == ["curl -x http://192.168.10.2:8080 x", "both-b"]
+    harness.clear()
+    a.net_mode = "gateway"                                        # --net-mode wins over the CCC
+    assert redteam.run(a) == 0
+    assert harness == ["gw-a", "both-b"]
+    a.proxy = "x;rm -rf /"
+    a.net_mode = None
+    with pytest.raises(ValueError, match="--proxy"):
+        redteam.run(a)
+
+
+def test_an_odd_network_mode_only_matters_to_per_mode_scenarios(tmp_path, monkeypatch, harness):
+    monkeypatch.setattr(redteam, "ccc_results", lambda *a: _ccc("test")() | {"network_mode": "native"})
+    assert redteam.run(_args(tmp_path, _scenarios(tmp_path, 1), wait=0.01, force=False)) == 0   # linux.yaml-style
+    monkeypatch.setattr(redteam, "ccc_results", lambda *a: _allow_ccc()() | {"network_mode": "native"})
+    assert redteam.run(_args(tmp_path, _allow_scenarios(tmp_path), wait=0.01, force=False)) == 2
