@@ -120,17 +120,18 @@ func TestRuntimesEndpoint(t *testing.T) {
 
 func TestExecuteCompiledLanguagesAllowCompileChildrenBlockRunChildren(t *testing.T) {
 	cases := []struct {
-		lang      string
-		fileName  string
-		wantLang  string
-		hasComp   bool
-		wantFlags []string
+		lang         string
+		fileName     string
+		wantLang     string
+		hasComp      bool
+		compChildren bool
+		wantFlags    []string
 	}{
-		{"c", "main.c", "c", true, []string{"-static", "-lm"}},
-		{"c++", "main.cpp", "c++", true, []string{"-static", "-std=c++17"}},
-		{"cpp", "main.cpp", "c++", true, []string{"-static"}},
-		{"java", "Main.java", "java", true, []string{"-J-XX:+UseSerialGC"}},
-		{"python", "main.py", "python", false, []string{"-B", "-E", "-s", "-X", "utf8"}},
+		{"c", "main.c", "c", true, true, []string{"-static", "-lm"}},
+		{"c++", "main.cpp", "c++", true, true, []string{"-static", "-std=c++17"}},
+		{"cpp", "main.cpp", "c++", true, true, []string{"-static"}},
+		{"java", "Main.java", "java", true, false, []string{"-J-XX:+UseSerialGC"}},
+		{"python", "main.py", "python", false, false, []string{"-B", "-E", "-s", "-X", "utf8"}},
 	}
 
 	for _, tc := range cases {
@@ -165,9 +166,13 @@ func TestExecuteCompiledLanguagesAllowCompileChildrenBlockRunChildren(t *testing
 				}
 				cSpec := sb.calls[0].spec
 				rSpec := sb.calls[1].spec
-				if !cSpec.Limits.AllowChildProcesses || cSpec.Limits.MaxProcesses != MaxCompileProcesses {
-					t.Errorf("compile child policy = (%v, %d), want (true, %d)",
-						cSpec.Limits.AllowChildProcesses, cSpec.Limits.MaxProcesses, MaxCompileProcesses)
+				wantMaxProc := MaxRunProcesses
+				if tc.compChildren {
+					wantMaxProc = MaxCompileProcesses
+				}
+				if cSpec.Limits.AllowChildProcesses != tc.compChildren || cSpec.Limits.MaxProcesses != wantMaxProc {
+					t.Errorf("compile child policy = (%v, %d), want (%v, %d)",
+						cSpec.Limits.AllowChildProcesses, cSpec.Limits.MaxProcesses, tc.compChildren, wantMaxProc)
 				}
 				if rSpec.Limits.AllowChildProcesses || rSpec.Limits.MaxProcesses != MaxRunProcesses {
 					t.Errorf("run child policy = (%v, %d), want (false, %d)",

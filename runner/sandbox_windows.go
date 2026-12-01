@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -42,11 +43,17 @@ const (
 var (
 	modUserenv    = windows.NewLazySystemDLL("userenv.dll")
 	modKernelbase = windows.NewLazySystemDLL("kernelbase.dll")
+	modUser32     = windows.NewLazySystemDLL("user32.dll")
 
 	procCreateAppContainerProfile     = modUserenv.NewProc("CreateAppContainerProfile")
 	procDeriveAppContainerSidFromName = modUserenv.NewProc("DeriveAppContainerSidFromAppContainerName")
 	procDeleteAppContainerProfile     = modUserenv.NewProc("DeleteAppContainerProfile")
 	procDeriveCapabilitySidsFromName  = modKernelbase.NewProc("DeriveCapabilitySidsFromName")
+	procGetProcessWindowStation       = modUser32.NewProc("GetProcessWindowStation")
+	procGetThreadDesktop              = modUser32.NewProc("GetThreadDesktop")
+	procGetUserObjectInformationW     = modUser32.NewProc("GetUserObjectInformationW")
+	procOpenDesktopW                  = modUser32.NewProc("OpenDesktopW")
+	procCloseDesktop                  = modUser32.NewProc("CloseDesktop")
 )
 
 type securityCapabilities struct {
@@ -71,8 +78,10 @@ type jobObjectBasicAccountingInformation struct {
 // (registryRead capability only) and a per-execution Job Object with 50 ms CPU polling.
 type WindowsLPACSandbox struct {
 	profilePrefix string
+	slotNames     []string
 	slotSIDs      []*windows.SID
 	capSIDs       []*windows.SID
+	desktopName   string
 }
 
 // NewPlatformSandbox registers (or reuses) one AppContainer profile per slot and derives
@@ -89,6 +98,7 @@ func newWindowsLPACSandbox(profilePrefix string, slots int) (*WindowsLPACSandbox
 	if err != nil {
 		return nil, fmt.Errorf("derive registryRead capability: %w", err)
 	}
+	slotNames := make([]string, slots)
 	slotSIDs := make([]*windows.SID, slots)
 	for i := 0; i < slots; i++ {
 		name := slotProfileName(profilePrefix, i)
@@ -96,12 +106,16 @@ func newWindowsLPACSandbox(profilePrefix string, slots int) (*WindowsLPACSandbox
 		if err != nil {
 			return nil, fmt.Errorf("slot %d profile %q: %w", i, name, err)
 		}
+		slotNames[i] = name
 		slotSIDs[i] = sid
 	}
+	desktop := prepareSandboxDesktop(slotSIDs)
 	return &WindowsLPACSandbox{
 		profilePrefix: profilePrefix,
+		slotNames:     slotNames,
 		slotSIDs:      slotSIDs,
 		capSIDs:       capSIDs,
+		desktopName:   desktop,
 	}, nil
 }
 
@@ -381,6 +395,14 @@ func (s *WindowsLPACSandbox) Run(ctx context.Context, slot int, spec ExecSpec) (
 	}
 	slotSID := s.slotSIDs[slot]
 
+	// CreateProcessW rewrites TEMP/TMP of an AppContainer process to %LOCALAPPDATA%\Packages\<moniker>\AC\Temp.
+	// Since LOCALAPPDATA is pointed at the slot folder, create that directory inside the slot so compilers
+	// (gcc/g++) can create temp files without touching any folder outside the slot.
+	acTemp := filepath.Join(spec.WorkDir, "Packages", strings.ToLower(s.slotNames[slot]), "AC", "Temp")
+	if err := os.MkdirAll(acTemp, 0o700); err != nil {
+		return ExecResult{}, fmt.Errorf("create AppContainer temp dir: %w", err)
+	}
+
 	job, err := createJobForLimits(spec.Limits)
 	if err != nil {
 		return ExecResult{}, err
@@ -508,6 +530,13 @@ func (s *WindowsLPACSandbox) Run(ctx context.Context, slot int, spec ExecSpec) (
 
 	var si windows.StartupInfoEx
 	si.Cb = uint32(unsafe.Sizeof(si))
+	var desktopPtr *uint16
+	if s.desktopName != "" {
+		if dp, derr := windows.UTF16PtrFromString(s.desktopName); derr == nil {
+			desktopPtr = dp
+			si.Desktop = desktopPtr
+		}
+	}
 	si.Flags = windows.STARTF_USESTDHANDLES
 	si.StdInput = stdinChild
 	si.StdOutput = stdoutChild
@@ -546,6 +575,7 @@ func (s *WindowsLPACSandbox) Run(ctx context.Context, slot int, spec ExecSpec) (
 	runtime.KeepAlive(childPolicy)
 	runtime.KeepAlive(inheritHandles)
 	runtime.KeepAlive(envBlock)
+	runtime.KeepAlive(desktopPtr)
 	closeChildPipes()
 	if err != nil {
 		closeParentPipes()
@@ -745,4 +775,90 @@ func classifyExitCode(code uint32, res *ExecResult) {
 		}
 		res.ExitCode = int(code)
 	}
+}
+
+func userObjectName(h windows.Handle) string {
+	const uoiName = 2
+	buf := make([]uint16, 256)
+	var needed uint32
+	r1, _, _ := procGetUserObjectInformationW.Call(
+		uintptr(h), uoiName, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)*2), uintptr(unsafe.Pointer(&needed)),
+	)
+	if r1 == 0 {
+		return ""
+	}
+	return windows.UTF16ToString(buf)
+}
+
+// prepareSandboxDesktop ensures DLLs that link user32.dll (e.g. JDK's jli.dll / jvm.dll) do not
+// abort with STATUS_DLL_INIT_FAILED (0xC0000142) inside LPAC.
+//   - On an alternate WinSta0 desktop whose DACL excludes LPAC, point StartupInfo.Desktop at WinSta0\Default
+//     (when openable), which grants ALL RESTRICTED APPLICATION PACKAGES minimal connect access while the
+//     Job Object's JOB_OBJECT_UILIMIT_* flags block all UI / clipboard / desktop interaction.
+//   - In a Session 0 service window station (Service-0x0-...), grant the slot SIDs minimal connect access on
+//     the service's own non-interactive window station and desktop (best-effort; verified in R.6).
+func prepareSandboxDesktop(slotSIDs []*windows.SID) string {
+	wsRaw, _, _ := procGetProcessWindowStation.Call()
+	dtRaw, _, _ := procGetThreadDesktop.Call(uintptr(windows.GetCurrentThreadId()))
+	ws := windows.Handle(wsRaw)
+	dt := windows.Handle(dtRaw)
+	wsName := userObjectName(ws)
+	dtName := userObjectName(dt)
+
+	if strings.EqualFold(wsName, "WinSta0") {
+		if !strings.EqualFold(dtName, "Default") {
+			if defPtr, err := windows.UTF16PtrFromString("Default"); err == nil {
+				const desktopReadObjects = 0x0001
+				h, _, _ := procOpenDesktopW.Call(uintptr(unsafe.Pointer(defPtr)), 0, 0, desktopReadObjects)
+				if h != 0 {
+					_, _, _ = procCloseDesktop.Call(h)
+					return `WinSta0\Default`
+				}
+			}
+		}
+		return ""
+	}
+
+	// Non-WinSta0 (Session 0 Windows service): grant minimal non-interactive connect rights to the
+	// slot SIDs on our own private window station and desktop so user32.dll DllMain can initialize.
+	const (
+		winstaAccess  = 0x00020031 // READ_CONTROL | WINSTA_ENUMDESKTOPS | WINSTA_ACCESSGLOBALATOMS | WINSTA_READATTRIBUTES
+		desktopAccess = 0x00020041 // READ_CONTROL | DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS
+	)
+	if ws != 0 {
+		grantKernelObjectSIDs(ws, slotSIDs, winstaAccess)
+	}
+	if dt != 0 {
+		grantKernelObjectSIDs(dt, slotSIDs, desktopAccess)
+	}
+	return ""
+}
+
+func grantKernelObjectSIDs(h windows.Handle, sids []*windows.SID, access windows.ACCESS_MASK) {
+	sd, err := windows.GetSecurityInfo(h, windows.SE_WINDOW_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return
+	}
+	oldDACL, _, err := sd.DACL()
+	if err != nil {
+		return
+	}
+	entries := make([]windows.EXPLICIT_ACCESS, len(sids))
+	for i, sid := range sids {
+		entries[i] = windows.EXPLICIT_ACCESS{
+			AccessPermissions: access,
+			AccessMode:        windows.GRANT_ACCESS,
+			Inheritance:       windows.NO_INHERITANCE,
+			Trustee: windows.TRUSTEE{
+				TrusteeForm:  windows.TRUSTEE_IS_SID,
+				TrusteeType:  windows.TRUSTEE_IS_USER,
+				TrusteeValue: windows.TrusteeValueFromSID(sid),
+			},
+		}
+	}
+	newDACL, err := windows.ACLFromEntries(entries, oldDACL)
+	if err != nil {
+		return
+	}
+	_ = windows.SetSecurityInfo(h, windows.SE_WINDOW_OBJECT, windows.DACL_SECURITY_INFORMATION, nil, nil, newDACL, nil)
 }

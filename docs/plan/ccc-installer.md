@@ -146,6 +146,11 @@ New Go dependency `golang.org/x/sys` (approved with #41). Linux keeps Piston.
 - [ ] R.6 [ASK] Windows: runner under its virtual service account (profiles, slot ACLs, limits) and a Windows 10
       test (C, C++, Python, Java; time / memory limit; no network). Fixes as follow-up commits; result in
       docs/EVALUATION.md.
+      Partial 2026-12-02 (Windows 11 10.0.26200, non-admin live HTTP test, temp slot ACLs + local gcc 14.2 / Python
+      3.12 / JDK 17): 14/14 passed after two LPAC fixes (create per-slot `Packages\<moniker>\AC\Temp` for redirected
+      `TEMP`/`TMP` used by `gcc`/`g++`; desktop connect handling for `user32.dll` imported by `jli.dll`, plus `javac`
+      child-process restriction). Still open: `.exe` rebuild on Linux, `NT SERVICE\xephyguard-runner` Session 0 service
+      account test, Windows 10 test, and `docs/EVALUATION.md` entry.
 
 ### Phase 6: backup, import, docs (Sonnet; Opus for 6.1-6.2)
 - [ ] 6.1 server: `xephyguard:backup` / `restore` (DB dump, CA, `.env`); tests.

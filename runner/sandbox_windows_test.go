@@ -54,6 +54,15 @@ func main() {
 			os.Exit(1)
 		}
 		fmt.Print("wrote")
+	case "mktemp":
+		f, err := os.CreateTemp("", "xg-ac-*")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		name := f.Name()
+		_ = f.Close()
+		fmt.Print(name)
 	case "dial":
 		conn, err := net.DialTimeout("tcp", os.Args[2], 2*time.Second)
 		if err != nil {
@@ -250,6 +259,12 @@ func TestWindowsLPACSandbox(t *testing.T) {
 		resOwn := runProbe(t, 0, slot0Dir, baseLimits(false), "", "writefile", ownFile)
 		if resOwn.ExitCode != 0 || string(resOwn.Stdout) != "wrote" {
 			t.Fatalf("slot 0 failed to write own dir: code=%d stderr=%q", resOwn.ExitCode, string(resOwn.Stderr))
+		}
+		// Slot 0 can create temp files via TEMP (rewritten by Windows AppContainer to <slot>\Packages\...\AC\Temp).
+		resTmp := runProbe(t, 0, slot0Dir, baseLimits(false), "", "mktemp")
+		if resTmp.ExitCode != 0 || !strings.HasPrefix(strings.ToLower(string(resTmp.Stdout)), strings.ToLower(slot0Dir)) {
+			t.Fatalf("mktemp inside LPAC failed or escaped slot dir: code=%d out=%q err=%q",
+				resTmp.ExitCode, string(resTmp.Stdout), string(resTmp.Stderr))
 		}
 		// Slot 0 cannot read a folder without its SID.
 		resSec := runProbe(t, 0, slot0Dir, baseLimits(false), "", "readfile", secretFile)

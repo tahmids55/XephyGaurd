@@ -212,7 +212,14 @@ func buildStages(cfg Config, lang, slotDir string, files []string, req ExecuteRe
 			Args:    cArgs,
 			WorkDir: slotDir,
 			Env:     baseEnv(slotDir, filepath.Dir(cfg.Javac)),
-			Limits:  compileLimits,
+			Limits: Limits{
+				CPULimit:            compileLimits.CPULimit,
+				WallLimit:           compileLimits.WallLimit,
+				MemoryBytes:         compileLimits.MemoryBytes,
+				MaxProcesses:        MaxRunProcesses,
+				OutputMaxBytes:      compileLimits.OutputMaxBytes,
+				AllowChildProcesses: false,
+			},
 		}
 		rxmx := jvmHeapMB(runLimits.MemoryBytes, 16, 128)
 		rArgs := []string{
