@@ -1492,16 +1492,23 @@ up (route group `role:assistant,instructor`); staff reach it from **Session → 
 MySQL, against a real Piston container or in a real lab exam.
 
 ### F128. Student exam sign-in ⚠PRIV
-- **What:** `/lms/login`: open exam + roster `student_number` + the exam's PIN (stored as a hash). Failures throttled
+- **What:** `/lms/login`: open exam + the exam's PIN (stored as a hash) + a roll number. Per exam (**Who can sign
+  in**, F129): *roster* = a roster `student_number` only; *open* (the form's default for new exams) = any roll the
+  student types (letters, digits, space . _ - /; trimmed, spaces collapsed, upper-cased), linked to the roster
+  student when it matches, nothing added to the roster. In an open exam a roll re-enters only from the address it
+  started on; another PC is refused ("ask your teacher", audited `lms.login.refused`) until the teacher uses **Move
+  to another PC** (F133); then the next PC takes the attempt over and the old PC's session ends. Failures throttled
   5 per 5 min per exam and PC address (not per number, the PIN is shared); unknown number and wrong PIN answer alike.
   Draft, closed and not-yet-started exams refused. One attempt per student and exam: the first entry sets
   `deadline_at` (server time, entry + duration) and the PC (`pcs.ip` = request address); a later entry re-enters the
-  same attempt. Every entry audited (`lms.login` with student and PC). Separate `student` guard: never grants a staff
-  route; `lms.student` middleware ties the session to that one attempt (a URL naming another attempt: 403). The page
-  shows the LMS student notice (ETHICS "LMS exams").
+  same attempt. Every entry audited (`lms.login` with roll, student, PC and address). No student account: the session
+  holds the one attempt (`lms.attempt_id`, set after a session id change), so it never reaches a staff route;
+  `lms.student` middleware admits only that attempt (a URL naming another attempt: 403). The page
+  shows the LMS student notice (ETHICS "LMS exams") and, for an exam whose start time is still ahead, a countdown
+  from the server's seconds (`js/lms-time.js`); signing in early is refused with the minutes left.
 - **Code:** `Lms/Http/Controllers/StudentAuthController.php`, `Lms/Http/Middleware/EnsureStudentAttempt.php`,
   `Attempt::enter`, `resources/views/lms/login.blade.php`, `App\Lms\LmsNotice`.
-- **Status:** working in tests (`LmsStudentLoginTest`, 10).
+- **Status:** working in tests (`LmsStudentLoginTest` 11, `LmsOpenSignInTest` 8).
 - **Test:** 1. Open an exam with a PIN. 2. On a lab PC sign in with a roster number: the exam opens; a wrong PIN five
   times locks that PC out for 5 min.
 
@@ -1510,13 +1517,17 @@ MySQL, against a real Piston container or in a real lab exam.
   session, start time, duration, PIN, paste policy (`allow_log` / `block_log`), shuffle, negative mark, language
   choice and allowed languages; questions (body, points, language, starter code), MCQ options (exactly one correct,
   2+ to open), code test cases (stdin, expected stdout, points, hidden). One **Save all** for the page. Questions are
-  editable only in a draft nobody has entered; shuffle and negative mark freeze at the first entry; an exam with
+  editable only in a draft nobody has entered; shuffle, negative mark and who can sign in freeze at the first entry; an exam with
   attempts cannot be deleted (close it). Every change audited (`lms.exam|question|option|test_case.create|update|delete`;
-  the PIN never logged).
+  the PIN never logged). **Start now** (`POST /lms/exams/{exam}/start`, exam page and exam list): students may sign in
+  at once whatever start time was set; a draft is opened with the usual checks, a closed exam is refused; audited
+  `lms.exam.start` with the previous status and start time. A start time still ahead shows a countdown on the exam
+  page and list. The start time is typed in the lab timezone (Settings); the form warns when the computer's timezone
+  differs.
 - **Code:** `ExamController`, `QuestionController`, `OptionController`, `TestCaseController`,
   `resources/views/lms/manage/{index,show,_settings,_question}.blade.php`, `public/js/lms-builder.js`.
-- **Status:** working in tests (`LmsExamBuilderTest` 6, `LmsQuestionWithChildrenTest` 4, `LmsExamTypeTest` 6); page
-  rendered in headless Chrome, Save all not used by hand.
+- **Status:** working in tests (`LmsExamBuilderTest` 9, `LmsQuestionWithChildrenTest` 4, `LmsExamTypeTest` 6); page
+  rendered in headless Chrome, Save all and Start now not used by hand.
 - **Test:** 1. Create an MCQ exam with two questions. 2. Open it. 3. Editing a question after a student entered is
   refused.
 
@@ -1569,10 +1580,12 @@ MySQL, against a real Piston container or in a real lab exam.
 - **What:** `/lms/exams/{exam}/live` (+ `live.json`, polled every 5 s): every student who entered, with PC, state,
   time left, last activity, paste count and flags by kind. Lock / unlock, extend time (1–240 min) and force submit,
   for one student (`attempt_id`) or everyone still writing; submitted attempts are never touched; each change audited
-  per attempt (`lms.attempt.lock|unlock|extend`, `lms.submit` by=teacher). While locked the server refuses answers,
+  per attempt (`lms.attempt.lock|unlock|extend`, `lms.submit` by=teacher). Open exams: **Move to another PC**
+  (`POST /lms/exams/{exam}/move`, one attempt) frees the roll from its PC (`lms.attempt.move`). Rows show the roll,
+  the roster name when linked, and the PC (or its address when the CCC does not know it). While locked the server refuses answers,
   events, runs, language changes and the student's own submit (423); a lock does not stop the clock. Changes pushed as
   `attempt.changed` on `private-lms.attempt.{id}` (student, signed at `POST /lms/broadcasting/auth`) and
-  `private-lms.exam.{id}` (staff); the student page also polls `GET /lms/attempts/{a}/state`. A failed push never
+  `private-lms.exam.{id}` (staff; the student channel is signed by the student endpoint only); the student page also polls `GET /lms/attempts/{a}/state`. A failed push never
   fails the action.
 - **Code:** `LiveController`, `Services/AttemptControl.php`, `Events/AttemptChanged.php`, `StudentBroadcastController`,
   `routes/channels.php`, `public/js/lms-live.js`, `resources/views/lms/manage/live.blade.php`, `lms/_lock.blade.php`.
@@ -1765,7 +1778,7 @@ From `server/database/migrations/`.
 | `audit_log` | staff actions (append-only) |
 | `settings` | key/value settings (JSON) |
 | `lms_exams`, `lms_questions`, `lms_options`, `lms_test_cases` | LMS exam content (F129; not purged) |
-| `lms_attempts`, `lms_answers` | one attempt per student and exam, answers, final code, scores, comment (report retention) |
+| `lms_attempts`, `lms_answers` | one attempt per roll and exam (roster student when linked, entry address), answers, final code, scores, comment (report retention) |
 | `lms_attempt_events` | exam editor ticks, pastes with text, replay flags (raw retention, F131) |
 | `lms_runs` | student and grading runs: stdin, output, status (raw retention, F132, F134) |
 | `password_reset_tokens`, `sessions`, `cache`, `cache_locks`, `jobs`, `job_batches`, `failed_jobs` | Laravel framework tables |

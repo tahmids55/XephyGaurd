@@ -112,6 +112,10 @@
         actions.appendChild(document.createTextNode(' '));
         actions.appendChild(actionButton('Submit', 'submit', a, 'btn-danger'));
       }
+      if (a.movable) {
+        actions.appendChild(document.createTextNode(' '));
+        actions.appendChild(actionButton('Move to another PC', 'move', a));
+      }
       tr.appendChild(actions);
       rows.appendChild(tr);
     }
@@ -162,14 +166,16 @@
   async function control(action, attemptId) {
     const minutes = Number(minutesInput.value);
     const one = attemptId !== null;
-    const who = one ? (grid.attempts.find(a => String(a.attempt_id) === String(attemptId)) || {}).student || 'this student' : 'every student still writing';
+    const picked = one ? grid.attempts.find(a => String(a.attempt_id) === String(attemptId)) || {} : {};
+    const who = one ? picked.student || (picked.student_number ? 'roll ' + picked.student_number : 'this student') : 'every student still writing';
     if (action === 'extend' && !(minutes >= 1 && minutes <= Number(minutesInput.max))) {
       setNote('Enter the minutes to add (1 to ' + minutesInput.max + ').', true);
       return;
     }
     if (action === 'submit' && !window.confirm('Submit the exam now for ' + who + '? This cannot be undone.')) return;
+    if (action === 'move' && !window.confirm('Let ' + who + ' sign in again from another PC? Their work is kept; this PC stops working for them once the other PC signs in.')) return;
     if (action === 'lock' && !one && !window.confirm('Lock the exam for ' + who + '? They cannot save, run or submit until unlocked.')) return;
-    const url = { lock: root.dataset.lockUrl, unlock: root.dataset.lockUrl, extend: root.dataset.extendUrl, submit: root.dataset.submitUrl }[action];
+    const url = { lock: root.dataset.lockUrl, unlock: root.dataset.lockUrl, extend: root.dataset.extendUrl, submit: root.dataset.submitUrl, move: root.dataset.moveUrl }[action];
     const body = one ? { attempt_id: Number(attemptId) } : {};
     if (action === 'lock' || action === 'unlock') body.locked = action === 'lock';
     if (action === 'extend') body.minutes = minutes;
@@ -185,7 +191,7 @@
     root.querySelectorAll('button[data-all]').forEach(b => { b.disabled = false; });
     if (res && res.ok) {
       accept(data);
-      const done = { lock: 'locked', unlock: 'unlocked', extend: 'given ' + minutes + ' more min', submit: 'submitted' }[action];
+      const done = { lock: 'locked', unlock: 'unlocked', extend: 'given ' + minutes + ' more min', submit: 'submitted', move: 'free to sign in from another PC' }[action];
       setNote(data.changed + (data.changed === 1 ? ' student ' : ' students ') + done + '.');
     } else {
       render();

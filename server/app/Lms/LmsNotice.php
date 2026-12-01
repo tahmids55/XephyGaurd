@@ -20,7 +20,7 @@ final class LmsNotice
         $raw = max(1, (int) Setting::get('retention_days_raw', config('xephyguard.retention_days_raw')));
         $reports = max(1, (int) Setting::get('retention_days_reports', config('xephyguard.retention_days_reports')));
 
-        return 'When you sign in to an exam, the exam server records your student number, the PC you use and the time. '.
+        return 'When you sign in to an exam, the exam server records your roll or student number, the PC you use and the time. '.
             'In a code question, the exam editor sends every change you make to the server, second by second: what you '.
             'type, delete, undo or move, how long you pause, and whether the editor is in front. Anything you paste or '.
             'drag into the editor is recorded with its full text, also when the exam blocks pasting. Every run is '.

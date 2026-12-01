@@ -119,7 +119,7 @@ class ResultsController extends Controller
             foreach ($attempts as $attempt) {
                 $mine = $scores->get($attempt->id, collect())->keyBy('question_id');
                 $row = [
-                    self::cell($attempt->student?->student_number), self::cell($attempt->student?->name),
+                    self::cell($attempt->roll), self::cell($attempt->student?->name),
                     self::cell($attempt->pc?->name ?: $attempt->pc?->hostname),
                     $attempt->started_at?->toIso8601String(), $attempt->submitted_at?->toIso8601String(),
                     $attempt->graded_at ? 'yes' : 'no',
@@ -154,7 +154,7 @@ class ResultsController extends Controller
     private function attempts(Exam $exam): EloquentCollection
     {
         return Attempt::query()->where('exam_id', $exam->id)->with(['student:id,name,student_number', 'pc:id,name,hostname'])
-            ->get()->sortBy(fn (Attempt $a) => (string) $a->student?->student_number)->values();
+            ->get()->sortBy(fn (Attempt $a) => (string) $a->roll, SORT_NATURAL)->values();
     }
 
     /** @return Collection<int, AttemptEvent> pastes and flags summed per attempt */

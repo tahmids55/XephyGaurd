@@ -12,7 +12,11 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-/** One student's sitting of one exam (at most one per student and exam). */
+/**
+ * One student's sitting of one exam, keyed by the roll number typed at sign-in (at most one per roll and exam). In a
+ * roster exam the roll is the roster student number; in an open exam it is whatever the student typed, linked to a
+ * roster student only when it matches one. `entry_ip` binds an open-exam attempt to its PC.
+ */
 class Attempt extends Model
 {
     /** @use HasFactory<AttemptFactory> */
@@ -20,7 +24,7 @@ class Attempt extends Model
 
     protected $table = 'lms_attempts';
 
-    protected $fillable = ['exam_id', 'student_id', 'pc_id', 'started_at', 'deadline_at', 'submitted_at', 'locked',
+    protected $fillable = ['exam_id', 'student_id', 'roll', 'pc_id', 'entry_ip', 'started_at', 'deadline_at', 'submitted_at', 'locked',
         'score', 'graded_at', 'grade_error', 'teacher_score', 'comment'];
 
     protected $attributes = ['locked' => false];
@@ -34,17 +38,36 @@ class Attempt extends Model
     }
 
     /**
-     * Returns the student's attempt, creating it on first entry. Start and deadline come from the server
-     * clock; a later entry returns the same row with both unchanged.
+     * Returns the roll's attempt, creating it on first entry. Start and deadline come from the server clock; a
+     * later entry returns the same row with both unchanged. The caller checks the PC binding of an open exam.
      */
-    public static function enter(Exam $exam, Student $student, ?int $pcId): self
+    public static function enter(Exam $exam, string $roll, ?Student $student, ?int $pcId, string $ip): self
     {
         $now = now();
 
         return static::query()->firstOrCreate(
-            ['exam_id' => $exam->id, 'student_id' => $student->id],
-            ['pc_id' => $pcId, 'started_at' => $now, 'deadline_at' => $now->copy()->addMinutes($exam->duration_min)],
+            ['exam_id' => $exam->id, 'roll' => $roll],
+            ['student_id' => $student?->id, 'pc_id' => $pcId, 'entry_ip' => $ip, 'started_at' => $now,
+                'deadline_at' => $now->copy()->addMinutes($exam->duration_min)],
         );
+    }
+
+    /** A roll number as stored: trimmed, inner spaces collapsed, letters upper-case ("cse 21-07" = "CSE 21-07"). */
+    public static function normalizeRoll(string $roll): string
+    {
+        return mb_strtoupper((string) preg_replace('/\s+/u', ' ', trim($roll)));
+    }
+
+    /** What staff and the student see: the roster name when linked, else "Roll <roll>". */
+    public function displayName(): string
+    {
+        return $this->student?->name ?? 'Roll '.$this->roll;
+    }
+
+    /** One line for headers: "Name · roll" when linked to the roster, else "Roll <roll>". */
+    public function label(): string
+    {
+        return $this->student ? $this->student->name.' · '.$this->roll : 'Roll '.$this->roll;
     }
 
     /** The server clock alone decides: from deadline_at on, nothing more is accepted. */

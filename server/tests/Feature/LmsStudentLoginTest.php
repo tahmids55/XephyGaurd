@@ -59,9 +59,10 @@ class LmsStudentLoginTest extends TestCase
                 'deadline_at' => '2099-01-01 00:00:00'])   // ignored: only the server sets it
             ->assertRedirect('/lms/exam');
 
-        $this->assertAuthenticatedAs($this->student, 'student');
         $this->assertGuest('web');
         $attempt = Attempt::query()->sole();
+        $this->assertSame($attempt->id, session('lms.attempt_id'));   // the session holds this one attempt
+        $this->assertSame('2007001', $attempt->roll);
         $this->assertSame([$exam->id, $this->student->id, $pc->id], [$attempt->exam_id, $attempt->student_id, $attempt->pc_id]);
         $this->assertTrue($attempt->started_at->equalTo(now()));
         $this->assertTrue($attempt->deadline_at->equalTo(now()->addMinutes(45)));
@@ -76,7 +77,7 @@ class LmsStudentLoginTest extends TestCase
         $this->enter($exam, '000000')->assertRedirect('/lms/login')->assertSessionHasErrors('pin');
         $this->enter($exam, '482913', '9999999')->assertSessionHasErrors('pin');
 
-        $this->assertGuest('student');
+        $this->assertNull(session('lms.attempt_id'));
         $this->assertSame(0, Attempt::count());
         $this->get('/lms/exam')->assertRedirect('/lms/login');
     }
@@ -99,7 +100,7 @@ class LmsStudentLoginTest extends TestCase
             $this->enter($exam)->assertSessionHasErrors('exam_id');
         }
 
-        $this->assertGuest('student');
+        $this->assertNull(session('lms.attempt_id'));
         $this->assertSame(0, Attempt::count());
     }
 
@@ -121,7 +122,7 @@ class LmsStudentLoginTest extends TestCase
         $this->enter($exam)->assertRedirect('/lms/exam');
         $first = Attempt::query()->sole();
         $this->post('/lms/logout')->assertRedirect('/lms/login');
-        $this->assertGuest('student');
+        $this->assertNull(session('lms.attempt_id'));
 
         $this->travel(20)->minutes();
         $this->enter($exam)->assertRedirect('/lms/exam');

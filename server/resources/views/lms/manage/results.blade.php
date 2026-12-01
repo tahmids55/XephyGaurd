@@ -19,7 +19,7 @@
       @forelse ($attempts as $attempt)
       @php $count = $counts->get($attempt->id); @endphp
       <tr>
-        <td class="name">{{ $attempt->student?->name }} <span class="small muted mono">{{ $attempt->student?->student_number }}</span></td>
+        <td class="name">{{ $attempt->student?->name ?? '—' }} <span class="small muted mono">{{ $attempt->roll }}</span></td>
         <td class="nw">{{ $attempt->pc?->name ?: ($attempt->pc?->hostname ?: '—') }}</td>
         <td class="nw">{{ $attempt->submitted_at?->copy()->setTimezone($tz)->format('Y-m-d H:i') ?? 'Still writing' }}</td>
         <td class="nw">

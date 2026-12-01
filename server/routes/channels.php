@@ -1,7 +1,5 @@
 <?php
 
-use App\Lms\Models\Attempt;
-use App\Models\Student;
 use App\Models\User;
 use Illuminate\Support\Facades\Broadcast;
 
@@ -16,6 +14,6 @@ Broadcast::channel('pc.{pcId}', fn () => false);
 Broadcast::channel('lms.exam.{examId}', fn ($user) => $user instanceof User && $user->active
     && $user->hasRole('assistant', 'instructor'), ['guards' => ['web']]);
 
-// LMS: one student's exam page, signed by POST /lms/broadcasting/auth. Only the attempt's own student.
-Broadcast::channel('lms.attempt.{attemptId}', fn ($student, $attemptId) => $student instanceof Student
-    && Attempt::query()->whereKey((int) $attemptId)->where('student_id', $student->id)->exists(), ['guards' => ['student']]);
+// LMS: one student's exam page. Signed only by POST /lms/broadcasting/auth for the session's own attempt
+// (StudentBroadcastController); refused here to everyone, staff included.
+Broadcast::channel('lms.attempt.{attemptId}', fn () => false);

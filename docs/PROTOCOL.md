@@ -303,8 +303,9 @@ PC the CCC raises a `proxy.ai_observed` / `proxy.ide_ai_observed` alert (high, a
 per 30 min); other categories and unknown IPs are only stored in `net_events`.
 
 ## LMS exam editor (browser → CCC, F128–F134)
-Not agent traffic: the student's browser talks to the CCC web app (`https://<ccc>/lms/…`, Laravel session cookie on
-the `student` guard + CSRF token, same origin). The agent is not involved. Source of truth:
+Not agent traffic: the student's browser talks to the CCC web app (`https://<ccc>/lms/…`, Laravel session cookie
+holding the one attempt + CSRF token, same origin; sign-in at `POST /lms/login` with `exam_id`, `student_number`
+(the roll) and `pin`). The agent is not involved. Source of truth:
 `server/app/Lms/Http/Controllers/EditorEventController.php`, `server/app/Lms/Services/EditorReplay.php`,
 `server/resources/js/lms/editor.js`. Every `{a}` must be the attempt of the signed-in session (else 403).
 Common refusals: **423** locked by the teacher, **409** submitted or past `deadline_at` (an overdue attempt is
@@ -351,7 +352,7 @@ Response: `{acked_seq, remaining_s}`. The flags are **never** returned.
 | `POST /lms/attempts/{a}/run` | `{question_id, code, stdin?}` (each ≤ 64 Ki chars) | `{run_id, language, status, stdout, stderr, exit_code, time_ms, truncated, remaining_s}`; 429 + `retry_after` (1 run per 3 s), 503 runner busy / down |
 | `POST /lms/attempts/{a}/submit` | – | `{submitted: true}`; 423 while locked |
 | `GET /lms/attempts/{a}/state` | – | `{attempt_id, locked, submitted, remaining_s, deadline_at}` (polled every 5 s) |
-| `POST /lms/broadcasting/auth` | Pusher channel auth | signs `private-lms.attempt.{id}` for the session's own attempt only |
+| `POST /lms/broadcasting/auth` | `{socket_id, channel_name}` | `{auth: "<key>:<HMAC-SHA256(socket_id:channel, secret)>"}` for the session's own `private-lms.attempt.{id}` only (signed by the endpoint, there is no student account); 503 without Reverb |
 
 Run `status`: `ok`, `runtime_error`, `compile_error`, `time_limit`, `output_limit`, `killed`; `stdout` / `stderr`
 each cut to 64 KB (`truncated`). The code runs on the CCC in Piston (`127.0.0.1:2000`, not reachable from lab PCs).

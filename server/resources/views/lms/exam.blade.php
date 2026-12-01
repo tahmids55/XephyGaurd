@@ -26,7 +26,7 @@
 <div class="backdrop"><div class="window">
   <div class="window-body stack" style="--gap:18px">
     <div style="font-size:20px;font-weight:650;letter-spacing:-.015em">{{ $attempt->exam->title }}</div>
-    <div>{{ $attempt->student->name }} · {{ $attempt->student->student_number }}</div>
+    <div>{{ $attempt->label() }}</div>
     <div class="note" role="status"><span>Your answers were submitted at <time datetime="{{ $attempt->submitted_at->toIso8601String() }}">{{ $attempt->submitted_at->copy()->setTimezone($tz)->format('Y-m-d H:i T') }}</time>. Nothing more can be changed.</span></div>
     <form method="post" action="{{ route('lms.logout') }}">@csrf<button class="btn btn-block">Sign out</button></form>
   </div>
@@ -49,7 +49,7 @@
   <div class="panel-head" style="position:sticky;top:0;z-index:5;background:var(--surface);border-radius:14px 14px 0 0;flex-wrap:wrap;padding:12px 28px">
     <div style="margin-right:auto">
       <div class="h2">{{ $attempt->exam->title }}</div>
-      <div class="small muted">{{ $attempt->student->name }} · {{ $attempt->student->student_number }} · ends <time datetime="{{ $attempt->deadline_at->toIso8601String() }}">{{ $attempt->deadline_at->copy()->setTimezone($tz)->format('H:i T') }}</time></div>
+      <div class="small muted">{{ $attempt->label() }} · ends <time datetime="{{ $attempt->deadline_at->toIso8601String() }}">{{ $attempt->deadline_at->copy()->setTimezone($tz)->format('H:i T') }}</time></div>
     </div>
     <span class="chip plain" data-save-status role="status" aria-live="polite">Answers save automatically</span>
     <span class="chip solid mono num" data-clock role="timer" aria-label="Time left">--:--</span>

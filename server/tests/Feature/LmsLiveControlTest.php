@@ -69,7 +69,7 @@ class LmsLiveControlTest extends TestCase
     /** A second student's attempt, created directly so the session stays with the first one. */
     private function otherAttempt(Exam $exam): Attempt
     {
-        return Attempt::enter($exam, Student::query()->where('student_number', '2007002')->sole(), null);
+        return Attempt::enter($exam, '2007002', Student::query()->where('student_number', '2007002')->sole(), null, '192.168.10.99');
     }
 
     private function mcqAnswer(Attempt $attempt, Exam $exam)

@@ -1,5 +1,5 @@
 @extends('layouts.app', ['activePage' => 'exams'])
-@section('title', 'Review · '.($attempt->student?->name ?? 'Student'))
+@section('title', 'Review · '.$attempt->displayName())
 @section('content')
 @php
   $names = ['c' => 'C', 'cpp' => 'C++', 'python' => 'Python', 'java' => 'Java'];
@@ -12,7 +12,7 @@
 @endphp
 {{-- LMS P6: one attempt for review. Shows exam work only (answers, code, edits, pastes, runs) and the XephyGuard
      alerts of the same PC; every view is audited. The automatic score is a suggestion; the teacher decides. --}}
-<div class="doc" x-data id="lms-review"><div class="optbar"><a class="btn btn-sm btn-quiet" href="{{ route('lms.exams.results', $exam) }}"><svg class="i i-sm" aria-hidden="true"><use href="#i-back"/></svg> Results</a><span class="otitle">{{ $attempt->student?->name }}</span><span class="osub mono">{{ $attempt->student?->student_number }} · {{ $exam->title }}</span></div><div class="canvas ">
+<div class="doc" x-data id="lms-review"><div class="optbar"><a class="btn btn-sm btn-quiet" href="{{ route('lms.exams.results', $exam) }}"><svg class="i i-sm" aria-hidden="true"><use href="#i-back"/></svg> Results</a><span class="otitle">{{ $attempt->displayName() }}</span><span class="osub mono">{{ $attempt->roll }}@unless ($attempt->student) (not on the roster)@endunless · {{ $exam->title }}</span></div><div class="canvas ">
   @if ($errors->any())
   <div class="note warn" role="alert" style="margin:12px 20px"><span>{{ $errors->first() }}</span></div>
   @endif

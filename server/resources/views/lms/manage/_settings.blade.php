@@ -11,6 +11,8 @@
 @endphp
 <input type="hidden" name="_form" value="{{ $form }}">
 <div class="stack" x-data="{ type: @js($type), choice: @js($choice) }">
+{{-- js/lms-time.js shows this when the computer's timezone is not the lab's: a typed start time is read as lab time --}}
+<div class="note warn" role="note" style="display:none" data-tz-check data-lab-tz="{{ $tz }}" data-lab-offset="{{ now()->setTimezone($tz)->utcOffset() }}"><span data-tz-text></span></div>
 <div class="form-grid">
   <label class="field"><span>Exam type</span><select class="select" name="type" x-model="type" required @disabled($typeLocked)>
     @unless ($exam)<option value="" disabled @selected($type === '')>Choose the exam type</option>@endunless
@@ -24,7 +26,12 @@
     <option value="{{ $session->id }}" @selected((string) $val('lab_session_id', $exam?->lab_session_id) === (string) $session->id)>{{ $session->course }} · {{ $session->starts_at?->copy()->setTimezone($tz)->format('Y-m-d H:i') }} ({{ $session->status }})</option>
     @endforeach
   </select></label>
-  <label class="field"><span>Starts at ({{ $tz }}; empty = when opened)</span><input class="input" type="datetime-local" name="starts_at" value="{{ $val('starts_at', $exam?->starts_at?->copy()->setTimezone($tz)->format('Y-m-d\TH:i')) }}"></label>
+  <label class="field"><span>Starts at ({{ $tz }}; empty = when opened)</span><input class="input" type="datetime-local" name="starts_at" value="{{ $val('starts_at', $exam?->starts_at?->copy()->setTimezone($tz)->format('Y-m-d\TH:i')) }}">@if ($exam && $exam->status !== 'closed' && ! $exam->hasStarted())<span class="small muted" data-starts-in="{{ $exam->secondsToStart() }}"></span>@endif</label>
+  <label class="field"><span>Who can sign in</span><select class="select" name="sign_in" @disabled($frozen)>
+    @foreach (['open' => 'Anyone with the PIN (types a roll number)', 'roster' => 'Roster students only'] as $value => $label)
+    <option value="{{ $value }}" @selected($val('sign_in', $exam?->sign_in ?? 'open') === $value)>{{ $label }}</option>
+    @endforeach
+  </select>@if ($frozen)<span class="small muted">Fixed once students have entered.</span>@endif</label>
   <label class="field"><span>Duration (minutes)</span><input class="input" type="number" name="duration_min" min="1" max="720" value="{{ $val('duration_min', $exam?->duration_min ?? 60) }}" required></label>
   <label class="field"><span>{{ $exam ? 'New PIN (empty = keep)' : 'Exam PIN (4 or more characters)' }}</span><input class="input" name="pin" type="password" minlength="4" maxlength="64" autocomplete="new-password" @required(! $exam)></label>
   <label class="field" x-show="type === 'code'" x-cloak><span>Pasting in the code editor</span><select class="select" name="paste_policy">

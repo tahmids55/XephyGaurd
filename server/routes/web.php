@@ -115,6 +115,8 @@ Route::group([], function () {
                 Route::get('/exams/{exam}', [ExamController::class, 'show'])->name('exams.show');
                 Route::put('/exams/{exam}', [ExamController::class, 'update'])->name('exams.update');
                 Route::delete('/exams/{exam}', [ExamController::class, 'destroy'])->name('exams.destroy');
+                // start now: open (a draft) and set the start time to now, whatever time was set
+                Route::post('/exams/{exam}/start', [ExamController::class, 'start'])->name('exams.start');
                 Route::post('/exams/{exam}/questions', [QuestionController::class, 'store'])->name('questions.store');
                 Route::put('/questions/{question}', [QuestionController::class, 'update'])->name('questions.update');
                 Route::delete('/questions/{question}', [QuestionController::class, 'destroy'])->name('questions.destroy');
@@ -130,6 +132,7 @@ Route::group([], function () {
                 Route::post('/exams/{exam}/lock', [LiveController::class, 'lock'])->name('exams.lock');
                 Route::post('/exams/{exam}/extend', [LiveController::class, 'extend'])->name('exams.extend');
                 Route::post('/exams/{exam}/force-submit', [LiveController::class, 'submit'])->name('exams.force_submit');
+                Route::post('/exams/{exam}/move', [LiveController::class, 'move'])->name('exams.move');   // open exam: free the PC
                 // evaluation and review (P6): results, CSV, one attempt's review, override, grade again
                 Route::get('/exams/{exam}/results', [ResultsController::class, 'index'])->name('exams.results');
                 Route::get('/exams/{exam}/results.csv', [ResultsController::class, 'csv'])->name('exams.results.csv');

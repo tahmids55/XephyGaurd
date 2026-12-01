@@ -7,7 +7,7 @@
 {{-- One "Save all" (js/lms-builder.js) sends every changed panel: settings, questions, options, test cases and the
      new questions below, then reloads. Delete buttons act at once. --}}
 <div class="doc" x-data data-builder data-type="{{ $exam->type }}"
-  data-question-url="{{ route('lms.questions.store', $exam) }}"><div class="optbar"><a class="btn btn-sm btn-quiet" href="{{ route('lms.exams.index') }}"><svg class="i i-sm" aria-hidden="true"><use href="#i-back"/></svg> Exams</a><span class="otitle">{{ $exam->title }}</span><span class="chip {{ ['draft' => 'plain', 'open' => 'ok', 'closed' => 'info'][$exam->status] ?? 'plain' }}">{{ ucfirst($exam->status) }}</span><span class="osub">{{ $entered }} {{ $entered === 1 ? 'student has' : 'students have' }} entered</span><a class="btn btn-sm" style="margin-left:auto" href="{{ route('lms.exams.live', $exam) }}"><svg class="i i-sm" aria-hidden="true"><use href="#i-live"/></svg> Live view</a><a class="btn btn-sm" href="{{ route('lms.exams.results', $exam) }}"><svg class="i i-sm" aria-hidden="true"><use href="#i-report"/></svg> Results</a></div><div class="canvas ">
+  data-question-url="{{ route('lms.questions.store', $exam) }}"><div class="optbar"><a class="btn btn-sm btn-quiet" href="{{ route('lms.exams.index') }}"><svg class="i i-sm" aria-hidden="true"><use href="#i-back"/></svg> Exams</a><span class="otitle">{{ $exam->title }}</span><span class="chip {{ ['draft' => 'plain', 'open' => 'ok', 'closed' => 'info'][$exam->status] ?? 'plain' }}">{{ ucfirst($exam->status) }}</span>@if ($exam->status !== 'closed' && ! $exam->hasStarted())<span class="chip watch" data-starts-in="{{ $exam->secondsToStart() }}"></span>@endif<span class="osub">{{ $entered }} {{ $entered === 1 ? 'student has' : 'students have' }} entered</span>@if ($exam->status !== 'closed' && ($exam->status === 'draft' || ! $exam->hasStarted()))<form method="post" action="{{ route('lms.exams.start', $exam) }}" data-immediate style="margin-left:auto" @submit="if (! confirm(@js($exam->status === 'draft' ? 'Open this exam and let students sign in now?' : 'Start this exam now? Students can sign in at once.'))) $event.preventDefault()">@csrf<button class="btn btn-sm btn-solid">Start now</button></form>@endif<a class="btn btn-sm" @if ($exam->status === 'closed' || ($exam->status !== 'draft' && $exam->hasStarted())) style="margin-left:auto" @endif href="{{ route('lms.exams.live', $exam) }}"><svg class="i i-sm" aria-hidden="true"><use href="#i-live"/></svg> Live view</a><a class="btn btn-sm" href="{{ route('lms.exams.results', $exam) }}"><svg class="i i-sm" aria-hidden="true"><use href="#i-report"/></svg> Results</a></div><div class="canvas ">
   @if ($errors->any())
   <div class="note warn" role="alert" style="margin:12px 20px"><span>{{ $errors->first() }}</span></div>
   @endif
@@ -92,5 +92,6 @@
     <button type="button" class="btn btn-solid" data-save-all>Save all</button>
   </div>
 </div></div>
+<script defer src="js/lms-time.js?v={{ filemtime(public_path('js/lms-time.js')) }}"></script>
 <script defer src="js/lms-builder.js?v={{ filemtime(public_path('js/lms-builder.js')) }}"></script>
 @endsection

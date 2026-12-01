@@ -11,6 +11,7 @@ use App\Lms\Models\Option;
 use App\Lms\Models\Question;
 use App\Models\AuditLog;
 use App\Models\Setting;
+use App\Models\Student;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -184,9 +185,60 @@ class LmsExamBuilderTest extends TestCase
 
         $this->get('/lms/exams')->assertRedirect('/login');
         $this->post('/lms/exams', [])->assertRedirect('/login');
-        $student = Attempt::factory()->create(['exam_id' => $exam->id])->student;
-        $this->actingAs($student, 'student');
-        $this->app['auth']->shouldUse('web');   // actingAs() switches the default guard; a real request does not
+        // a signed-in student's exam session does not open staff pages
+        Student::create(['student_number' => '2007009', 'name' => 'S', 'login' => 's2007009']);
+        $this->post('/lms/login', ['exam_id' => $exam->id, 'student_number' => '2007009', 'pin' => '482913'])->assertRedirect('/lms/exam');
         $this->get("/lms/exams/{$exam->id}")->assertRedirect('/login');
+    }
+
+    public function test_start_now_lets_students_in_whatever_start_time_was_set(): void
+    {
+        $this->freezeSecond();   // the pages show the exact seconds left
+        $this->actingAs($this->teacher);
+        $exam = Exam::factory()->open()->pin('482913')->create(['starts_at' => now()->addHours(6)]);
+        Student::create(['student_number' => '2007001', 'name' => 'Test Student', 'login' => 's2007001']);
+        $enter = fn () => $this->post('/lms/login', ['exam_id' => $exam->id, 'student_number' => '2007001', 'pin' => '482913']);
+
+        // before: refused with the time left; the pages count down from the server's seconds
+        $enter()->assertSessionHasErrors(['exam_id' => 'This exam has not started yet. It starts in 360 min.']);
+        $this->get('/lms/exams')->assertSee('data-starts-in="21600"', false)->assertSee('Start now');
+        $this->get("/lms/exams/{$exam->id}")->assertSee('data-starts-in="21600"', false)
+            ->assertSee(route('lms.exams.start', $exam, false), false);
+        $this->get('/lms/login')->assertSee('data-starts-in="21600"', false)->assertSee('data-exam-countdown', false);
+
+        $this->post("/lms/exams/{$exam->id}/start")->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertTrue($exam->refresh()->hasStarted());
+        $this->assertSame('open', $exam->status);
+        $audit = AuditLog::query()->where('action', 'lms.exam.start')->sole();
+        $this->assertSame('open', $audit->details['before']['status']);
+        $this->get("/lms/exams/{$exam->id}")->assertDontSee(route('lms.exams.start', $exam, false), false);
+
+        $enter()->assertSessionHasNoErrors()->assertRedirect('/lms/exam');
+    }
+
+    public function test_start_now_opens_a_complete_draft_but_not_an_incomplete_or_closed_exam(): void
+    {
+        $this->actingAs($this->teacher);
+        $draft = Exam::factory()->create(['starts_at' => now()->addDay()]);
+        $this->post("/lms/exams/{$draft->id}/start")->assertSessionHasErrors('status');   // no questions
+        $this->assertSame('draft', $draft->refresh()->status);
+
+        $question = Question::factory()->create(['exam_id' => $draft->id]);
+        Option::factory()->correct()->create(['question_id' => $question->id]);
+        Option::factory()->create(['question_id' => $question->id]);
+        $this->post("/lms/exams/{$draft->id}/start")->assertSessionHasNoErrors();
+        $this->assertSame(['open', true], [$draft->refresh()->status, $draft->hasStarted()]);
+
+        $closed = Exam::factory()->create(['status' => 'closed', 'starts_at' => now()->addDay()]);
+        $this->post("/lms/exams/{$closed->id}/start")->assertSessionHasErrors('status');
+        $this->assertSame('closed', $closed->refresh()->status);
+    }
+
+    public function test_the_settings_form_carries_the_lab_offset_for_the_timezone_check(): void
+    {
+        Setting::put('timezone', 'Asia/Dhaka');
+        $this->actingAs($this->teacher);
+
+        $this->get('/lms/exams')->assertSee('data-lab-tz="Asia/Dhaka" data-lab-offset="360"', false);
     }
 }

@@ -25,13 +25,16 @@ class Exam extends Model
 
     public const PASTE_POLICIES = ['allow_log', 'block_log'];
 
+    /** Who may sign in: roster students only, or anyone with the PIN who types a roll number. */
+    public const SIGN_IN = ['roster', 'open'];
+
     protected $table = 'lms_exams';
 
     // pin_hash is not fillable: the PIN is only set through setPin().
-    protected $fillable = ['title', 'type', 'lab_session_id', 'starts_at', 'duration_min', 'paste_policy', 'language_choice',
+    protected $fillable = ['title', 'type', 'lab_session_id', 'starts_at', 'duration_min', 'paste_policy', 'sign_in', 'language_choice',
         'languages', 'shuffle', 'negative_mark', 'status'];
 
-    protected $attributes = ['status' => 'draft', 'type' => 'mcq', 'paste_policy' => 'allow_log', 'language_choice' => false,
+    protected $attributes = ['status' => 'draft', 'type' => 'mcq', 'paste_policy' => 'allow_log', 'sign_in' => 'roster', 'language_choice' => false,
         'shuffle' => true, 'negative_mark' => 0];
 
     protected $hidden = ['pin_hash'];
@@ -112,9 +115,21 @@ class Exam extends Model
         return $this->status === 'open';
     }
 
+    /** Anyone with the PIN signs in with a typed roll number; no roster entry needed. */
+    public function isOpenSignIn(): bool
+    {
+        return $this->sign_in === 'open';
+    }
+
     public function hasStarted(): bool
     {
         return $this->starts_at === null || ! $this->starts_at->isFuture();
+    }
+
+    /** Seconds until students may sign in (0 once started), by the server clock: pages count down from this. */
+    public function secondsToStart(): int
+    {
+        return $this->starts_at === null ? 0 : max(0, (int) ceil(now()->diffInSeconds($this->starts_at, false)));
     }
 
     /**

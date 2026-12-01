@@ -65,6 +65,15 @@ class LiveController extends Controller
         return $this->done($exam, $count);
     }
 
+    /** Open exam: lets the student's roll sign in again from another PC (theirs broke, or they changed seat). */
+    public function move(Request $request, Exam $exam): JsonResponse
+    {
+        $data = $request->validate(['attempt_id' => 'required|integer']);
+        $count = $this->control->moveToAnotherPc($exam, $this->only($exam, $data));
+
+        return $this->done($exam, $count);
+    }
+
     /** @param array<string, mixed> $data */
     private function only(Exam $exam, array $data): ?Attempt
     {
@@ -118,8 +127,10 @@ class LiveController extends Controller
                 ->map(fn ($at) => Carbon::parse($at))->max();
             $rows[] = $attempt->state() + [
                 'student' => $attempt->student?->name,
-                'student_number' => $attempt->student?->student_number,
-                'pc' => $attempt->pc?->name ?: $attempt->pc?->hostname,
+                'student_number' => $attempt->roll,
+                'pc' => $attempt->pc?->name ?: ($attempt->pc?->hostname ?: $attempt->entry_ip),
+                // open exam: bound to its PC until the teacher moves it
+                'movable' => $exam->isOpenSignIn() && $attempt->submitted_at === null && $attempt->entry_ip !== null,
                 'started_at' => $attempt->started_at->toIso8601String(),
                 'submitted_at' => $attempt->submitted_at?->toIso8601String(),
                 'overdue' => $attempt->submitted_at === null && $attempt->isOverdue(),

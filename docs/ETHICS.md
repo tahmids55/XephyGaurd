@@ -64,14 +64,15 @@ Window names and titles are sent to the CCC only under the existing "Name of the
 
 ## LMS exams (the CCC's exam editor)
 The CCC also runs exams in the browser (`/lms`, FEATURES F128–F134): multiple-choice papers and code questions
-answered in a code editor, with the code run on the CCC. A student signs in with their roster student number and
-the exam's PIN. Unlike the agent, the exam editor keeps **what the student writes and pastes**, because that is the
+answered in a code editor, with the code run on the CCC. A student signs in with the exam's PIN and either their
+roster student number (roster exams) or a roll number they type themselves (open exams, no roster needed; linked
+to a roster student only when it matches one, and nothing is added to the roster). Unlike the agent, the exam editor keeps **what the student writes and pastes**, because that is the
 answer being marked and the teacher must be able to check that it is the student's own work. It records **only
 inside the exam editor**, only between sign-in and submit, and only for the exam the student signed in to.
 
 | Data (only for an exam the student signed in to) | Kept for |
 |---|---|
-| Sign-in: student number (matched to the roster), exam, the PC (found by its lab address), time; every sign-in also goes to the audit log | report period (attempt) |
+| Sign-in: roster student number or typed roll number, exam, the PC (found by its lab address) and that address, time; every sign-in, and every refused sign-in of an open-exam roll from another PC, also goes to the audit log | report period (attempt) |
 | Chosen MCQ options and, where allowed, the chosen programming language | report period |
 | Code editor, once per second while it is open: every change (position, length deleted, text inserted, and its kind: typed, deleted, pasted, dropped, line move, undo, redo), the number of key presses and of Backspace/Delete presses (not which keys), idle time, whether the editor had the focus, cursor position, code length and a SHA-256 of the code | raw period |
 | Paste or drag-and-drop **into the exam editor**: the **full text** (up to 64 KB), its size and line count, where it went, and whether it equals the student's last copy from an exam editor (`internal`) or came from elsewhere (`external`). With the exam's "block paste" setting the paste is refused, but **its text is still recorded** | raw period |
@@ -105,7 +106,7 @@ retention purge removes them (`RetentionRegistry`). An exam that a student has e
 **Student notice (exam sign-in page and `/notice`)**, generated with the lab's retention periods so it cannot
 drift from them (`App\Lms\LmsNotice`):
 
-> When you sign in to an exam, the exam server records your student number, the PC you use and the time. In a
+> When you sign in to an exam, the exam server records your roll or student number, the PC you use and the time. In a
 > code question, the exam editor sends every change you make to the server, second by second: what you type,
 > delete, undo or move, how long you pause, and whether the editor is in front. Anything you paste or drag into
 > the editor is recorded with its full text, also when the exam blocks pasting. Every run is recorded with its

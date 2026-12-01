@@ -55,6 +55,23 @@ final class AttemptControl
         });
     }
 
+    /**
+     * Open exam: frees the attempt from its PC, so the next sign-in with its roll (from any PC) takes it over and
+     * the old PC's session ends there (EnsureStudentAttempt). One attempt at a time; submitted ones are left alone.
+     */
+    public function moveToAnotherPc(Exam $exam, Attempt $attempt): int
+    {
+        return $this->each($exam, $attempt, function (Attempt $target) {
+            if (! $target->exam->isOpenSignIn() || $target->entry_ip === null) {
+                return false;
+            }
+            Audit::log('lms.attempt.move', $target, ['from_ip' => $target->entry_ip, 'from_pc_id' => $target->pc_id]);
+            $target->update(['entry_ip' => null]);
+
+            return true;
+        });
+    }
+
     /** Submits and grades now, whatever the lock (AttemptSubmitter audits it with by=teacher and pushes it). */
     public function forceSubmit(Exam $exam, ?Attempt $only): int
     {

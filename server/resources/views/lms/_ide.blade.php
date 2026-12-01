@@ -22,7 +22,7 @@
   <header class="ide-top">
     <div class="ide-title">
       <div class="ide-exam">{{ $exam->title }}</div>
-      <div class="ide-who">{{ $attempt->student->name }} · {{ $attempt->student->student_number }} · ends <time datetime="{{ $attempt->deadline_at->toIso8601String() }}">{{ $attempt->deadline_at->copy()->setTimezone($tz)->format('H:i T') }}</time></div>
+      <div class="ide-who">{{ $attempt->label() }} · ends <time datetime="{{ $attempt->deadline_at->toIso8601String() }}">{{ $attempt->deadline_at->copy()->setTimezone($tz)->format('H:i T') }}</time></div>
     </div>
     @if ($errors->any())
     <span class="chip alert" role="alert">{{ $errors->first() }}</span>
