@@ -469,4 +469,46 @@ TEST_CASE("Windows FileWatcher deduplicates dirs, tracks running total_bytes, an
     fs::remove_all(root);
 }
 
+TEST_CASE("Windows IpcServer allows helper reconnects even when a closed/rogue client holds a pipe handle (BUG-03)",
+          "[bug03]") {
+    EnvGuard allow("XG_IPC_ALLOW_ANY", "1");
+    const std::string pipe = "\\\\.\\pipe\\XephyGuardTestBug03_" + random_hex(6);
+    const std::wstring wpipe = win::to_wide(pipe);
+
+    std::atomic<int> peers_down{0}, rx_lines{0};
+    auto server = win::make_ipc_server("unused.exe");
+    REQUIRE(server->start(
+        pipe, [&](const IIpcServer::Peer&, const std::string&) { rx_lines.fetch_add(1); },
+        [&](const IIpcServer::Peer&, bool up) {
+            if (!up) peers_down.fetch_add(1);
+        }));
+
+    // Connect a rogue client handle, trigger a server-side disconnect (bad binary framing), and KEEP the handle open.
+    constexpr DWORD kClientAccess = FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE;
+    HANDLE rogue = INVALID_HANDLE_VALUE;
+    for (int i = 0; i < 40 && rogue == INVALID_HANDLE_VALUE; ++i) {
+        rogue = CreateFileW(wpipe.c_str(), kClientAccess, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (rogue == INVALID_HANDLE_VALUE) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    REQUIRE(rogue != INVALID_HANDLE_VALUE);
+    const unsigned char bad_frame[] = {0x00, 0xFF, 0x00, 0x00, 0x00, 0x01, 'x'};
+    DWORD written = 0;
+    CHECK(WriteFile(rogue, bad_frame, sizeof bad_frame, &written, nullptr) != FALSE);
+
+    // Wait until server drops the rogue connection (conns_ is now empty while `rogue` still holds its client HANDLE).
+    for (int i = 0; i < 40 && peers_down.load() == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    REQUIRE(peers_down.load() == 1);
+
+    // A legitimate helper must still reconnect immediately even though `rogue` has NOT closed its handle.
+    auto client = win::make_ipc_client();
+    REQUIRE(client->connect(pipe));
+    REQUIRE(client->send("{\"t\":\"ping\"}\n"));
+    for (int i = 0; i < 40 && rx_lines.load() == 0; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    CHECK(rx_lines.load() == 1);
+
+    client->close();
+    CloseHandle(rogue);
+    server->stop();
+}
+
 #endif

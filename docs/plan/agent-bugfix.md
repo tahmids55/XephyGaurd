@@ -93,7 +93,7 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
   out of `Agent::Agent` constructor and call `plat_.service_host->notify_ready()` before running them in `Agent::run`
   (keep network lock applied before `Uplink` starts, or pump `SERVICE_START_PENDING` checkpoints so SCM never hits
   Error 1053).
-- [ ] 18. **BUG-03** `agent/platform/windows/ipc_pipe_win.cpp`: pass `FILE_FLAG_FIRST_PIPE_INSTANCE` only on the very
+- [x] 18. **BUG-03** `agent/platform/windows/ipc_pipe_win.cpp`: pass `FILE_FLAG_FIRST_PIPE_INSTANCE` only on the very
   first pipe creation at server startup, and keep one listening/sentinel pipe handle alive until `stop()` so a rogue or
   closing client handle cannot lock out helper reconnects with `ERROR_ACCESS_DENIED`.
 - [ ] 19. **BUG-04** `agent/apps/helper_main.cpp` + `agent/platform/windows/system_win.cpp` + `agent/core/src/paths.cpp`

@@ -169,34 +169,74 @@ private:
         for (auto& r : finished) r.th.join();
     }
 
+    static std::wstring current_user_sid() {
+        HANDLE tok = nullptr;
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) return {};
+        DWORD need = 0;
+        GetTokenInformation(tok, TokenUser, nullptr, 0, &need);
+        std::wstring out;
+        if (need > 0) {
+            std::vector<BYTE> buf(need);
+            if (GetTokenInformation(tok, TokenUser, buf.data(), need, &need)) {
+                LPWSTR s = nullptr;
+                if (ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(buf.data())->User.Sid, &s) && s) {
+                    out = s;
+                    LocalFree(s);
+                }
+            }
+        }
+        CloseHandle(tok);
+        return out;
+    }
+
     void accept_loop(const std::function<void(const Peer&, const std::string&)>& on_msg,
                      const std::function<void(const Peer&, bool)>& on_peer) {
         PSECURITY_DESCRIPTOR sd = nullptr;
         // SYSTEM, Administrators: full. Authenticated Users: FILE_GENERIC_READ | FILE_WRITE_DATA (0x0012008B), so
         // they can talk as clients but lack FILE_CREATE_PIPE_INSTANCE and cannot add a squatting server instance.
-        ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x0012008b;;;AU)",
-                                                             SDDL_REVISION_1, &sd, nullptr);
+        std::wstring sddl = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x0012008b;;;AU)";
+        if (std::getenv("XG_IPC_ALLOW_ANY")) {
+            // Dev/test mode only: allow a non-elevated test runner to open subsequent instances of its own test pipe.
+            if (const std::wstring sid = current_user_sid(); !sid.empty()) sddl += L"(A;;GA;;;" + sid + L")";
+        }
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &sd, nullptr);
         SECURITY_ATTRIBUTES sa{sizeof sa, sd, FALSE};
-        while (running_) {
-            reap_readers();
-            // With no open connection our previous instances are gone and so is the pipe name: the next instance must
-            // create it (FILE_FLAG_FIRST_PIPE_INSTANCE). If a squatter already holds the name, refuse and retry.
-            bool first;
-            {
-                std::lock_guard lk(mu_);
-                first = conns_.empty();
-            }
-            const DWORD open_mode = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | (first ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0);
-            HANDLE h = CreateNamedPipeW(name_.c_str(), open_mode,
-                                        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                                        PIPE_UNLIMITED_INSTANCES, 64 * 1024, 64 * 1024, 0, &sa);
-            if (h == INVALID_HANDLE_VALUE) {
-                if (first) log::error("ipc: cannot create {} as first instance (error {}); is another process holding it?",
-                                      to_utf8(name_), GetLastError());
+        auto create_instance = [&](bool first) -> HANDLE {
+            const DWORD open_mode =
+                PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | (first ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0);
+            return CreateNamedPipeW(name_.c_str(), open_mode,
+                                    PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+                                    PIPE_UNLIMITED_INSTANCES, 64 * 1024, 64 * 1024, 0, &sa);
+        };
+
+        // Pass FILE_FLAG_FIRST_PIPE_INSTANCE only once at server startup so a squatter cannot own the name, then
+        // keep a listening server handle alive continuously until stop() so a closing or rogue client handle can
+        // never lock out helper reconnects with ERROR_ACCESS_DENIED (BUG-03).
+        HANDLE listen_h = INVALID_HANDLE_VALUE;
+        while (running_ && listen_h == INVALID_HANDLE_VALUE) {
+            listen_h = create_instance(/*first=*/true);
+            if (listen_h == INVALID_HANDLE_VALUE) {
+                log::error("ipc: cannot create {} as first instance (error {}); is another process holding it?",
+                           to_utf8(name_), GetLastError());
                 if (stop_ev_) WaitForSingleObject(stop_ev_, 1000);
                 else Sleep(1000);
-                continue;
             }
+        }
+
+        while (running_) {
+            reap_readers();
+            if (listen_h == INVALID_HANDLE_VALUE) {
+                listen_h = create_instance(/*first=*/false);
+                if (listen_h == INVALID_HANDLE_VALUE) {
+                    log::warn("ipc: cannot create pipe instance for {} (error {})", to_utf8(name_), GetLastError());
+                    if (stop_ev_) WaitForSingleObject(stop_ev_, 1000);
+                    else Sleep(1000);
+                    continue;
+                }
+            }
+            HANDLE h = listen_h;
+            listen_h = INVALID_HANDLE_VALUE;
+
             OVERLAPPED ov{};
             ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
             BOOL connected = ConnectNamedPipe(h, &ov);
@@ -217,7 +257,16 @@ private:
                 connected = TRUE;
             }
             CloseHandle(ov.hEvent);
-            if (!connected) { CloseHandle(h); continue; }
+
+            // Create the next listening instance BEFORE closing or handing off `h` so at least one server handle
+            // (and its secure DACL) stays alive in NPFS until stop().
+            if (running_) {
+                listen_h = create_instance(/*first=*/false);
+            }
+            if (!connected) {
+                CloseHandle(h);
+                continue;
+            }
 
             ULONG pid = 0, sid = 0;
             GetNamedPipeClientProcessId(h, &pid);
@@ -256,6 +305,7 @@ private:
             }
             on_peer(c->peer, true);
         }
+        if (listen_h != INVALID_HANDLE_VALUE) CloseHandle(listen_h);
         if (sd) LocalFree(sd);
     }
 
