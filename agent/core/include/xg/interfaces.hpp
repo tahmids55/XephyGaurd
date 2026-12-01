@@ -286,5 +286,8 @@ std::string default_log_dir();
 std::string default_config_dir();
 /// Installed path of the session helper binary.
 std::string default_helper_path();
+/// Resolves Windows helper path relative to `self_exe` first, then `config_dir` / `program_files` (BUG-04).
+std::string resolve_windows_helper_path(const std::string& self_exe, const std::string& config_dir,
+                                        const std::string& program_files);
 
 }  // namespace xg

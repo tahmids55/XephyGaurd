@@ -96,7 +96,7 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
 - [x] 18. **BUG-03** `agent/platform/windows/ipc_pipe_win.cpp`: pass `FILE_FLAG_FIRST_PIPE_INSTANCE` only on the very
   first pipe creation at server startup, and keep one listening/sentinel pipe handle alive until `stop()` so a rogue or
   closing client handle cannot lock out helper reconnects with `ERROR_ACCESS_DENIED`.
-- [ ] 19. **BUG-04** `agent/apps/helper_main.cpp` + `agent/platform/windows/system_win.cpp` + `agent/core/src/paths.cpp`
+- [x] 19. **BUG-04** `agent/apps/helper_main.cpp` + `agent/platform/windows/system_win.cpp` + `agent/core/src/paths.cpp`
   + `agent/core/src/agent.cpp`:
   - Helper: create a per-session single-instance mutex (`Local\XephyGuardHelper`) and exit cleanly if already running.
   - Service: log `WTSQueryUserToken`/`DuplicateTokenEx` errors with `last_error_text()` (use `SecurityImpersonation`);

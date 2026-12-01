@@ -653,53 +653,114 @@ public:
 // ---------------------------------------------------------------------------- helper launcher
 class HelperLauncher final : public IHelperLauncher {
 public:
-    explicit HelperLauncher(std::string path) : path_(std::move(path)) {}
+    explicit HelperLauncher(std::string path, int64_t connect_timeout_ms = 60000, HelperSpawnFn spawner = {})
+        : path_(std::move(path)), connect_timeout_ms_(connect_timeout_ms), spawner_(std::move(spawner)) {}
     ~HelperLauncher() override {
-        for (auto& [sid, h] : procs_) CloseHandle(h);
+        for (auto& [sid, sp] : procs_) {
+            if (sp.proc) CloseHandle(sp.proc);
+        }
     }
     // Launches xephyguard-helper.exe into each interactive session with the user's own token
     // (WTSQueryUserToken + CreateProcessAsUser). No Run key or Startup shortcut exists to delete.
     int ensure_helpers(const std::vector<UserSession>& sessions, const std::vector<uint32_t>& connected) override {
+        const int64_t now = steady_ms();
+        // Release tracked launch handles once the session connects or logs out.
+        for (auto it = procs_.begin(); it != procs_.end();) {
+            const uint32_t sid = it->first;
+            const bool still_present =
+                std::any_of(sessions.begin(), sessions.end(), [&](const UserSession& s) { return s.uid == sid; });
+            const bool is_connected = std::find(connected.begin(), connected.end(), sid) != connected.end();
+            if (!still_present || is_connected) {
+                if (it->second.proc) CloseHandle(it->second.proc);
+                it = procs_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+
         int launched = 0;
         for (const auto& s : sessions) {
             if (!s.active) continue;
             if (std::find(connected.begin(), connected.end(), s.uid) != connected.end()) continue;
             auto it = procs_.find(s.uid);
             if (it != procs_.end()) {
-                if (WaitForSingleObject(it->second, 0) == WAIT_TIMEOUT) continue;  // still starting
-                CloseHandle(it->second);
+                if (WaitForSingleObject(it->second.proc, 0) == WAIT_TIMEOUT) {
+                    if (now - it->second.launched_ms < connect_timeout_ms_) continue;  // still starting
+                    log::warn("helper: spawned helper pid {} in session {} did not connect within {} s; terminating and relaunching",
+                              it->second.pid, s.uid, connect_timeout_ms_ / 1000);
+                    TerminateProcess(it->second.proc, 1);
+                    WaitForSingleObject(it->second.proc, 2000);
+                }
+                CloseHandle(it->second.proc);
                 procs_.erase(it);
             }
-            HANDLE user_tok = nullptr, primary = nullptr;
-            if (!WTSQueryUserToken(s.uid, &user_tok)) continue;
-            DuplicateTokenEx(user_tok, MAXIMUM_ALLOWED, nullptr, SecurityIdentification, TokenPrimary, &primary);
-            CloseHandle(user_tok);
-            if (!primary) continue;
-            void* env = nullptr;
-            CreateEnvironmentBlock(&env, primary, FALSE);
-            STARTUPINFOW si{};
-            si.cb = sizeof si;
-            si.lpDesktop = const_cast<LPWSTR>(L"winsta0\\default");
-            PROCESS_INFORMATION pi{};
-            std::wstring cmd = L"\"" + to_wide(path_) + L"\"";
-            if (CreateProcessAsUserW(primary, nullptr, cmd.data(), nullptr, nullptr, FALSE,
-                                     CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW, env, nullptr, &si, &pi)) {
-                CloseHandle(pi.hThread);
-                procs_[s.uid] = pi.hProcess;
+            HANDLE proc = nullptr;
+            DWORD pid = 0;
+            const bool ok = spawner_ ? spawner_(s, proc, pid) : spawn_in_session(s, proc, pid, now);
+            if (ok && proc) {
+                procs_[s.uid] = Spawned{proc, pid, now};
+                last_token_warn_.erase(s.uid);
                 ++launched;
-                log::info("helper: launched in session {} for {}", s.uid, s.user);
-            } else {
-                log::warn("helper: CreateProcessAsUser failed: {}", last_error_text());
+                log::info("helper: launched pid {} in session {} for {}", pid, s.uid, s.user);
             }
-            if (env) DestroyEnvironmentBlock(env);
-            CloseHandle(primary);
         }
         return launched;
     }
 
 private:
+    struct Spawned {
+        HANDLE proc = nullptr;
+        DWORD pid = 0;
+        int64_t launched_ms = 0;
+    };
+
+    void warn_token_throttled(uint32_t sid, const char* api, int64_t now) {
+        auto& last = last_token_warn_[sid];
+        if (last == 0 || now - last >= 60000) {
+            last = now;
+            log::warn("helper: {}(session {}) failed: {}", api, sid, last_error_text());
+        }
+    }
+
+    bool spawn_in_session(const UserSession& s, HANDLE& out_proc, DWORD& out_pid, int64_t now) {
+        HANDLE user_tok = nullptr, primary = nullptr;
+        if (!WTSQueryUserToken(s.uid, &user_tok)) {
+            warn_token_throttled(s.uid, "WTSQueryUserToken", now);
+            return false;
+        }
+        if (!DuplicateTokenEx(user_tok, MAXIMUM_ALLOWED, nullptr, SecurityImpersonation, TokenPrimary, &primary)) {
+            warn_token_throttled(s.uid, "DuplicateTokenEx", now);
+            CloseHandle(user_tok);
+            return false;
+        }
+        CloseHandle(user_tok);
+        void* env = nullptr;
+        CreateEnvironmentBlock(&env, primary, FALSE);
+        STARTUPINFOW si{};
+        si.cb = sizeof si;
+        si.lpDesktop = const_cast<LPWSTR>(L"winsta0\\default");
+        PROCESS_INFORMATION pi{};
+        std::wstring cmd = L"\"" + to_wide(path_) + L"\"";
+        bool ok = false;
+        if (CreateProcessAsUserW(primary, nullptr, cmd.data(), nullptr, nullptr, FALSE,
+                                 CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW, env, nullptr, &si, &pi)) {
+            CloseHandle(pi.hThread);
+            out_proc = pi.hProcess;
+            out_pid = pi.dwProcessId;
+            ok = true;
+        } else {
+            log::warn("helper: CreateProcessAsUser failed: {}", last_error_text());
+        }
+        if (env) DestroyEnvironmentBlock(env);
+        CloseHandle(primary);
+        return ok;
+    }
+
     std::string path_;
-    std::map<uint32_t, HANDLE> procs_;
+    int64_t connect_timeout_ms_;
+    HelperSpawnFn spawner_;
+    std::map<uint32_t, Spawned> procs_;
+    std::map<uint32_t, int64_t> last_token_warn_;
 };
 
 }  // namespace
@@ -713,6 +774,10 @@ std::unique_ptr<IGpuMonitor> make_gpu_monitor() { return std::make_unique<GpuMon
 std::unique_ptr<IServiceHost> make_service_host() { return std::make_unique<ServiceHost>(); }
 std::unique_ptr<IHelperLauncher> make_helper_launcher(std::string helper_path) {
     return std::make_unique<HelperLauncher>(std::move(helper_path));
+}
+std::unique_ptr<IHelperLauncher> make_helper_launcher_for_tests(std::string helper_path, int64_t connect_timeout_ms,
+                                                                HelperSpawnFn spawner) {
+    return std::make_unique<HelperLauncher>(std::move(helper_path), connect_timeout_ms, std::move(spawner));
 }
 
 }  // namespace xg::win

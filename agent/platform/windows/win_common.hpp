@@ -28,6 +28,9 @@ std::unique_ptr<ISystemInfo> make_system_info_for_tests(HKEY root, std::wstring 
 std::unique_ptr<IGpuMonitor> make_gpu_monitor();
 std::unique_ptr<IServiceHost> make_service_host();
 std::unique_ptr<IHelperLauncher> make_helper_launcher(std::string helper_path);
+using HelperSpawnFn = std::function<bool(const UserSession&, HANDLE&, DWORD&)>;
+std::unique_ptr<IHelperLauncher> make_helper_launcher_for_tests(std::string helper_path, int64_t connect_timeout_ms,
+                                                                HelperSpawnFn spawner);
 std::unique_ptr<IIpcServer> make_ipc_server(std::string allowed_exe);
 std::unique_ptr<IIpcClient> make_ipc_client();
 std::unique_ptr<IIpcClient> make_ipc_client_for_tests(DWORD write_timeout_ms);

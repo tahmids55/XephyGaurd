@@ -1,5 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
+#include <chrono>
 #include <filesystem>
+#include <fstream>
+#include <thread>
 
 #include "fakes.hpp"
 #include "xg/agent.hpp"
@@ -1001,4 +1004,85 @@ TEST_CASE("Agent calls notify_ready before slow firewall/isolation/USB startup a
         CHECK(std::find(order.begin() + 1, order.end(), "network_lock") != order.end());
     }
     fs::remove_all(dir);
+}
+
+TEST_CASE("Agent terminates and relaunches connected helpers silent past timeout (BUG-04)") {
+    const fs::path dir = fs::temp_directory_path() / ("xga-h4-" + random_hex(4));
+    fs::create_directories(dir);
+    {
+        struct FakeLauncher : IHelperLauncher {
+            std::vector<std::vector<uint32_t>> seen_connected;
+            int ensure_helpers(const std::vector<UserSession>&, const std::vector<uint32_t>& connected) override {
+                seen_connected.push_back(connected);
+                return connected.empty() ? 1 : 0;
+            }
+        };
+        ServicePlatform plat;
+        auto procs = std::make_unique<test::FakeProcesses>();
+        auto* procs_ptr = procs.get();
+        plat.processes = std::move(procs);
+        plat.network = std::make_unique<test::FakeNetwork>();
+        plat.isolator = std::make_unique<test::FakeIsolator>();
+        plat.extensions = std::make_unique<test::FakeExtensions>();
+        plat.system = std::make_unique<test::FakeSystem>();
+        plat.ipc = std::make_unique<test::FakeIpc>();
+        auto launcher = std::make_unique<FakeLauncher>();
+        auto* launcher_ptr = launcher.get();
+        plat.helper_launcher = std::move(launcher);
+
+        Config cfg = Config::defaults();
+        cfg.data_dir = dir.string();
+        Agent a(cfg, (dir / "agent.toml").string(), plat);
+        a.set_helper_silent_for_tests(60);
+
+        IIpcServer::Peer peer{7, 1000, 4242, "alice"};
+        a.post(msg::HelperConn{peer, true});
+        a.drain();
+
+        // Active ping keeps helper alive.
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+        a.post(msg::HelperLine{peer, R"({"t":"ping"})"});
+        a.drain();
+        a.check_helpers();
+        CHECK(procs_ptr->killed.empty());
+        REQUIRE_FALSE(launcher_ptr->seen_connected.empty());
+        CHECK(launcher_ptr->seen_connected.back() == std::vector<uint32_t>{1000});
+
+        // Silent past timeout: helper pid 4242 is killed and dropped from connected so launcher relaunches.
+        std::this_thread::sleep_for(std::chrono::milliseconds(80));
+        a.check_helpers();
+        CHECK(procs_ptr->killed == std::vector<int64_t>{4242});
+        CHECK(launcher_ptr->seen_connected.back().empty());
+    }
+    fs::remove_all(dir);
+}
+
+TEST_CASE("resolve_windows_helper_path prefers sibling of self_exe even in custom install dir (BUG-04)") {
+    const fs::path base = fs::temp_directory_path() / ("xg-hp-" + random_hex(4));
+    const fs::path custom_dir = base / "CustomInstall";
+    const fs::path cfg_dir = base / "ProgramData";
+    const fs::path pf_dir = base / "ProgramFiles";
+    fs::create_directories(custom_dir);
+    fs::create_directories(cfg_dir);
+    fs::create_directories(pf_dir / "XephyGuard");
+
+    // Put a copy in ProgramFiles and a copy next to self_exe in custom_dir: sibling must win.
+    { std::ofstream f(pf_dir / "XephyGuard" / "xephyguard-helper.exe"); f << "old"; }
+    { std::ofstream f(custom_dir / "xephyguard-helper.exe"); f << "new"; }
+
+    const std::string self_exe = (custom_dir / "xephyguard-agent.exe").string();
+    CHECK(resolve_windows_helper_path(self_exe, cfg_dir.string(), pf_dir.string()) ==
+          (custom_dir / "xephyguard-helper.exe").string());
+
+    // Without sibling, falls back to existing ProgramFiles copy.
+    fs::remove(custom_dir / "xephyguard-helper.exe");
+    CHECK(resolve_windows_helper_path(self_exe, cfg_dir.string(), pf_dir.string()) ==
+          (pf_dir / "XephyGuard" / "xephyguard-helper.exe").string());
+
+    // When none exist on disk yet, defaults to sibling next to self_exe.
+    fs::remove(pf_dir / "XephyGuard" / "xephyguard-helper.exe");
+    CHECK(resolve_windows_helper_path(self_exe, cfg_dir.string(), pf_dir.string()) ==
+          (custom_dir / "xephyguard-helper.exe").string());
+
+    fs::remove_all(base);
 }

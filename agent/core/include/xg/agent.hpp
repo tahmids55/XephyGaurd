@@ -80,6 +80,7 @@ public:
     void publish_view();
     void check_helpers();
     void set_helper_grace_for_tests(int64_t ms) { helper_grace_ms_ = ms; }
+    void set_helper_silent_for_tests(int64_t ms) { helper_silent_ms_ = ms; }
     /// IPC thread (thread-safe): accepts one evidence JPEG record, only from the helper the core asked
     /// (`evidence_snap`), and posts it to the core. Anything else is dropped. True if posted.
     bool offer_evidence_record(const IIpcServer::Peer& peer, std::string&& jpeg);
@@ -196,6 +197,7 @@ private:
     KeyStatsAggregator keys_;
     std::map<std::string, json> file_agg_;
     std::map<uint64_t, IIpcServer::Peer> helpers_;
+    std::map<uint64_t, int64_t> helper_last_msg_;  // conn_id -> steady_ms() of last IPC message/connect (BUG-04)
     /// Token bucket per helper connection: helper data is user-controlled (I-AGENT-16, I-AGENT-23).
     struct PeerBudget { double tokens = 0; int64_t last_ms = 0; uint64_t dropped = 0; int64_t last_warn_ms = 0; };
     std::map<uint64_t, PeerBudget> peer_budget_;
@@ -203,6 +205,7 @@ private:
     struct LostHelper { int64_t since = 0; std::string user; };
     std::map<uint32_t, LostHelper> lost_helpers_;  // uid -> helper disconnect, pending the grace period
     int64_t helper_grace_ms_ = 90000;
+    int64_t helper_silent_ms_ = 60000;
     int64_t helper_missing_since_ = 0;
     bool helper_missing_reported_ = false;
     std::map<std::string, std::string> file_hashes_;

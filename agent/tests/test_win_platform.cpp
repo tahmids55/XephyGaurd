@@ -511,4 +511,49 @@ TEST_CASE("Windows IpcServer allows helper reconnects even when a closed/rogue c
     server->stop();
 }
 
+TEST_CASE("Windows HelperLauncher kills and relaunches spawned helper that fails to connect before timeout (BUG-04)",
+          "[bug04]") {
+    std::vector<HANDLE> dup_handles;
+    int spawns = 0;
+    auto spawner = [&](const UserSession&, HANDLE& out_proc, DWORD& out_pid) -> bool {
+        STARTUPINFOW si{};
+        si.cb = sizeof si;
+        PROCESS_INFORMATION pi{};
+        std::wstring cmd = L"C:\\Windows\\System32\\ping.exe -n 30 127.0.0.1";
+        if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
+            return false;
+        CloseHandle(pi.hThread);
+        HANDLE dup = nullptr;
+        DuplicateHandle(GetCurrentProcess(), pi.hProcess, GetCurrentProcess(), &dup,
+                        SYNCHRONIZE | PROCESS_TERMINATE, FALSE, 0);
+        if (dup) dup_handles.push_back(dup);
+        out_proc = pi.hProcess;
+        out_pid = pi.dwProcessId;
+        ++spawns;
+        return true;
+    };
+
+    auto launcher = win::make_helper_launcher_for_tests("unused.exe", /*connect_timeout_ms=*/120, spawner);
+    const std::vector<UserSession> sessions{{"student", "C:\\Users\\student", 1, "console", "console", true}};
+
+    // Initial launch.
+    CHECK(launcher->ensure_helpers(sessions, {}) == 1);
+    CHECK(spawns == 1);
+    // Before timeout: still starting, must not relaunch.
+    CHECK(launcher->ensure_helpers(sessions, {}) == 0);
+    CHECK(spawns == 1);
+
+    // Past timeout without connecting: first process is terminated and a second is launched.
+    std::this_thread::sleep_for(std::chrono::milliseconds(160));
+    CHECK(launcher->ensure_helpers(sessions, {}) == 1);
+    CHECK(spawns == 2);
+    REQUIRE(dup_handles.size() == 2);
+    CHECK(WaitForSingleObject(dup_handles[0], 1000) == WAIT_OBJECT_0);
+
+    // Clean up second dummy child process.
+    TerminateProcess(dup_handles[1], 0);
+    WaitForSingleObject(dup_handles[1], 1000);
+    for (HANDLE h : dup_handles) CloseHandle(h);
+}
+
 #endif

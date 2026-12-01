@@ -745,9 +745,12 @@ void Agent::on_device_event(const DeviceInfo& d) {
 }
 
 void Agent::on_helper_conn(const IIpcServer::Peer& peer, bool connected) {
-    if (connected) helpers_[peer.conn_id] = peer;
-    else {
+    if (connected) {
+        helpers_[peer.conn_id] = peer;
+        helper_last_msg_[peer.conn_id] = steady_ms();
+    } else {
         helpers_.erase(peer.conn_id);
+        helper_last_msg_.erase(peer.conn_id);
         peer_budget_.erase(peer.conn_id);
         evidence_helpers_.erase(peer.conn_id);
         if (evidence_pending_ && evidence_pending_->conn == peer.conn_id) cancel_evidence("helper disconnected");
@@ -787,6 +790,7 @@ bool Agent::allow_helper_message(const IIpcServer::Peer& peer) {
 }
 
 void Agent::on_helper_message(const IIpcServer::Peer& peer, const std::string& line) {
+    if (helpers_.contains(peer.conn_id)) helper_last_msg_[peer.conn_id] = steady_ms();
     if (line.size() > ipc::kMaxLine) return;
     if (!allow_helper_message(peer)) return;
     auto j = json::parse(line, nullptr, false);
@@ -1026,6 +1030,29 @@ void Agent::check_helpers() {
         if (!s.home.empty() && std::find(homes.begin(), homes.end(), s.home) == homes.end()) homes.push_back(s.home);
     std::sort(homes.begin(), homes.end());
     if (homes != watched_homes_) restart_watchers();
+    const int64_t now = steady_ms();
+    // Kill and drop connected helpers that went silent (e.g. suspended/hung) so ensure_helpers() relaunches (BUG-04).
+    std::vector<uint64_t> silent;
+    for (const auto& [id, p] : helpers_) {
+        const auto it = helper_last_msg_.find(id);
+        const int64_t last = (it != helper_last_msg_.end()) ? it->second : now;
+        if (now - last >= helper_silent_ms_) silent.push_back(id);
+    }
+    for (uint64_t id : silent) {
+        const auto it = helpers_.find(id);
+        if (it == helpers_.end()) continue;
+        const auto peer = it->second;
+        log::warn("helper: session {} (user {}, pid {}) silent for {} s; terminating and relaunching", peer.uid,
+                  peer.user, peer.pid, helper_silent_ms_ / 1000);
+        if (plat_.processes && peer.pid > 0) plat_.processes->kill(peer.pid);
+        helpers_.erase(id);
+        helper_last_msg_.erase(id);
+        peer_budget_.erase(id);
+        evidence_helpers_.erase(id);
+        if (evidence_pending_ && evidence_pending_->conn == id) cancel_evidence("helper unresponsive");
+        if (screen_relay_->source() == id) screen_relay_->set_source(0);
+        lost_helpers_.try_emplace(peer.uid, LostHelper{now, peer.user});
+    }
     std::vector<uint32_t> connected;
     for (const auto& [id, p] : helpers_) connected.push_back(p.uid);
     if (plat_.helper_launcher) plat_.helper_launcher->ensure_helpers(sessions, connected);
@@ -1033,7 +1060,6 @@ void Agent::check_helpers() {
         return s.session_type == "x11" || s.session_type == "wayland" || s.session_type == "console" ||
                s.session_type == "rdp";
     });
-    const int64_t now = steady_ms();
     for (auto it = lost_helpers_.begin(); it != lost_helpers_.end();) {
         const uint32_t uid = it->first;
         const bool back = std::find(connected.begin(), connected.end(), uid) != connected.end();

@@ -137,6 +137,23 @@ bool linux_screen_ready() {
 
 int helper_main() {
     log::init("", log::Level::info, true);
+#ifdef _WIN32
+    // Single instance per Windows login session (Local\ is session-scoped) so an agent restart
+    // never leaves duplicate helpers fighting over hooks, tray icon, or DXGI (BUG-04).
+    HANDLE inst_mutex = CreateMutexW(nullptr, FALSE, L"Local\\XephyGuardHelper");
+    const DWORD inst_err = GetLastError();
+    if ((inst_mutex && inst_err == ERROR_ALREADY_EXISTS) || (!inst_mutex && inst_err == ERROR_ACCESS_DENIED)) {
+        if (inst_mutex) CloseHandle(inst_mutex);
+        log::info("helper: another instance is already running in this session; exiting");
+        return 0;
+    }
+    struct MutexGuard {
+        HANDLE h;
+        ~MutexGuard() {
+            if (h) CloseHandle(h);
+        }
+    } mutex_guard{inst_mutex};
+#endif
     auto plat = make_helper_platform();
     // Undo per-user settings (Task Manager lockdown, PAC) when the helper exits.
     struct SettingsGuard {
