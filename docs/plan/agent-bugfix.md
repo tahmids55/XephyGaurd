@@ -169,7 +169,7 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
 - [x] 30. **BUG-30** `agent/core/src/event_queue.cpp`: add `sqlite3_busy_timeout(db_, 5000)`, null-safe
   `sqlite3_column_text`, guarded `stoll` on `seq_high_water`, periodic `PRAGMA wal_checkpoint(TRUNCATE)`, and explicit
   retry/error handling instead of silently running with `db_ == nullptr`. Unit tests.
-- [ ] 31. **BUG-34** `agent/core/src/uplink.cpp`: keep pending evidence upload on transient network/5xx errors and retry
+- [x] 31. **BUG-34** `agent/core/src/uplink.cpp`: keep pending evidence upload on transient network/5xx errors and retry
   until the 60 s nonce deadline (use a small bounded queue instead of blindly overwriting `evidence_`); detect
   `UplinkView` realtime config changes (`app_key`/`channel`/`ccc_host`) in `Realtime::run` and reconnect. Unit tests.
 - [ ] 32. **BUG-33** `agent/platform/windows/process_monitor_win.cpp` + `agent/core/src/policy.cpp`: walk the full

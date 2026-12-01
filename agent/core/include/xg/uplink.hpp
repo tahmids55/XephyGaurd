@@ -3,6 +3,7 @@
 // They read agent state only through the core's UplinkView snapshot (DECISIONS #22).
 #include <atomic>
 #include <condition_variable>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -35,22 +36,28 @@ struct EvidenceUpload {
     bool after_events = false;
     int64_t after_seq = 0;
     int64_t queued_ms = 0;
+    int64_t next_retry_ms = 0;
+    int attempts = 0;
 };
 
 /// HTTPS batch uplink (POST /events), policy fetch and enrollment polling.
 class Uplink {
 public:
     using EnrollFetcher = std::function<net::HttpResponse(const UplinkView&)>;
+    using EvidencePoster = std::function<net::HttpResponse(const UplinkView&, const EvidenceUpload&)>;
     static constexpr int kEnrollPollMs = 5000;
     static constexpr int kEnrollBackoffMs = 60000;
+    static constexpr size_t kMaxEvidenceQueue = 4;
+    static constexpr int64_t kEvidenceDeadlineMs = 60000;
 
     Uplink(EventQueue* queue, const Snapshot<UplinkView>& view, Mailbox<AgentMessage>& core, AgentStatus& status,
-           EnrollFetcher enroll_fetcher = {})
+           EnrollFetcher enroll_fetcher = {}, EvidencePoster evidence_poster = {})
         : queue_(queue),
           view_(view),
           core_(core),
           status_(status),
-          enroll_fetcher_(std::move(enroll_fetcher)) {}
+          enroll_fetcher_(std::move(enroll_fetcher)),
+          evidence_poster_(std::move(evidence_poster)) {}
 
     void run(const std::atomic<bool>& stop);
     /// Sends one batch (queued events + latest heartbeat). Used by run() and once more at shutdown.
@@ -59,14 +66,19 @@ public:
     int poll_enrollment(const UplinkView& v, int64_t now);
     /// Asks the next loop iteration to (re)fetch the policy.
     void request_policy() { policy_dirty_ = true; wake(); }
-    /// Thread-safe: uploads `u` on the next loop iteration, before the event batch. One slot: a newer upload
-    /// replaces one not sent yet (each nonce is valid for 60 s only). One attempt; the CCC consumes the nonce.
+    /// Thread-safe: appends `u` to the bounded evidence queue (retries on transient network/5xx errors
+    /// until the 60 s nonce deadline, BUG-34).
     void queue_evidence(EvidenceUpload u);
+    /// Attempts ready evidence uploads at `now` (exposed for unit tests).
+    void send_evidence(const UplinkView& v, int64_t now);
+    /// Remaining ms until the next scheduled evidence retry, or -1 if none pending.
+    int next_evidence_wait_ms(int64_t now);
+    size_t pending_evidence_count();
+    void set_acked_seq_for_tests(int64_t seq) { acked_seq_.store(seq); }
     void wake();
 
 private:
     bool fetch_policy(const UplinkView& v);
-    void send_evidence(const UplinkView& v);
     net::HttpsClient& api(const UplinkView& v);
 
     EventQueue* queue_;
@@ -74,6 +86,7 @@ private:
     Mailbox<AgentMessage>& core_;
     AgentStatus& status_;
     EnrollFetcher enroll_fetcher_;
+    EvidencePoster evidence_poster_;
     std::unique_ptr<net::HttpsClient> api_;
     std::string api_key_;  // host/port/token the client was built for
     std::atomic<bool> policy_dirty_{true};
@@ -88,22 +101,29 @@ private:
     std::condition_variable wake_cv_;
     bool wake_ = false;
     std::mutex evidence_mu_;
-    std::optional<EvidenceUpload> evidence_;  // guarded by evidence_mu_
-    std::atomic<int64_t> acked_seq_{0};        // highest seq the CCC acknowledged (uplink thread writes)
-    static constexpr int64_t kEvidenceWaitMs = 55000;  // a local nonce is valid 60 s from ingest on the CCC
+    std::deque<EvidenceUpload> evidence_queue_;  // bounded by kMaxEvidenceQueue, guarded by evidence_mu_
+    int64_t evidence_backoff_until_ms_ = 0;      // shared backoff after a transient network/5xx error
+    std::atomic<int64_t> acked_seq_{0};          // highest seq the CCC acknowledged (uplink thread writes)
 };
 
 /// Reverb (Pusher protocol) WSS channel for commands from the CCC.
 class Realtime {
 public:
-    Realtime(const Snapshot<UplinkView>& view, Mailbox<AgentMessage>& core, AgentStatus& status)
-        : view_(view), core_(core), status_(status) {}
+    /// Test seam: runs one realtime client session for `v` until `session_stop` becomes true.
+    using SessionRunner = std::function<void(const UplinkView& v, const std::atomic<bool>& session_stop)>;
+
+    Realtime(const Snapshot<UplinkView>& view, Mailbox<AgentMessage>& core, AgentStatus& status,
+             SessionRunner runner = {})
+        : view_(view), core_(core), status_(status), runner_(std::move(runner)) {}
     void run(const std::atomic<bool>& stop);
+    /// Canonical key of realtime connection settings; changes trigger a reconnect (BUG-34).
+    static std::string config_key(const UplinkView& v);
 
 private:
     const Snapshot<UplinkView>& view_;
     Mailbox<AgentMessage>& core_;
     AgentStatus& status_;
+    SessionRunner runner_;
 };
 
 }  // namespace xg

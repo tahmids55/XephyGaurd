@@ -35,40 +35,102 @@ void Uplink::wake() {
 }
 
 void Uplink::queue_evidence(EvidenceUpload u) {
-    if (u.after_events) {
+    if (!protocol::valid_evidence_nonce(u.nonce)) return;
+    if (u.queued_ms == 0) u.queued_ms = steady_ms();
+    if (u.after_events && u.after_seq == 0) {
         // Called after the core emitted the rule_hit, so the queue's last seq covers it.
         u.after_seq = queue_ ? queue_->last_seq() : 0;
-        u.queued_ms = steady_ms();
     }
     {
         std::lock_guard lk(evidence_mu_);
-        evidence_ = std::move(u);
+        if (evidence_queue_.size() >= kMaxEvidenceQueue) {
+            log::warn("evidence: queue full ({}), dropping oldest upload", kMaxEvidenceQueue);
+            evidence_queue_.pop_front();
+        }
+        evidence_queue_.push_back(std::move(u));
     }
     wake();
 }
 
-void Uplink::send_evidence(const UplinkView& v) {
-    std::optional<EvidenceUpload> u;
-    {
-        std::lock_guard lk(evidence_mu_);
-        if (evidence_ && evidence_->after_events) {
-            if (steady_ms() - evidence_->queued_ms > kEvidenceWaitMs) {
-                log::warn("evidence: dropped, its rule_hit was not stored within 60 s");
-                evidence_.reset();
-                return;
-            }
-            if (acked_seq_ < evidence_->after_seq) return;  // the CCC does not know this nonce yet
-        }
-        u.swap(evidence_);
+size_t Uplink::pending_evidence_count() {
+    std::lock_guard lk(evidence_mu_);
+    return evidence_queue_.size();
+}
+
+int Uplink::next_evidence_wait_ms(int64_t now) {
+    std::lock_guard lk(evidence_mu_);
+    int best = -1;
+    for (const auto& item : evidence_queue_) {
+        if (now - item.queued_ms >= kEvidenceDeadlineMs) return 0;
+        if (item.after_events && acked_seq_.load() < item.after_seq) continue;
+        const int64_t ready_at = std::max(item.next_retry_ms, evidence_backoff_until_ms_);
+        const int64_t wait = std::max<int64_t>(0, ready_at - now);
+        const int clamped = int(std::min<int64_t>(wait, kEvidenceDeadlineMs));
+        if (best < 0 || clamped < best) best = clamped;
     }
-    if (!u || !protocol::valid_evidence_nonce(u->nonce)) return;
-    auto r = api(v).request("POST", protocol::evidence_upload_path(u->nonce, u->masked), u->masked ? "" : u->jpeg,
-                            {{"Content-Type", u->masked ? "application/octet-stream" : "image/jpeg"}});
-    if (r.ok()) {
-        status_.bytes_up += u->jpeg.size();
-        log::info("evidence: {} uploaded", u->masked ? "masked notice" : "screenshot");
-    } else {
-        log::warn("evidence: upload failed ({} {})", r.status, r.error);
+    return best;
+}
+
+void Uplink::send_evidence(const UplinkView& v, int64_t now) {
+    for (size_t step = 0; step < kMaxEvidenceQueue; ++step) {
+        std::optional<EvidenceUpload> u;
+        {
+            std::lock_guard lk(evidence_mu_);
+            for (auto it = evidence_queue_.begin(); it != evidence_queue_.end();) {
+                if (now - it->queued_ms >= kEvidenceDeadlineMs) {
+                    log::warn("evidence: dropped, nonce expired after {} s", kEvidenceDeadlineMs / 1000);
+                    it = evidence_queue_.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+            if (now < evidence_backoff_until_ms_) return;
+            for (auto it = evidence_queue_.begin(); it != evidence_queue_.end(); ++it) {
+                if (it->after_events && acked_seq_.load() < it->after_seq) continue;
+                if (now < it->next_retry_ms) continue;
+                u = std::move(*it);
+                evidence_queue_.erase(it);
+                break;
+            }
+        }
+        if (!u) return;
+
+        net::HttpResponse r;
+        if (evidence_poster_) {
+            r = evidence_poster_(v, *u);
+        } else {
+            r = api(v).request("POST", protocol::evidence_upload_path(u->nonce, u->masked),
+                               u->masked ? "" : u->jpeg,
+                               {{"Content-Type", u->masked ? "application/octet-stream" : "image/jpeg"}});
+        }
+        if (r.ok()) {
+            {
+                std::lock_guard lk(evidence_mu_);
+                evidence_backoff_until_ms_ = 0;
+            }
+            status_.bytes_up += u->jpeg.size();
+            log::info("evidence: {} uploaded", u->masked ? "masked notice" : "screenshot");
+            continue;
+        }
+        // Retry transient network errors (status == 0), 429, and 5xx until the 60 s nonce deadline (BUG-34).
+        const bool transient = (r.status == 0 || r.status >= 500 || r.status == 429);
+        if (transient) {
+            ++u->attempts;
+            const int64_t delay_ms = std::min<int64_t>(int64_t{2000} << std::min(u->attempts - 1, 3), 15000);
+            u->next_retry_ms = now + delay_ms;
+            if (u->next_retry_ms < u->queued_ms + kEvidenceDeadlineMs) {
+                log::warn("evidence: upload failed ({} {}), retrying in {} ms", r.status, r.error, delay_ms);
+                std::lock_guard lk(evidence_mu_);
+                evidence_backoff_until_ms_ = std::max(evidence_backoff_until_ms_, u->next_retry_ms);
+                if (evidence_queue_.size() < kMaxEvidenceQueue) {
+                    evidence_queue_.push_front(std::move(*u));
+                }
+            } else {
+                log::warn("evidence: upload failed ({} {}), 60 s deadline reached; dropping", r.status, r.error);
+            }
+            return;
+        }
+        log::warn("evidence: upload rejected ({} {}); dropping", r.status, r.error);
     }
 }
 
@@ -199,9 +261,9 @@ void Uplink::run(const std::atomic<bool>& stop) {
                     last_policy_fetch_ = now;
                     if (fetch_policy(*v)) policy_dirty_ = false;
                 }
-                send_evidence(*v);  // first: the nonce expires 60 s after the alert
+                send_evidence(*v, steady_ms());  // first: the nonce expires 60 s after the alert
                 const bool ok = flush_once();
-                if (ok) send_evidence(*v);  // local fast path: right after the ack that stored its rule_hit
+                if (ok) send_evidence(*v, steady_ms());  // local fast path: right after the ack that stored its rule_hit
                 if (ok != status_.online.load())
                     log::info("uplink: CCC {}", ok ? "reachable" : "unreachable (buffering locally)");
                 status_.online = ok;
@@ -216,6 +278,8 @@ void Uplink::run(const std::atomic<bool>& stop) {
                     wait_ms = fail_backoff_s * 1000;
                     fail_backoff_s = std::min(fail_backoff_s * 2, 30);
                 }
+                const int ev_wait = next_evidence_wait_ms(steady_ms());
+                if (ev_wait >= 0) wait_ms = std::min(wait_ms, ev_wait);
             }
         } catch (const std::exception& e) {
             // Server data must never terminate the root service (I-AGENT-13).
@@ -228,13 +292,49 @@ void Uplink::run(const std::atomic<bool>& stop) {
     }
 }
 
+std::string Realtime::config_key(const UplinkView& v) {
+    if (!v.enrolled || !v.realtime.is_object()) return {};
+    const std::string app_key = jr::str(v.realtime, "app_key");
+    if (app_key.empty()) return {};
+    const std::string channel = jr::str(v.realtime, "channel", "private-pc." + v.pc_id);
+    const std::string auth_path = jr::str(v.realtime, "auth_path", protocol::kBroadcastAuthPath);
+    return v.ccc_host + ":" + std::to_string(v.api_port) + "|" + app_key + "|" + channel + "|" + auth_path + "|" +
+           v.token;
+}
+
 void Realtime::run(const std::atomic<bool>& stop) {
     while (!stop) {
         const auto v = view_.get();
-        if (!v->enrolled || !v->realtime.is_object() || jr::str(v->realtime, "app_key").empty()) {
-            for (int i = 0; i < 20 && !stop; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        const std::string started_key = config_key(*v);
+        if (started_key.empty()) {
+            for (int i = 0; i < 20 && !stop; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
             continue;
         }
+        std::atomic<bool> client_stop{false};
+        std::atomic<bool> session_done{false};
+        if (runner_) {
+            std::thread watcher([&] {
+                while (!stop && !session_done) {
+                    if (config_key(*view_.get()) != started_key) {
+                        log::info("realtime: configuration changed, reconnecting");
+                        client_stop.store(true);
+                        return;
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                }
+                if (stop.load()) client_stop.store(true);
+            });
+            try {
+                runner_(*v, client_stop);
+            } catch (const std::exception& e) {
+                log::error("realtime: {}", e.what());
+            }
+            session_done.store(true);
+            watcher.join();
+            status_.realtime_connected = false;
+            continue;
+        }
+
         net::PusherConfig pc;
         pc.host = v->ccc_host;
         // Reverb is served by the same nginx endpoint as the API, so reuse the port the agent already
@@ -258,20 +358,25 @@ void Realtime::run(const std::atomic<bool>& stop) {
                 log::error("realtime: command failed: {}", e.what());
             }
         });
-        std::atomic<bool> session_stop{false};
         std::thread watcher([&] {
-            while (!stop && !session_stop) {
+            while (!stop && !session_done) {
                 status_.realtime_connected = client.connected();
-                std::this_thread::sleep_for(std::chrono::milliseconds(500));
+                if (config_key(*view_.get()) != started_key) {
+                    log::info("realtime: configuration changed, reconnecting");
+                    client_stop.store(true);
+                    return;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));
             }
+            if (stop.load()) client_stop.store(true);
         });
         try {
-            client.run(stop);
+            client.run(client_stop);
         } catch (const std::exception& e) {
             log::error("realtime: {}", e.what());
             std::this_thread::sleep_for(std::chrono::seconds(2));
         }
-        session_stop = true;
+        session_done.store(true);
         watcher.join();
         status_.realtime_connected = false;
     }
