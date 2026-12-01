@@ -1286,3 +1286,24 @@ TEST_CASE("Heartbeat capabilities.keys reflects connected helper when service ha
     }
     fs::remove_all(dir);
 }
+
+TEST_CASE("Agent startup ignores corrupt cached policy in queue.db instead of applying partial state (BUG-43)") {
+    const auto dir = fs::temp_directory_path() / ("xg-badpol-" + random_hex(4));
+    fs::create_directories(dir);
+    {
+        EventQueue q((dir / "queue.db").string());
+        // Corrupt screen.privacy_rules triggers Policy::from_json error output (must reject entire cached policy).
+        q.kv_set("policy", R"({"version":99,"mode":"test","screen":{"privacy_rules":"corrupt"}})");
+    }
+    {
+        ServicePlatform plat;
+        plat.system = std::make_unique<test::FakeSystem>();
+        Config cfg = Config::defaults();
+        cfg.data_dir = dir.string();
+        Agent a(cfg, (dir / "agent.toml").string(), plat);
+        const auto hb = a.build_heartbeat();
+        CHECK(hb["policy_version"] == 0);
+        CHECK(hb["mode"] == "always_on");
+    }
+    fs::remove_all(dir);
+}

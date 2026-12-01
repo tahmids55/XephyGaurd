@@ -788,3 +788,19 @@ TEST_CASE("WebSocketClient::raw_wait_readable synchronizes safely with concurren
     churn_stop.store(true);
     churner.join();
 }
+
+TEST_CASE("format_host_header brackets bare IPv6 literals and CSR handles UTF-8 hostnames (BUG-43)") {
+    CHECK(net::format_host_header("ccc.lab.local", 8443) == "ccc.lab.local:8443");
+    CHECK(net::format_host_header("192.168.10.2", 8443) == "192.168.10.2:8443");
+    CHECK(net::format_host_header("2001:db8::10", 8443) == "[2001:db8::10]:8443");
+    CHECK(net::format_host_header("::1", 80) == "[::1]:80");
+    CHECK(net::format_host_header("[2001:db8::10]", 8443) == "[2001:db8::10]:8443");
+    CHECK(net::format_host_header("2001:db8::10", 0) == "[2001:db8::10]");
+
+    std::string key_pem, err;
+    const auto csr = crypto::generate_key_and_csr_pem("Lab-PC-\xC3\x9Cmlaut-\xCE\xB1", &key_pem, &err);
+    CHECK(err.empty());
+    REQUIRE(csr.has_value());
+    CHECK(csr->find("BEGIN CERTIFICATE REQUEST") != std::string::npos);
+    CHECK(key_pem.find("BEGIN PRIVATE KEY") != std::string::npos);
+}

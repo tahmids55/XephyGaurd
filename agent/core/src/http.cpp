@@ -125,6 +125,13 @@ HttpResponse HttpsClient::request(const std::string& method, const std::string& 
     return r;
 }
 
+std::string format_host_header(const std::string& host, uint16_t port) {
+    const bool bare_ipv6 = host.find(':') != std::string::npos && (host.empty() || host.front() != '[');
+    std::string out = bare_ipv6 ? ("[" + host + "]") : host;
+    if (port != 0) out += ":" + std::to_string(port);
+    return out;
+}
+
 HttpResponse HttpsClient::do_request(const std::string& method, const std::string& path, const std::string& body,
                                      const std::map<std::string, std::string>& headers) {
     HttpResponse resp;
@@ -137,7 +144,7 @@ HttpResponse HttpsClient::do_request(const std::string& method, const std::strin
     }
     std::ostringstream req;
     req << method << ' ' << path << " HTTP/1.1\r\n"
-        << "Host: " << host_ << ':' << port_ << "\r\n"
+        << "Host: " << format_host_header(host_, port_) << "\r\n"
         << "User-Agent: xephyguard-agent/" << XG_VERSION << "\r\n"
         << "Accept: application/json\r\n"
         << "Connection: keep-alive\r\n";
@@ -218,7 +225,7 @@ HttpResponse http_get_plain(const std::string& host, uint16_t port, const std::s
     };
     long long s = tcp_connect(host, port, timeout_ms, &resp.error);
     if (s < 0) return resp;
-    std::string req = "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\nUser-Agent: xephyguard-agent\r\n\r\n";
+    std::string req = "GET " + path + " HTTP/1.1\r\nHost: " + format_host_header(host, 0) + "\r\nConnection: close\r\nUser-Agent: xephyguard-agent\r\n\r\n";
 #ifdef _WIN32
     ::send(static_cast<SOCKET>(s), req.data(), int(req.size()), 0);
 #else

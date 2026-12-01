@@ -124,15 +124,49 @@ bool verify_signature(const std::string& data, const std::string& sig_b64, const
                             reinterpret_cast<const unsigned char*>(data.data()), data.size()) == 1;
 }
 
-std::optional<std::string> generate_key_and_csr(const std::string& key_path, const std::string& cn, std::string* err) {
+std::optional<std::string> generate_key_and_csr_pem(const std::string& cn, std::string* key_pem_out, std::string* err) {
     PkeyPtr key(EVP_EC_gen("P-256"));
     if (!key) { if (err) *err = "keygen: " + openssl_err(); return std::nullopt; }
-    // Write the key with restrictive permissions from the start.
     BioPtr kb(BIO_new(BIO_s_mem()));
-    PEM_write_bio_PrivateKey(kb.get(), key.get(), nullptr, nullptr, 0, nullptr, nullptr);
+    if (!kb || PEM_write_bio_PrivateKey(kb.get(), key.get(), nullptr, nullptr, 0, nullptr, nullptr) != 1) {
+        if (err) *err = "key pem: " + openssl_err();
+        return std::nullopt;
+    }
     char* kdata = nullptr;
     long klen = BIO_get_mem_data(kb.get(), &kdata);
     std::string kpem(kdata, size_t(klen));
+
+    ReqPtr req(X509_REQ_new());
+    if (!req) { if (err) *err = "csr alloc: " + openssl_err(); return std::nullopt; }
+    X509_REQ_set_version(req.get(), 0);
+    X509_NAME* name = X509_REQ_get_subject_name(req.get());
+    const std::string safe_cn = cn.empty() ? "xephyguard-agent" : cn;
+    if (X509_NAME_add_entry_by_txt(name, "O", MBSTRING_UTF8, reinterpret_cast<const unsigned char*>("XephyGuard Agent"), -1, -1, 0) != 1 ||
+        X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_UTF8, reinterpret_cast<const unsigned char*>(safe_cn.c_str()), -1, -1, 0) != 1) {
+        if (err) *err = "csr subject: " + openssl_err();
+        return std::nullopt;
+    }
+    if (X509_REQ_set_pubkey(req.get(), key.get()) != 1) {
+        if (err) *err = "csr pubkey: " + openssl_err();
+        return std::nullopt;
+    }
+    if (!X509_REQ_sign(req.get(), key.get(), EVP_sha256())) { if (err) *err = "csr sign: " + openssl_err(); return std::nullopt; }
+    BioPtr out(BIO_new(BIO_s_mem()));
+    if (!out || PEM_write_bio_X509_REQ(out.get(), req.get()) != 1) {
+        if (err) *err = "csr pem: " + openssl_err();
+        return std::nullopt;
+    }
+    char* d = nullptr;
+    long n = BIO_get_mem_data(out.get(), &d);
+    if (key_pem_out) *key_pem_out = std::move(kpem);
+    return std::string(d, size_t(n));
+}
+
+std::optional<std::string> generate_key_and_csr(const std::string& key_path, const std::string& cn, std::string* err) {
+    std::string kpem;
+    auto csr = generate_key_and_csr_pem(cn, &kpem, err);
+    if (!csr) return std::nullopt;
+    // Write the key with restrictive permissions from the start.
 #ifndef _WIN32
     int fd = ::open(key_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (fd < 0 || ::write(fd, kpem.data(), kpem.size()) != ssize_t(kpem.size())) {
@@ -145,18 +179,7 @@ std::optional<std::string> generate_key_and_csr(const std::string& key_path, con
 #else
     if (!write_file_atomic(key_path, kpem, FileMode::secret)) { if (err) *err = "cannot write key file"; return std::nullopt; }
 #endif
-    ReqPtr req(X509_REQ_new());
-    X509_REQ_set_version(req.get(), 0);
-    X509_NAME* name = X509_REQ_get_subject_name(req.get());
-    X509_NAME_add_entry_by_txt(name, "O", MBSTRING_ASC, reinterpret_cast<const unsigned char*>("XephyGuard Agent"), -1, -1, 0);
-    X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char*>(cn.c_str()), -1, -1, 0);
-    X509_REQ_set_pubkey(req.get(), key.get());
-    if (!X509_REQ_sign(req.get(), key.get(), EVP_sha256())) { if (err) *err = "csr sign: " + openssl_err(); return std::nullopt; }
-    BioPtr out(BIO_new(BIO_s_mem()));
-    PEM_write_bio_X509_REQ(out.get(), req.get());
-    char* d = nullptr;
-    long n = BIO_get_mem_data(out.get(), &d);
-    return std::string(d, size_t(n));
+    return csr;
 }
 
 std::optional<std::string> cert_fingerprint(const std::string& pem) {

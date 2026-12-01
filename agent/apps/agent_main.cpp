@@ -85,7 +85,19 @@ int main(int argc, char** argv) {
         o.ccc_host = arg_value(args, "--ccc");
         o.ca_fingerprint = arg_value(args, "--ca-fingerprint");
         o.wait = !arg_flag(args, "--no-wait");
-        o.wait_timeout_s = std::stoi(arg_value(args, "--timeout", "0"));
+        const std::string timeout_raw = arg_value(args, "--timeout", "0");
+        try {
+            size_t idx = 0;
+            const int v = std::stoi(timeout_raw, &idx);
+            if (idx != timeout_raw.size() || v < 0) {
+                std::cerr << "Invalid --timeout value: " << timeout_raw << "\n";
+                return 2;
+            }
+            o.wait_timeout_s = v;
+        } catch (...) {
+            std::cerr << "Invalid --timeout value: " << timeout_raw << "\n";
+            return 2;
+        }
         o.trust_on_first_use = arg_flag(args, "--trust-on-first-use");
         auto plat = make_service_platform(cfg);
         return enroll(cfg, config_path, o, *plat->system, plat->trust.get());

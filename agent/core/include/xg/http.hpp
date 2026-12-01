@@ -54,6 +54,9 @@ inline constexpr PlainGetLimits kProbeLimits{64 * 1024, 1000};
 /// (JSON reply; for "models" paths a "data"/"models" key), or "" if none. Uses kProbeLimits per request.
 std::string probe_llm_api(const std::string& address, uint16_t port, const std::vector<std::string>& paths);
 
+/// Formats an HTTP Host header value, bracketing bare IPv6 literals (RFC 3986 / BUG-43).
+std::string format_host_header(const std::string& host, uint16_t port = 0);
+
 /// Plain-HTTP GET (CA download before it is trusted, then pinned; local LLM port probes with kProbeLimits).
 HttpResponse http_get_plain(const std::string& host, uint16_t port, const std::string& path, int timeout_ms = 5000,
                             const PlainGetLimits& limits = {});

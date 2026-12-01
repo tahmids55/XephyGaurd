@@ -79,9 +79,15 @@ Agent::Agent(Config cfg, std::string config_path, ServicePlatform& plat)
         auto j = json::parse(*p, nullptr, false);
         if (!j.is_discarded()) {
             // Load cached policy into memory only; slow OS/firewall effects run in Agent::run() after notify_ready() (BUG-02).
-            policy_ = Policy::from_json(j);
-            rules_.set_disabled(policy_.disabled_rules);
-            keys_.set_window(policy_.intervals.keystats_window_s);
+            std::string perr;
+            Policy cached = Policy::from_json(j, &perr);
+            if (!perr.empty()) {
+                log::warn("policy: ignoring invalid cached policy: {}", perr);
+            } else {
+                policy_ = std::move(cached);
+                rules_.set_disabled(policy_.disabled_rules);
+                keys_.set_window(policy_.intervals.keystats_window_s);
+            }
         }
     }
     if (auto r = queue_->kv_get("realtime")) {

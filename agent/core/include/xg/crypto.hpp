@@ -16,6 +16,9 @@ std::string hmac_sha256_hex(const std::string& key, const std::string& data);
 /// Verifies `sig_b64` (RSA/ECDSA over SHA-256) of `data` with the public key in the PEM certificate.
 bool verify_signature(const std::string& data, const std::string& sig_b64, const std::string& cert_pem);
 
+/// Generates an EC P-256 private key PEM and CSR PEM in memory (UTF-8 CN, checked OpenSSL calls, BUG-43).
+std::optional<std::string> generate_key_and_csr_pem(const std::string& common_name, std::string* key_pem_out,
+                                                    std::string* err = nullptr);
 /// Generates an EC P-256 private key (PEM, written with 0600 permissions) and returns a CSR PEM.
 std::optional<std::string> generate_key_and_csr(const std::string& key_path, const std::string& common_name,
                                                 std::string* err = nullptr);

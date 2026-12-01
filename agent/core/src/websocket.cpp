@@ -336,7 +336,7 @@ bool WebSocketClient::connect(const std::string& host, uint16_t port, const std:
     }
     const std::string key = crypto::base64_encode(crypto::random_bytes(16));
     const bool std_port = (use_tls_ && port == 443) || (!use_tls_ && port == 80);
-    std::string req = "GET " + path + " HTTP/1.1\r\nHost: " + host + (std_port ? "" : ":" + std::to_string(port)) +
+    std::string req = "GET " + path + " HTTP/1.1\r\nHost: " + format_host_header(host, std_port ? 0 : port) +
                       "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key +
                       "\r\nSec-WebSocket-Version: 13\r\nUser-Agent: xephyguard-agent\r\n";
     for (const auto& [hk, hv] : extra_headers) {

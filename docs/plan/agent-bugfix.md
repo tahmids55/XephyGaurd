@@ -219,7 +219,7 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
     `"service"` rows.
   - `BUG-31`: terminate `netsh` on timeout, verify firewall rule is actually enabled and `action=block` (prefer Windows
     Firewall COM `INetFwPolicy2` over spawning `netsh.exe` every 20 s on the core thread), and exempt IPv6 CCC addresses.
-- [ ] 39. **Lows (one small commit each):**
+- [x] 39. **Lows (one small commit each):**
   - **BUG-38** `agent/core`: log certificate expiry warning via `crypto::cert_seconds_left()` (and track auto-renewal as
     a post-rollout enhancement).
   - **BUG-39** `agent/core/src/agent.cpp`: emit tamper event / warning when `manifest.sha256` is missing or empty.
