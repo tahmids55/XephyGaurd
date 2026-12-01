@@ -377,4 +377,22 @@ TEST_CASE("Windows InputMonitor starts and stops cleanly with lock-free hook dis
     mon->stop();  // idempotent
 }
 
+TEST_CASE("Windows WindowMonitor and probe_clipboard operate concurrently without race or extra sleep (BUG-16)",
+          "[bug16]") {
+    auto win_mon = win::make_window_monitor();
+    REQUIRE(win_mon->available());
+    REQUIRE(win_mon->start([](const WindowInfo&) {}));
+    std::atomic<bool> stop{false};
+    std::thread prober([&] {
+        for (int i = 0; i < 5 && !stop.load(); ++i) {
+            PasteInfo pi;
+            (void)win::probe_clipboard(pi);
+        }
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    stop.store(true);
+    prober.join();
+    win_mon->stop();
+}
+
 #endif

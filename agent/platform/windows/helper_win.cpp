@@ -18,6 +18,7 @@
 namespace xg::win {
 namespace {
 
+std::mutex g_last_win_mu;
 std::string g_last_win_app;
 std::string g_last_win_title;
 
@@ -55,7 +56,10 @@ bool measure_clipboard(PasteInfo& out, HWND owner_hint) {
     if (HWND o = GetClipboardOwner()) out.source_app = window_app(o);
     if (out.is_copy && out.source_app.empty()) {
         if (HWND fg = GetForegroundWindow()) out.source_app = window_app(fg);
-        if (out.source_app.empty()) out.source_app = g_last_win_app;
+        if (out.source_app.empty()) {
+            std::lock_guard lk(g_last_win_mu);
+            out.source_app = g_last_win_app;
+        }
     }
     CloseClipboard();
     return ok;
@@ -126,9 +130,12 @@ void CALLBACK win_event(HWINEVENTHOOK, DWORD, HWND hwnd, LONG id_object, LONG id
     const std::string app = window_app(hwnd);
     const std::string utf8_title = to_utf8(std::wstring(title, size_t(n > 0 ? n : 0)));
     if (app.empty() && utf8_title.empty()) return;
-    if (app == g_last_win_app && utf8_title == g_last_win_title) return;
-    g_last_win_app = app;
-    g_last_win_title = utf8_title;
+    {
+        std::lock_guard lk(g_last_win_mu);
+        if (app == g_last_win_app && utf8_title == g_last_win_title) return;
+        g_last_win_app = app;
+        g_last_win_title = utf8_title;
+    }
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
     g_window_cb(WindowInfo{app, utf8_title, int64_t(pid)});
@@ -139,12 +146,19 @@ public:
     ~WindowMonitor() override { stop(); }
     bool available() const override { return true; }
     bool start(std::function<void(const WindowInfo&)> cb) override {
+        stop();
         g_window_cb = std::move(cb);
-        g_last_win_app.clear();
-        g_last_win_title.clear();
+        {
+            std::lock_guard lk(g_last_win_mu);
+            g_last_win_app.clear();
+            g_last_win_title.clear();
+        }
         return start_thread(L"XephyGuardWindowMon");
     }
-    void stop() override { stop_thread(); }
+    void stop() override {
+        stop_thread();
+        g_window_cb = nullptr;
+    }
 
 private:
     void on_thread_start() override {
@@ -374,7 +388,7 @@ std::unique_ptr<IInputTimingMonitor> make_input_monitor() { return std::make_uni
 std::unique_ptr<IStudentUi> make_student_ui() { return std::make_unique<TrayUi>(); }
 bool probe_clipboard(PasteInfo& out) {
     out.is_copy = false;
-    Sleep(20);  // let the target application finish its own clipboard read first
+    // Caller (PasteProbeWorker) already waits 50 ms for the target app; measure_clipboard retries OpenClipboard.
     return measure_clipboard(out, nullptr);
 }
 

@@ -3,10 +3,13 @@
 // student notices, and forwards everything to the service over authenticated local IPC.
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -195,6 +198,84 @@ int helper_main() {
               {"dst", is_copy ? "" : dst}});
     };
 
+    // Single joinable worker for delayed clipboard paste probes (BUG-16): avoids detached threads and UAF on exit.
+    struct PasteProbeWorker {
+        std::function<void()> fn;
+        std::mutex mu;
+        std::condition_variable cv;
+        bool stop = false;
+        bool pending = false;
+        std::chrono::steady_clock::time_point ready_at{};
+        std::thread th;
+
+        explicit PasteProbeWorker(std::function<void()> run) : fn(std::move(run)) {
+            th = std::thread([this] { loop(); });
+        }
+        ~PasteProbeWorker() {
+            {
+                std::lock_guard lk(mu);
+                stop = true;
+            }
+            cv.notify_one();
+            if (th.joinable()) th.join();
+        }
+        void schedule(std::chrono::milliseconds delay) {
+            {
+                std::lock_guard lk(mu);
+                if (stop) return;
+                pending = true;
+                ready_at = std::chrono::steady_clock::now() + delay;
+            }
+            cv.notify_one();
+        }
+
+    private:
+        void loop() {
+            while (true) {
+                {
+                    std::unique_lock lk(mu);
+                    cv.wait(lk, [&] { return stop || pending; });
+                    if (stop) return;
+                    while (!stop && pending && std::chrono::steady_clock::now() < ready_at) {
+                        const auto target = ready_at;
+                        cv.wait_until(lk, target, [&] { return stop; });
+                    }
+                    if (stop) return;
+                    pending = false;
+                }
+                fn();
+            }
+        }
+    };
+
+    HelperPlatform* pplat = plat.get();
+    PasteProbeWorker paste_worker([&st, pplat, &report_paste]() {
+        PasteInfo pi;
+        bool probed = false;
+        if (pplat->probe_clipboard) {
+            probed = pplat->probe_clipboard(pi);
+        }
+        if (probed && (pi.chars > 0 || pi.lines > 0)) {
+            report_paste(pi, false);
+        } else {
+            // Fallback: clipboard was temporarily held by target app or probe timed out.
+            // Use last known copy attributes only if non-empty.
+            PasteInfo fallback_pi;
+            {
+                std::lock_guard lk(st.mu);
+                fallback_pi.source_app = st.last_copy.source;
+                fallback_pi.chars = st.last_copy.chars;
+                fallback_pi.lines = st.last_copy.lines;
+                fallback_pi.looks_like_code = st.last_copy.looks_like_code;
+                fallback_pi.code_score = st.last_copy.code_score;
+                fallback_pi.target_app = pi.target_app;
+            }
+            if (fallback_pi.chars > 0 || fallback_pi.lines > 0) {
+                report_paste(fallback_pi, false);
+            }
+        }
+    });
+
     std::atomic<int64_t> last_paste_trigger_ms{0};
     auto handle_paste_chord = [&](bool from_local_input) {
         const int64_t now = now_ms();
@@ -208,36 +289,8 @@ int helper_main() {
             send({{"t", "paste_chord"}});
         }
 
-        // Run clipboard probe in a detached thread with a short delay so the target app
-        // (e.g. VS Code) receives the paste message and finishes its clipboard read first.
-        HelperPlatform* pplat = plat.get();
-        std::thread([&st, pplat, report_paste]() {
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
-            PasteInfo pi;
-            bool probed = false;
-            if (pplat->probe_clipboard) {
-                probed = pplat->probe_clipboard(pi);
-            }
-            if (probed && (pi.chars > 0 || pi.lines > 0)) {
-                report_paste(pi, false);
-            } else {
-                // Fallback: clipboard was temporarily held by target app or probe timed out.
-                // Use last known copy attributes only if non-empty.
-                PasteInfo fallback_pi;
-                {
-                    std::lock_guard lk(st.mu);
-                    fallback_pi.source_app = st.last_copy.source;
-                    fallback_pi.chars = st.last_copy.chars;
-                    fallback_pi.lines = st.last_copy.lines;
-                    fallback_pi.looks_like_code = st.last_copy.looks_like_code;
-                    fallback_pi.code_score = st.last_copy.code_score;
-                    fallback_pi.target_app = pi.target_app;
-                }
-                if (fallback_pi.chars > 0 || fallback_pi.lines > 0) {
-                    report_paste(fallback_pi, false);
-                }
-            }
-        }).detach();
+        // Wait 50 ms on the single paste worker so the target app (e.g. VS Code) finishes its clipboard read first.
+        paste_worker.schedule(std::chrono::milliseconds(50));
     };
 
     auto apply_config = [&] {

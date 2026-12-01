@@ -80,7 +80,7 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
   atomic flag / push to a tiny lock-free/short-lock queue drained by the helper main loop. Ensure `WindowMonitor` and
   `ClipboardMonitor` also enqueue into the non-blocking IPC writer queue (from step 12) so `THREAD_MODE_BACKGROUND_BEGIN`
   screen encoding cannot stall them.
-- [ ] 14. **BUG-16** `agent/platform/windows/helper_win.cpp` + `agent/apps/helper_main.cpp`: guard `g_last_win_app` /
+- [x] 14. **BUG-16** `agent/platform/windows/helper_win.cpp` + `agent/apps/helper_main.cpp`: guard `g_last_win_app` /
   `g_last_win_title` with a mutex; replace detached paste-probe threads with one joinable worker thread (and avoid
   double-sleeping 50 ms + 20 ms).
 - [ ] 15. **BUG-17** `agent/platform/windows/file_watcher_win.cpp` + `agent/core/src/agent.cpp`: after `CancelIoEx`,
