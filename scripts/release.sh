@@ -4,10 +4,18 @@
 # key so agents/admins can verify them (--sign-key /var/lib/xephyguard/ca/ca.key).
 #
 #   scripts/release.sh 0.1.0 [--sign-key PATH] [--publish-to /var/lib/xephyguard/storage/public/downloads]
+#                            [--win-sign-pfx PATH] [--timestamp-url URL]
+#   (Pass XG_PFX_PASSWORD in the environment when using --win-sign-pfx with osslsigncode.)
 set -euo pipefail
-VER=${1:?usage: release.sh VERSION [--sign-key PATH] [--publish-to DIR]}; shift
-SIGN="" PUB=""
-while [ $# -gt 0 ]; do case "$1" in --sign-key) SIGN=$2; shift 2;; --publish-to) PUB=$2; shift 2;; *) echo "unknown $1"; exit 2;; esac; done
+VER=${1:?usage: release.sh VERSION [--sign-key PATH] [--publish-to DIR] [--win-sign-pfx PATH] [--timestamp-url URL]}; shift
+SIGN="" PUB="" WIN_SIGN_PFX="" TS_URL="${XG_TIMESTAMP_SERVER:-http://timestamp.digicert.com}"
+while [ $# -gt 0 ]; do case "$1" in
+  --sign-key) SIGN=$2; shift 2;;
+  --publish-to) PUB=$2; shift 2;;
+  --win-sign-pfx) WIN_SIGN_PFX=$2; shift 2;;
+  --timestamp-url) TS_URL=$2; shift 2;;
+  *) echo "unknown $1"; exit 2;;
+esac; done
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT="$ROOT/dist/$VER"
 rm -rf "$OUT" && mkdir -p "$OUT"
@@ -27,6 +35,18 @@ if [ -f "$WIN_BUILD/xephyguard-agent.exe" ] && command -v makensis >/dev/null; t
   python3 "$ROOT/scripts/compile_signatures.py" --out "$ROOT/installers/windows/signatures.json"
   (cd "$ROOT/installers/windows" && makensis -V2 -DVERSION="$VER" -DBUILD_DIR="$WIN_BUILD" xephyguard.nsi)
   mv "$ROOT/installers/windows/XephyGuard-Setup-$VER.exe" "$OUT/"
+  if [ -n "$WIN_SIGN_PFX" ]; then
+    command -v osslsigncode >/dev/null || { echo "ERROR: --win-sign-pfx requires osslsigncode"; exit 2; }
+    [ -n "${XG_PFX_PASSWORD:-}" ] || { echo "ERROR: set XG_PFX_PASSWORD in environment for --win-sign-pfx"; exit 2; }
+    osslsigncode sign -pkcs12 "$WIN_SIGN_PFX" -readpass /dev/stdin -h sha256 \
+      -ts "$TS_URL" -n "XephyGuard Agent $VER" \
+      -in "$OUT/XephyGuard-Setup-$VER.exe" -out "$OUT/XephyGuard-Setup-$VER.signed.exe" <<<"$XG_PFX_PASSWORD"
+    mv "$OUT/XephyGuard-Setup-$VER.signed.exe" "$OUT/XephyGuard-Setup-$VER.exe"
+  else
+    echo "    [WARN] XephyGuard-Setup-$VER.exe was built on Linux and is UNSIGNED."
+    echo "           Sign it on Windows with scripts/sign_binaries.ps1 -Version $VER (or pass --win-sign-pfx with osslsigncode)"
+    echo "           before distributing to student PCs to avoid SmartScreen blocks (BUG-06)."
+  fi
   cp "$OUT/XephyGuard-Setup-$VER.exe" "$OUT/XephyGuard-Setup-latest.exe"
 else
   echo "    (skipped: build the agent with MSVC into agent/build-windows and install nsis)"

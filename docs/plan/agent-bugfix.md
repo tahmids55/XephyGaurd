@@ -189,10 +189,14 @@ Verdicts come from code review (2026-12-01). Nothing in the audit was run on rea
     with `REQUIRE_SIMD OFF`.)*
 
 ### Wave 4: UX, ops, hardening, and low-severity fixes
-- [ ] 34. **BUG-06 + BUG-44** [ASK] `scripts/sign_binaries.ps1` + `scripts/release.sh` + `new_setup_scripts/windows/deploy-agents.ps1` + docs:
+- [x] 34. **BUG-06 + BUG-44** [ASK] `scripts/sign_binaries.ps1` + `scripts/release.sh` + `new_setup_scripts/windows/deploy-agents.ps1` + docs:
   - Add `-TimestampServer` in `sign_binaries.ps1`; document signing `XephyGuard-Setup-*.exe` (avoid shipping unsigned
     Linux-built NSIS exe), static CRT (`x64-windows-static`) vs `vc_redist`, and GPO/Intune/WinRM deployment without MOTW.
   - Quote `/ENROLLKEY`, `/CCC`, `/CAFP` arguments properly in `deploy-agents.ps1`.
+  - *(Decision: Option A for both — RFC 3161 `-TimestampServer` + `-Thumbprint`/`-PfxPath` + status check in
+    `sign_binaries.ps1`, optional `osslsigncode` `--win-sign-pfx` + loud unsigned warning in `release.sh`; standardize on
+    static CRT `x64-windows-static` without bundling `vc_redist`, document SmartScreen/MOTW & CRT checks, and quote
+    NSIS `/NAME="value"` args + reject bad chars in `deploy-agents.ps1`.)*
 - [ ] 35. **BUG-25 + BUG-36** [ASK for 36] `agent/platform/windows/helper_win.cpp`: change `TrayUi` from `HWND_MESSAGE`
   to a hidden top-level window so it receives broadcast `TaskbarCreated`, re-add the icon on shell restart, and retry
   `NIM_ADD` when started before `explorer.exe`; show routine rule warnings as balloons/toasts and allow at most one
