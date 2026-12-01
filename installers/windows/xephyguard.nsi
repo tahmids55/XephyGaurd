@@ -581,24 +581,32 @@ Section "Agent" SecAgent
     DetailPrint "WARNING: netsh firewall rule creation failed (exit $0)."
   ${EndIf}
 
-  ; managed browser policies
+  ; managed browser policies (synced with installers/browser-policies/*.json, BUG-42)
   WriteRegDWORD HKLM "Software\Policies\Microsoft\Edge" "HubsSidebarEnabled" 0
   WriteRegDWORD HKLM "Software\Policies\Microsoft\Edge" "CopilotPageContext" 0
   WriteRegDWORD HKLM "Software\Policies\Microsoft\Edge" "CopilotCDPPageContext" 0
   WriteRegDWORD HKLM "Software\Policies\Microsoft\Edge" "EdgeEntraCopilotPageContext" 0
   WriteRegDWORD HKLM "Software\Policies\Microsoft\Edge" "ComposeInlineEnabled" 0
   WriteRegDWORD HKLM "Software\Policies\Microsoft\Edge" "Microsoft365CopilotChatIconEnabled" 0
+  WriteRegDWORD HKLM "Software\Policies\Microsoft\Edge" "EdgeHistoryAISearchEnabled" 0
+  WriteRegDWORD HKLM "Software\Policies\Microsoft\Edge" "GenAILocalFoundationalModelSettings" 1
   WriteRegDWORD HKLM "Software\Policies\Microsoft\Edge" "QuicAllowed" 0
   WriteRegStr   HKLM "Software\Policies\Microsoft\Edge" "DnsOverHttpsMode" "off"
   WriteRegDWORD HKLM "Software\Policies\Google\Chrome" "GenAiDefaultSettings" 2
   WriteRegDWORD HKLM "Software\Policies\Google\Chrome" "GeminiSettings" 1
   WriteRegDWORD HKLM "Software\Policies\Google\Chrome" "HelpMeWriteSettings" 2
+  WriteRegDWORD HKLM "Software\Policies\Google\Chrome" "TabOrganizerSettings" 2
+  WriteRegDWORD HKLM "Software\Policies\Google\Chrome" "TabCompareSettings" 2
+  WriteRegDWORD HKLM "Software\Policies\Google\Chrome" "HistorySearchSettings" 2
   WriteRegDWORD HKLM "Software\Policies\Google\Chrome" "DevToolsGenAiSettings" 2
+  WriteRegDWORD HKLM "Software\Policies\Google\Chrome" "CreateThemesSettings" 2
   WriteRegDWORD HKLM "Software\Policies\Google\Chrome" "GenAILocalFoundationalModelSettings" 1
   WriteRegDWORD HKLM "Software\Policies\Google\Chrome" "QuicAllowed" 0
   WriteRegStr   HKLM "Software\Policies\Google\Chrome" "DnsOverHttpsMode" "off"
   WriteRegDWORD HKLM "Software\Policies\Mozilla\Firefox\DNSOverHTTPS" "Enabled" 0
   WriteRegDWORD HKLM "Software\Policies\Mozilla\Firefox\DNSOverHTTPS" "Locked" 1
+  WriteRegDWORD HKLM "Software\Policies\Mozilla\Firefox\GenerativeAI" "Enabled" 0
+  WriteRegDWORD HKLM "Software\Policies\Mozilla\Firefox\GenerativeAI" "Locked" 1
   WriteRegDWORD HKLM "Software\Policies\Mozilla\Firefox\Certificates" "ImportEnterpriseRoots" 1
   WriteRegDWORD HKLM "Software\Policies\Microsoft\Windows\WindowsCopilot" "TurnOffWindowsCopilot" 1
 
@@ -738,13 +746,22 @@ Section "Uninstall"
   DeleteRegValue HKLM "Software\Policies\Microsoft\Edge" "EdgeEntraCopilotPageContext"
   DeleteRegValue HKLM "Software\Policies\Microsoft\Edge" "ComposeInlineEnabled"
   DeleteRegValue HKLM "Software\Policies\Microsoft\Edge" "Microsoft365CopilotChatIconEnabled"
+  DeleteRegValue HKLM "Software\Policies\Microsoft\Edge" "EdgeHistoryAISearchEnabled"
+  DeleteRegValue HKLM "Software\Policies\Microsoft\Edge" "GenAILocalFoundationalModelSettings"
   DeleteRegValue HKLM "Software\Policies\Google\Chrome" "GenAiDefaultSettings"
   DeleteRegValue HKLM "Software\Policies\Google\Chrome" "GeminiSettings"
   DeleteRegValue HKLM "Software\Policies\Google\Chrome" "HelpMeWriteSettings"
+  DeleteRegValue HKLM "Software\Policies\Google\Chrome" "TabOrganizerSettings"
+  DeleteRegValue HKLM "Software\Policies\Google\Chrome" "TabCompareSettings"
+  DeleteRegValue HKLM "Software\Policies\Google\Chrome" "HistorySearchSettings"
   DeleteRegValue HKLM "Software\Policies\Google\Chrome" "DevToolsGenAiSettings"
+  DeleteRegValue HKLM "Software\Policies\Google\Chrome" "CreateThemesSettings"
   DeleteRegValue HKLM "Software\Policies\Google\Chrome" "GenAILocalFoundationalModelSettings"
   DeleteRegValue HKLM "Software\Policies\Mozilla\Firefox\DNSOverHTTPS" "Enabled"
   DeleteRegValue HKLM "Software\Policies\Mozilla\Firefox\DNSOverHTTPS" "Locked"
+  DeleteRegValue HKLM "Software\Policies\Mozilla\Firefox\GenerativeAI" "Enabled"
+  DeleteRegValue HKLM "Software\Policies\Mozilla\Firefox\GenerativeAI" "Locked"
+  DeleteRegKey /ifempty HKLM "Software\Policies\Mozilla\Firefox\GenerativeAI"
   DeleteRegValue HKLM "Software\Policies\Mozilla\Firefox\Certificates" "ImportEnterpriseRoots"
   DeleteRegValue HKLM "Software\Policies\Mozilla\Firefox\Proxy" "Mode"
   DeleteRegValue HKLM "Software\Policies\Mozilla\Firefox\Proxy" "AutoConfigURL"
