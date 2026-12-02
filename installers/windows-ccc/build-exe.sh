@@ -99,10 +99,15 @@ chmod 0755 "$P/runner/xephyguard-runner.exe"
 
 echo "== runner toolchains: MinGW-w64 ($MINGW_FILE), Python ($PYTHON_FILE), Temurin JDK ($JDK_FILE)"
 fetch MINGW
+# No default-manifest.o: gcc adds it through the spec function %:if-exists(), which does not quote the path, so every
+# link fails when the program folder has a space (C:\Program Files\...). Without the file the spec adds nothing.
 unzip -q "$CACHE/$MINGW_FILE" -d "$WORK/mingw" \
     -x 'mingw64/share/doc/*' 'mingw64/share/man/*' 'mingw64/share/info/*' 'mingw64/share/locale/*' \
-       'mingw64/bin/gdb*.exe' 'mingw64/bin/*gfortran*.exe' 'mingw64/libexec/gcc/*/*/f951.exe'
+       'mingw64/bin/gdb*.exe' 'mingw64/bin/*gfortran*.exe' 'mingw64/libexec/gcc/*/*/f951.exe' \
+       'mingw64/x86_64-w64-mingw32/lib/default-manifest.o'
 mv "$WORK/mingw/mingw64" "$P/runner/mingw"
+[ ! -e "$P/runner/mingw/x86_64-w64-mingw32/lib/default-manifest.o" ] ||
+    { echo "default-manifest.o must not be staged (gcc cannot link from a path with spaces)" >&2; exit 1; }
 
 # Clean runner-only Python embeddable (default ._pth: stdlib zip only, no mitmproxy / sklearn / CCC code).
 unzip -q "$CACHE/$PYTHON_FILE" -d "$P/runner/python"

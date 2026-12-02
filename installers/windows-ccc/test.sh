@@ -109,6 +109,10 @@ grep -qF 'install -m 0644 "$HERE/../windows/app.ico" "$P/app.ico"' "$HERE/build-
 [ "$(grep -c '^  !insertmacro ForEachService "stop"' "$HERE/xephyguard-server.nsi")" = 1 ] &&
     [ "$(grep -c '^  !insertmacro StopServicesAndWait' "$HERE/xephyguard-server.nsi")" = 2 ] ||
     { echo "FAIL: stop the services with StopServicesAndWait (install and uninstall), not a bare sc.exe stop"; fail=1; }
+# gcc links from C:\Program Files\... only without default-manifest.o (its %:if-exists() path is not quoted).
+grep -qF "'mingw64/x86_64-w64-mingw32/lib/default-manifest.o'" "$HERE/build-exe.sh" &&
+    grep -qF '[ ! -e "$P/runner/mingw/x86_64-w64-mingw32/lib/default-manifest.o" ]' "$HERE/build-exe.sh" ||
+    { echo "FAIL: build-exe.sh must leave default-manifest.o out of the runner MinGW"; fail=1; }
 # The Go pin for the screen gateway and code runner matches both go.mod files and the Docker builder image.
 gomod=$(sed -n 's/^go //p' "$HERE/../../xephyguard-screen/gateway/go.mod")
 runner_go=$(sed -n 's/^go //p' "$HERE/../../runner/go.mod")
