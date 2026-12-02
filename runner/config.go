@@ -38,7 +38,8 @@ const (
 	MaxRunArgs          = 32
 	MaxArgBytes         = 4096
 
-	CPUPollInterval = 50 * time.Millisecond
+	CPUPollInterval     = 50 * time.Millisecond
+	versionProbeTimeout = 15 * time.Second
 )
 
 // Config holds the runner service configuration.
@@ -106,7 +107,9 @@ func detectVersion(exe string, args ...string) string {
 	if exe == "" {
 		return ""
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	// Once at startup. 15 s, not 3: the first java.exe / jvm.dll launch after install waits for Defender's scan,
+	// and the 3 s probe was killed silently, so the installed runner reported Java as 0.0.0 (R.6).
+	ctx, cancel := context.WithTimeout(context.Background(), versionProbeTimeout)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, exe, args...).CombinedOutput()
 	if err != nil && len(out) == 0 {
