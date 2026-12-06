@@ -51,7 +51,7 @@ struct Policy {
     std::string notice_text;                  // indicator / banner text
     bool suppress_ai_overview = false;        // suppress Google Search AI overview locally via browser policies
     std::string google_search_url;            // optional parameterized udm=14 URL template from server policy
-    std::string proxy_mode;                   // gateway | proxy_only
+    std::string proxy_mode;                   // proxy_only (the only mode, DECISIONS #42); anything else: no PAC, no lock
     std::string proxy_pac_url;                // https://<ccc>/proxy.pac when proxy_mode == proxy_only
     NetworkLock network_lock = NetworkLock::off;  // per session; applied only in proxy_only and not Always-on
 

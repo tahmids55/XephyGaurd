@@ -147,7 +147,8 @@ public:
     /// Blocks (non-empty) or unblocks (empty) Chromium-family browser extensions by Web Store id through managed
     /// browser policy (ExtensionInstallBlocklist), keeping entries an administrator added (plan alternative F80).
     virtual void set_browser_extension_blocklist(const std::vector<std::string>& /*chromium_ids*/) {}
-    /// Pins system DNS to the lab resolver when gateway mode is active on Linux; empty clears the override.
+    /// Pins system DNS to the lab resolver on Linux; empty clears the override. The core only clears it since
+    /// gateway mode was removed (DECISIONS #42).
     virtual void set_lab_dns(const std::string& /*dns_ip*/) {}
     /// Screen capabilities to report before any helper has sent its own `screen_caps`.
     virtual json fallback_screen_caps(const std::vector<UserSession>& /*sessions*/, bool /*screen_enabled*/) {
