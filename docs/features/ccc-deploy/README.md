@@ -15,4 +15,4 @@ ccc-deploy/ — Docker Compose stack, install.sh, xephyguard-ccc CLI, discovery
 |---|---|---|
 | [F4](../server/F004-ccc-doctor-self-check.md) | CCC doctor (self-check) | server |
 | [F20](../server/F020-agent-authentication-mtls-token.md) | Agent authentication (mTLS + token) | server |
-| [F64](../proxy/F064-gateway-or-proxy-only-network-mode.md) | Gateway or proxy-only network mode | proxy |
+| [F64](../proxy/F064-gateway-or-proxy-only-network-mode.md) | Proxy-only network mode | proxy |

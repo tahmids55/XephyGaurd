@@ -55,7 +55,7 @@ server/ — Laravel CCC: agent API, dashboard, scheduler, reports
 | [F59](F059-edit-blocklist-entries.md) | Edit blocklist entries | 11. Signatures and blocklists | working |
 | [F60](F060-edit-detection-rules.md) | Edit detection rules | 11. Signatures and blocklists | unclear |
 | [F61](F061-publish-and-roll-back-signature-bundles.md) | Publish and roll back signature bundles | 11. Signatures and blocklists | working |
-| [F71](F071-proxy-auto-config-pac.md) | Proxy auto-config (PAC) | 12. Network enforcement (gateway, DNS, proxy) | working |
+| [F71](F071-proxy-auto-config-pac.md) | Proxy auto-config (PAC) | 12. Network enforcement (DNS, proxy) | working |
 | [F98](F098-student-notice.md) | Student notice | 16. Public pages | partly working |
 | [F99](F099-downloads-and-install-commands.md) | Downloads and install commands ⚠SEC | 16. Public pages | working |
 | [F100](F100-linux-install-script.md) | Linux install script | 16. Public pages | working |
@@ -81,5 +81,5 @@ server/ — Laravel CCC: agent API, dashboard, scheduler, reports
 | [F36](../agent/F036-isolate-a-pc-from-the-internet.md) | Isolate a PC from the Internet | agent |
 | [F43](../screen/F043-live-screen-view-of-a-pc.md) | Live screen view of a PC ⚠PRIV ⚠SEC | screen |
 | [F48](../analysis/F048-session-scoring-v1-rules-v2-isolation-forest.md) | Session scoring (v1 rules + v2 Isolation Forest) | analysis |
-| [F64](../proxy/F064-gateway-or-proxy-only-network-mode.md) | Gateway or proxy-only network mode | proxy |
+| [F64](../proxy/F064-gateway-or-proxy-only-network-mode.md) | Proxy-only network mode | proxy |
 | [F70](../proxy/F070-observe-allowed-ai-ide-traffic.md) | Observe allowed AI/IDE traffic ⚠PRIV | proxy |

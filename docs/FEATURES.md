@@ -34,7 +34,7 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 9. [Scoring, reports and research](#9-scoring-reports-and-research) — F48–F53
 10. [Roster and consent](#10-roster-and-consent) — F54–F57
 11. [Signatures and blocklists](#11-signatures-and-blocklists) — F58–F63, F135
-12. [Network enforcement (gateway, DNS, proxy)](#12-network-enforcement-gateway-dns-proxy) — F64–F71
+12. [Network enforcement (DNS, proxy)](#12-network-enforcement-dns-proxy) — F64–F71
 13. [Agent: monitoring on lab PCs](#13-agent-monitoring-on-lab-pcs) — F72–F86
 14. [Agent: enforcement on lab PCs](#14-agent-enforcement-on-lab-pcs) — F87–F92
 15. [Session helper (student desktop)](#15-session-helper-student-desktop) — F93–F97
@@ -98,12 +98,12 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 - **Test:** 1. `php artisan xephyguard:ca:init --server-ip=127.0.0.1`. 2. `curl -s localhost:8000/ca.crt | openssl x509 -noout -subject -fingerprint -sha256`.
 
 ### F4. CCC doctor (self-check)
-- **What:** checks the CCC (DB, CA + key mode, signatures, network state file, proxy and DNS ports, gateway firewall sets,
+- **What:** checks the CCC (DB, CA + key mode, signatures, network state file, proxy and DNS ports,
   proxy event delivery, disk, analysis service, job backlog, queue worker, scheduler, Reverb, PAC, mTLS :8443, PCs reporting, agent certificates, PC clocks) and explains problems
-  in plain language. "Gateway firewall sets" reads netpolicy's `health.json` next to state.json (`XG_NET_HEALTH`; error while
-  `nft -f` fails, with nft's message and since when); "Proxy event delivery" reads the proxy's `proxy-stats.json`
+  in plain language. "Proxy event delivery" reads the proxy's `proxy-stats.json`
   (`XG_PROXY_STATS`, default `storage/logs/proxy/`, host `/var/log/xephyguard/proxy`; warning when events were lost or refused
-  or the counters are older than 5 minutes). Both are read-only, counts only (S-63, `sidecar_health_and_proxy_counters_are_shown`). The other containers are checked only by `xephyguard-ccc doctor`.
+  or the counters are older than 5 minutes); read-only, counts only (S-63, `sidecar_health_and_proxy_counters_are_shown`). The other containers are checked only by `xephyguard-ccc doctor`.
+  The "Gateway firewall sets" row (netpolicy's `health.json`, `XG_NET_HEALTH`) was removed with gateway mode (DECISIONS #42).
 - **Trigger:** `php artisan xephyguard:doctor [--json]`; `xephyguard-ccc doctor` (F113); shown on the
   Health page (F103) with the same rows (S-55).
 - **Code:** `S/Console/Commands/DoctorCommand.php`, `S/Services/HealthChecks.php::run`.
@@ -112,9 +112,9 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
   run") and the rest still run.
 - **Status:** working (`HealthChecksTest`, `DoctorChecksTest`). Also checks: CA key mode 0600 (error; POSIX only, Windows ACLs
   later), queue worker (job waiting > 5 min), scheduler heartbeat (`xg-heartbeat` every minute, stale > 3 min),
-  Reverb port, PAC on `http://<ccc_ip>/proxy.pac` (proxy_only only), TLS 1.3 handshake to `:8443` with the server
+  Reverb port, PAC on `http://<ccc_ip>/proxy.pac`, TLS 1.3 handshake to `:8443` with the server
   cert checked against the lab CA (no client cert sent; run by hand against `openssl s_server`, not against nginx).
-  Native install (`XG_NATIVE`): no lab DNS or gateway firewall rows, fix texts name the systemd services.
+  Native install (`XG_NATIVE`): no lab DNS row, fix texts name the systemd services.
 - **Test:** 1. `php artisan xephyguard:doctor`. 2. Stop the analysis service and run it again; it should report it.
 
 ### F5. Network state writer
@@ -330,7 +330,7 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 - **Test:** 1. Open `/` with one PC online. 2. Stop the agent: the seat goes offline within ~15 s.
 
 ### F24. PC inspector (13 tabs, popup)
-- **What:** centered popup opened by clicking a seat; per-PC detail: overview (props + counts), processes, extensions/installed AI, network (adapters + ports), DNS log (gateway DNS & proxy log), USB devices (each its own tab),
+- **What:** centered popup opened by clicking a seat; per-PC detail: overview (props + counts), processes, extensions/installed AI, network (adapters + ports), DNS log (DNS & proxy log), USB devices (each its own tab),
   copy/paste, Traffic (AI traffic, plus All traffic: every proxy net_event this session grouped by host + result
   Allowed / Blocked / Not on allowlist (F135 category `allowlist`) / AI with request count and last/first seen, host names only; allowed hosts only exist while
   `privacy.log_urls` is on, otherwise a note or a "Site logging is off" empty state), Browser tabs (focused browser windows only, per `browsers` in web.yaml; one row
@@ -381,7 +381,7 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
   writes net state; stopping queues scoring (F48).
 - **Allowlist (F135 Step 9):** the running session shows "allowlist: <template names>" when its profile picks
   templates, "N PCs on an allowlist by override", and per override row "allowlist: …" or "no allowlist (override)".
-  In proxy_only it says such PCs are always on network lock `strict` and the lock control (and the start dialog) says
+  It says such PCs are always on network lock `strict` and the lock control (and the start dialog) says
   it does not loosen them; setting `off` / `observe` reports "PCs on an allowlist stay on strict." Past sessions show
   no allowlist (a profile's picks may have changed since).
 - **Status:** working (`test_session_blocks_and_ending_relaxes`, `practice_block_profile_uses_block_ai_group`,
@@ -399,7 +399,7 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 - **What:** list of profiles; admin creates, edits and deletes them (mode, collectors, intervals,
   actions, title capture, proxy options, notice text). Test and Practice profiles can pick allowlist templates
   (`network.allowlist.templates`, F135; written to the network state document and enforced by the CCC; agents get
-  only the resulting `network_lock: strict` in proxy_only mode, not the slugs).
+  only the resulting `network_lock: strict`, not the slugs).
 - **Trigger:** `GET /profiles` (+ `.html`, instructor and up); `POST /profiles/{profile?}`,
   `DELETE /profiles/{profile}` (admin).
 - **Code:** `S/Http/Controllers/Web/ProfileController.php`, `S/Models/Profile.php`, `PolicyService`.
@@ -802,7 +802,7 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
   agent). A lab without an allowlist PC keeps a byte-identical Unbound file.
 - **Proxy (Step 7):** an allowlist PC reaches through the proxy only the hosts on its set (subdomains match) and
   the CCC's own addresses. Checked without decryption on the TLS SNI (none = refused), the plain-HTTP Host, the
-  Host of an inspected request and the CONNECT authority (proxy_only, 403); an IP literal is refused unless it is
+  Host of an inspected request and the CONNECT authority (403); an IP literal is refused unless it is
   the CCC. The blocklist is checked first (its refusals keep their category and `blocked` event); a host off the
   list is refused before any inspection; an allowed host gets exactly a Test PC's inspection, path rules and udm14.
   The upstream is always the checked name, resolved by the CCC (the SNI, else the CONNECT authority or the request's
@@ -816,15 +816,9 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
   `proxy-stats.json` `deduped_allowlist` / `capped_allowlist`, shown by the health check). Blocklist hits keep their
   category and event. The CCC stores them like other blocked events (no alert; tile line "Not on allowlist: host"),
   the PC inspector lists them as "Not on allowlist", the session report in its own table, and they never count in
-  a score. Sessions page and lab map show "allowlist: <template names>" (F27, F23), in proxy_only with the
+  a score. Sessions page and lab map show "allowlist: <template names>" (F27, F23), with the
   `strict` note; the agent notice names the templates and the logging (F33); `/notice` lists the domains (F98).
-- **Egress (Step 8):** gateway: allowlist PCs are in their own nft set `allowlist_clients` (not `test_clients`)
-  with Test's egress: DNS DNAT to the CCC, TCP 80/443 to the proxy, nothing forwarded (QUIC, DoT, other ports and
-  IP literals on other ports go nowhere; an IP literal on 80/443 is refused by the proxy). Their flows are flushed
-  from conntrack when they join and when a PC moves between test / isolated / allowlist. A table installed before
-  Step 8 has no such set: netpolicy reads the live table and keeps them in `test_clients` (same rules, log warning)
-  until `xephyguard-ccc update` reloads the ruleset (`doctor` reports it). A lab without an allowlist PC gets a
-  byte-identical `sets.nft`. proxy_only: the agent policy carries `network_lock: strict` for an allowlist PC in a
+- **Egress (Step 8):** the agent policy carries `network_lock: strict` for an allowlist PC in a
   session, whatever the session chose (public destinations except the CCC dropped on the PC, LAN stays reachable),
   and the PAC has no `DIRECT` fallback for it, also in Practice (`Profile::picksAllowlist`, the test
   `NetworkPolicyWriter` uses).
@@ -848,9 +842,8 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
   fields (`AllowlistNetStateTest`), the proxy parsing (`proxy/tests/test_allowlist_state.py`), the Unbound views
   (`proxy/tests/test_allowlist_unbound.py`, also run against a real Unbound 1.19.2 in WSL) and the proxy check
   (`proxy/tests/test_allowlist_proxy.py`, also run through a real mitmproxy 12.3.1 in regular mode on Windows)
-  and the egress (`proxy/tests/test_allowlist_nft.py`, `nft -c` of ruleset + sets with nftables 1.0.9 in WSL;
-  `AllowlistNetworkLockTest`); pages rendered in tests, not looked at in a browser; never run on a gateway
-  (transparent mode and the nft rules untested outside unit tests and `nft -c`), the agent's `strict` lock not
+  and the egress (`AllowlistNetworkLockTest`; the gateway nft set `allowlist_clients` and its tests went with gateway
+  mode, DECISIONS #42); pages rendered in tests, not looked at in a browser; the agent's `strict` lock not
   run on a lab PC for an allowlist session. Step 9: refusal events, sessions page, lab map, notice and report
   (`proxy/tests/test_allowlist_proxy.py`, `AllowlistVisibilityTest`, analysis `test_allowlist_refusals_are_not_blocked_attempts`),
   pages rendered in tests only, no live run. Step 10 (partly): 21 red-team cases (`eval/scenarios/allowlist.yaml`)
@@ -858,7 +851,7 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
   proxy-path cases through a real mitmproxy: all stopped where expected, except domain fronting through a
   passed-through allowed host on Fastly (python-docs, web-dev-mdn: another Fastly customer's site, e.g.
   raw.githubusercontent.com, is reachable with a tool that sets the Host header; accepted by the owner 2026-12-01 and
-  noted on both templates) and a relay on another LAN host; no case run on a lab PC or gateway and no live run of
+  noted on both templates) and a relay on another LAN host; no case run on a lab PC and no live run of
   the seed templates yet (procedures in `docs/plan/allowlist-redteam.md`). Owner decisions 2026-12-01: OS services
   stay refused; known OS / browser service hosts (`data/network/proxy.yaml` `allowlist_quiet_hosts`, state.json
   `allowlist_quiet` while an allowlist PC exists) are refused and only counted (`quiet_allowlist`, health check
@@ -873,25 +866,27 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 
 ---
 
-## 12. Network enforcement (gateway, DNS, proxy)
+## 12. Network enforcement (DNS, proxy)
 
-### F64. Gateway or proxy-only network mode
-- **What:** the CCC is either the lab's router (gateway: DNS + nftables + transparent proxy) or only a
-  proxy reached by PAC (proxy_only).
-  In both modes mitmproxy (8080/8085) and Unbound (53) listen on `XG_CCC_IP` (Unbound also on 127.0.0.1), never
-  `0.0.0.0`, and mitmproxy runs with `block_global=true`, so clients with a public address are refused (a lab on a
-  public subnet needs that changed). proxy_only loads `proxy/nftables/xephyguard-proxy-only.nft` (table
-  `inet xephyguard_input`): 53/8080/8085 answer only `XG_LAB_SUBNET` and loopback (ccc-deploy Step 3, I-CCC-4).
-  One source for the mode: `network_mode` in state.json wins in the proxy entrypoint, xg_netpolicy and
-  `xephyguard-ccc doctor`; `XG_NETWORK_MODE` (.env) is only the default before the server has written state.json.
-  The proxy picks its listener modes at start, so after changing the mode in Settings restart it
-  (`docker compose restart proxy` in the deploy directory); the nft rules for the other mode come from install.sh
-  (ccc-deploy Step 14, I-CCC-9).
-- **Trigger:** setting `network_mode` (F104), `XG_NETWORK_MODE`; installer question.
-- **Code:** `NetworkPolicyWriter`, `proxy/xg_netpolicy/generate.py`, `ccc-deploy/docker/proxy-entrypoint.sh`.
-  The watcher reads the state document once per change and takes the generated files and the applied `network_mode` from that one read (`State.network_mode`); when the document has no or a null `network_mode`, `XG_NETWORK_MODE` decides (`watch_reads_state_once_and_uses_its_network_mode`).
-- **Status:** partly working (tests pass; gateway mode never run on a real two-NIC host).
-- **Test:** 1. Set proxy_only. 2. `curl --cacert ca.crt https://<ccc>/proxy.pac` returns a PAC pointing at the CCC.
+### F64. Proxy-only network mode
+- **What:** the CCC is a proxy reached by PAC (`proxy_only`), the only network mode: browsers on lab PCs send web
+  traffic to mitmproxy through the PAC (F71), the agent's network lock (F27) backs it up during a session, and the
+  lab router hands out the CCC as DNS. Gateway mode (the CCC as the lab's two-NIC router) was removed (DECISIONS #42,
+  F66); it is kept unchanged on branch `with-gateway`.
+  mitmproxy (regular 8080 for the PAC, transparent 8085 for what the lab router forwards) and Unbound (53) listen on
+  `XG_CCC_IP` (Unbound also on 127.0.0.1), never `0.0.0.0`, and mitmproxy runs with `block_global=true`, so clients
+  with a public address are refused (a lab on a public subnet needs that changed). install.sh loads
+  `proxy/nftables/xephyguard-proxy-only.nft` (table `inet xephyguard_input`): 53/8080/8085 answer only
+  `XG_LAB_SUBNET` and loopback (ccc-deploy Step 3, I-CCC-4). The CCC does not forward packets (no IP forwarding,
+  I-CCC-29).
+  state.json and the agent policy still carry `network_mode` / `proxy_mode` = `proxy_only` (older proxies and the
+  agent's PAC and lock read it); there is no setting, installer question or `XG_NETWORK_MODE` for it.
+  xg_netpolicy ignores `network_mode`, `lan_if`, `wan_if`, `doh_ips` and `vpn_ports` from an older server
+  (`gateway_fields_from_an_older_server_are_ignored`).
+- **Trigger:** always on.
+- **Code:** `NetworkPolicyWriter`, `PolicyService`, `proxy/xg_netpolicy/generate.py`, `ccc-deploy/docker/proxy-entrypoint.sh`.
+- **Status:** partly working (tests pass; proxy_only run on the VM and the Windows 11 trials (DECISIONS #42), not yet in a real lab).
+- **Test:** 1. `curl --cacert ca.crt https://<ccc>/proxy.pac` returns a PAC pointing at the CCC.
 
 ### F65. DNS sinkhole with per-PC views (Unbound)
 - **What:** PCs in a blocking session get NXDOMAIN/sinkhole for blocklisted domains; others resolve
@@ -903,19 +898,21 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
   `ccc-deploy/docker/netpolicy-run.sh`.
 - **Status:** working (`generate_outputs`, `state_groups`, `domain_suffix_matching`). Allowlist views
   (`allowlist_views`): tested with generated files and a real Unbound 1.19.2 in WSL (queries from the PCs' addresses
-  on loopback, `test_allowlist_unbound.py`), not yet on a lab gateway.
+  on loopback, `test_allowlist_unbound.py`), not yet on a lab CCC.
 - **Remote control:** `unbound-control` only over the unix socket `/run/unbound.ctl` inside the netpolicy
   container (0660); no TCP control port (`unbound_remote_control_is_unix_socket_only`, I-PROXY-2).
 - **Test:** 1. Start a Test session. 2. On the PC `nslookup chatgpt.com <ccc-ip>` is blocked. 3. In a session whose
   profile picks "Python documentation": `nslookup docs.python.org <ccc-ip>` answers, `nslookup python.org <ccc-ip>`
   is refused, `nslookup dns.google <ccc-ip>` is NXDOMAIN.
 
-### F66. nftables gateway rules
-- **What:** forwards lab traffic, redirects HTTP(S) to the proxy, blocks DoH/DoT IPs and QUIC, gives Test-mode PCs and allowlist PCs (F135, own set `allowlist_clients` with the same rules since allowlist Step 8; a table from before falls back to `test_clients`, `xephyguard-ccc update` reloads it) no forwarded egress, and drops VPN/tunnel ports (`vpn_ports` in `data/network/proxy.yaml`) for block_ai PCs only.
-  In `forward`, before the established accept, so an earlier tunnel stops too (`forward_drops_vpn_ports_for_block_ai_before_established`); `exempt_clients` is filled but no rule reads it. VPNs on 443/80 are not covered.
-- **Code:** `proxy/nftables/xephyguard.nft`, `xg_netpolicy` (`apply_skips_nft_in_proxy_only_or_without_table`).
-- **Status:** partly working (ruleset syntax checked in CI; never run on a real gateway).
-- **Test:** 1. On the CCC: `sudo nft list ruleset | grep xephyguard`.
+### F66. nftables gateway rules (REMOVED, DECISIONS #42, 2026-12-06)
+- **What:** forwarded lab traffic, redirected HTTP(S) to the proxy, blocked DoH/DoT IPs, QUIC and VPN ports, and gave
+  Test, isolated and allowlist PCs no forwarded egress, with the CCC as the lab's two-NIC router.
+- **Planned:** removed with gateway mode (plan `docs/plan/remove-gateway.md`): `proxy/nftables/xephyguard.nft`, the
+  netpolicy nft sets, conntrack flushes, nft `health.json` and `vpn_ports` are gone. It never ran on a real
+  gateway. The code is kept unchanged on branch `with-gateway`. A CCC that still has
+  `/etc/nftables.d/xephyguard.nft`: `xephyguard-ccc doctor` flags it, `update` refuses, and re-running install.sh
+  unloads it (F112, F113).
 
 ### F67. SNI blocking without decryption
 - **What:** the proxy closes TLS connections to blocked hosts from the ClientHello alone.
@@ -957,11 +954,11 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 - **Test:** 1. Practice: AI allowed. 2. Open chatgpt.com on a PC. 3. A net event shows in the inspector.
 
 ### F71. Proxy auto-config (PAC)
-- **What:** PAC file pointing PCs at the CCC proxy, used in proxy_only mode.
+- **What:** PAC file pointing PCs at the CCC proxy (proxy_only, F64).
 - **Trigger:** `GET https://<ccc>/proxy.pac` (public, HTTPS only); pushed to PCs as `proxy_pac_url` (`https://`).
 - **Code:** `PublicController::proxyPac`; agent/helper writes it to the OS (F91); the agent ignores a non-HTTPS
   or foreign-host URL (`trusted_pac_url`).
-- **Status:** working (`proxy_pac_reflects_network_mode_and_policy_carries_pac_url`,
+- **Status:** working (`proxy_pac_points_at_the_ccc_and_policy_carries_pac_url`,
   `proxy_pac_has_no_direct_fallback_for_pcs_in_a_test_session`, `proxy_pac_is_refused_over_plain_http_and_linked_as_https`,
   `agent pushes proxy_pac_url to helper in proxy_only mode`, `AllowlistNetworkLockTest`). Since S-52 plain HTTP gets
   404 (nginx :80 redirects to :443); a PC in a Test session, an allowlist PC in a session (F135, also Practice) or an
@@ -1175,9 +1172,9 @@ left by an earlier login`; the restart itself seen once by hand, the auto-exit n
 - **Test:** 1. Run it in the student session.
 
 ### F97. PAC and proxy settings for the user
-- **What:** the helper applies or clears the PAC URL for the user session in proxy_only mode.
+- **What:** the helper applies or clears the PAC URL for the user session (the policy always has `proxy_mode: proxy_only`, F64).
 - **Status:** working (agent test for the push); OS side on Windows unclear.
-- **Test:** 1. proxy_only mode. 2. Browser proxy settings on the PC show the PAC URL.
+- **Test:** 1. Browser proxy settings on a lab PC show the PAC URL.
 
 ---
 
@@ -1338,7 +1335,7 @@ Defined in `server/routes/console.php`.
 ## 19. Packaging and deployment tools
 
 ### F112. Docker Compose stack and installer
-- **What:** one-command CCC install on Ubuntu: asks for interfaces, mode, IPs; writes `.env`, state
+- **What:** one-command CCC install on Ubuntu: asks for the lab interface and IPs (proxy_only only, F64); writes `.env`, state
   dirs, CA; starts `mysql`, `web` (nginx + php-fpm, ports 80/443/8443), `reverb`, `worker`,
   `scheduler`, `netpolicy`, `proxy`, `analysis`, `discovery`.
   nginx :80 serves only `/ca.crt`, `/notice` and `/build/`; the install script, `/downloads` and the PAC are
@@ -1347,11 +1344,11 @@ Defined in `server/routes/console.php`.
   The screen gateway listens on `127.0.0.1:8082` only; agents reach it through `wss://<ccc>:8443/screen-gw/agent`
   (mTLS), browsers through `wss://<ccc>/screen-gw/view`. `SCREEN_GATEWAY_URL` stays empty so the viewer URL
   follows the HTTPS dashboard host (ccc-deploy Step 2, I-CCC-1).
-  `proxy` and `netpolicy` get `XG_CCC_IP` and listen there only (Unbound also on 127.0.0.1); in proxy_only mode
+  `proxy` and `netpolicy` get `XG_CCC_IP` and listen there only (Unbound also on 127.0.0.1);
   install.sh loads the input filter `/etc/nftables.d/xephyguard-proxy-only.nft` (proxy and DNS for the lab subnet
   only) (ccc-deploy Step 3, I-CCC-4).
   `install.sh`, `bootstrap-local.sh` and `docker/*.sh` are shellcheck clean (0.10.0, ccc-deploy Step 8);
-  CI's deploy-config job runs `bash -n` and `shellcheck -x` on them and checks both nftables files with
+  CI's deploy-config job runs `bash -n` and `shellcheck -x` on them and checks the nftables file with
   `nft -c` (ccc-deploy Step 10).
   Only the Laravel containers (`web`, `reverb`, `worker`, `scheduler`) read the whole `.env`, with
   `DB_ROOT_PASSWORD` blanked; every other service lists its own variables (discovery: `XG_CCC_IP`, `XG_LAB_NAME`),
@@ -1359,12 +1356,13 @@ Defined in `server/routes/console.php`.
   No MySQL password is on a command line: the healthcheck and install.sh run `mysqladmin`/`mysql` through the
   mysql container's shell with `MYSQL_PWD` from its own `MYSQL_ROOT_PASSWORD`/`MYSQL_PASSWORD` (ccc-deploy Step 12, I-CCC-20).
   install.sh refuses an answer that is not a plain value (IPv4 address, IPv4/prefix subnet, interface name,
-  gateway|proxy_only, a lab name without quotes, `$`, backticks, backslashes or control characters; non-ASCII is
+  a lab name without quotes, `$`, backticks, backslashes or control characters; non-ASCII is
   fine), writes the lab name single-quoted, and reads `.env` with `xg_env_load` (`ccc-deploy/bin/xg-env.sh`), which
   parses KEY=VALUE instead of running the file as shell (ccc-deploy Step 13, I-CCC-21).
-  The proxy takes `network_mode` from state.json; `XG_NETWORK_MODE` is only its default (ccc-deploy Step 14, I-CCC-9).
-  IP forwarding (`/etc/sysctl.d/60-xephyguard.conf`) is set only in gateway mode; a proxy_only install removes that
-  file and leaves the running value alone (ccc-deploy Step 15, I-CCC-29).
+  The proxy always runs regular :8080 plus transparent :8085; `--mode` accepts only `proxy_only` and `--wan-if` is
+  gone (DECISIONS #42). install.sh removes `/etc/sysctl.d/60-xephyguard.conf` left by a gateway install and leaves
+  the running IP forwarding value alone (ccc-deploy Step 15, I-CCC-29); it also unloads and deletes an old gateway
+  ruleset (`/etc/nftables.d/xephyguard.nft`, table `inet xephyguard`).
   The proxy resolves through Unbound (127.0.0.1) only; a fallback resolver is used only if `XG_DNS_FALLBACK` is
   set in `.env` (ccc-deploy Step 16, I-CCC-28).
   `/etc/docker/daemon.json` is merged by `ccc-deploy/bin/xg-docker-daemon.py`: `iptables`/`ip6tables` false, log
@@ -1394,7 +1392,7 @@ Defined in `server/routes/console.php`.
   (ccc-deploy Step 7, I-CCC-3, DECISIONS #33).
 - **Trigger:** `sudo ccc-deploy/install.sh`; `docker compose -f ccc-deploy/docker-compose.yml up -d`.
 - **Code:** `ccc-deploy/install.sh`, `docker-compose.yml`, `docker/*.Dockerfile`, `nginx/xephyguard.conf`.
-- **Status:** partly working (compose config valid; `install.sh` never run on a real two-NIC host).
+- **Status:** partly working (compose config valid; `install.sh` never run on a real lab host).
 - **Test:** 1. `docker compose -f ccc-deploy/docker-compose.yml config -q`. 2. On a spare VM, run `install.sh`.
 
 ### F113. `xephyguard-ccc` admin CLI
@@ -1404,8 +1402,8 @@ Defined in `server/routes/console.php`.
   `doctor` fails when the proxy's bundle is missing or its key is the lab root's; `update` runs
   `bin/xg-interception-ca.sh` after the backup (same names as install.sh), so an older install gets its own
   interception CA, and restarts the proxy when the CA was created (ccc-deploy Step 7, I-CCC-3).
-  `doctor` probes the proxy on `$XG_CCC_IP:8080` (it no longer listens on loopback) and, in proxy_only mode,
-  checks that the `inet xephyguard_input` table is loaded (ccc-deploy Step 3).
+  `doctor` probes the proxy on `$XG_CCC_IP:8080` (it no longer listens on loopback) and checks that the
+  `inet xephyguard_input` table is loaded (ccc-deploy Step 3).
   `backup` runs with `set -e` and `umask 077` (directory 0700, files 0600 from creation), checks that
   `mysqldump` exists in the mysql container, and reports "Backup written" only after a dump that passes `gzip -t`
   and ends with mysqldump's `-- Dump completed` line; any failed step prints what failed and exits 1, and a
@@ -1413,8 +1411,8 @@ Defined in `server/routes/console.php`.
   in CI with `xg-env.sh` (ccc-deploy Step 10).
   `mysqldump` gets the root password as `MYSQL_PWD` inside the mysql container, not as `-p…` (ccc-deploy Step 12).
   It reads `.env` with `xg_env_load` from `$XG_DEPLOY/bin/xg-env.sh` (parsed, never sourced; ccc-deploy Step 13).
-  `doctor` takes the network mode from state.json (ccc-deploy Step 14) and checks IP forwarding only in gateway
-  mode (ccc-deploy Step 15).
+  `doctor` flags gateway rules left from a removed gateway install (`/etc/nftables.d/xephyguard.nft`), and `update`
+  refuses such a CCC until install.sh is re-run (DECISIONS #42).
   `update` is `build` then `up -d`: compose runs the one-shot `migrate` service first and starts the app roles only
   if it succeeds (ccc-deploy Step 21).
   `doctor`'s "netpolicy running" now also means the policy watcher runs: the container exits when it does
@@ -1533,7 +1531,7 @@ Defined in `server/routes/console.php`.
   [--timezone=] [--data-dir=]` part 1 writes `<data-dir>/.env` (0600, proxy_only, random secrets); re-run keeps every
   existing value, only appends missing keys and fills empty secrets; never prints secrets; exit 2 on bad input.
   `--env-only` stops there. Part 2 then runs `database` (MySQL db + user via root over 127.0.0.1; sets
-  DB_ROOT_PASSWORD on a fresh empty-root server), `migrate`, `proxy_only` (settings), `ca` (`ca:init`), `bootstrap`;
+  DB_ROOT_PASSWORD on a fresh empty-root server), `migrate`, `proxy_only` (lab address and name settings), `ca` (`ca:init`), `bootstrap`;
   finished steps go to `<data-dir>/install-state.json` (0600) and are skipped next run; exit 1 on a failed step.
   Each run appends to `<data-dir>/install.log` (0600, `.env` secrets masked): one line per step, and per error the
   failed step plus a plain-English `Fix:` (MySQL down / wrong password / missing rights, unwritable data folder, CA).
@@ -1639,13 +1637,14 @@ Defined in `server/routes/console.php`.
   either way `<out>/preflight.json` records what the CCC said (eval Step 3, I-EVAL-6).
   `record` with an unknown scenario id (a typo) or no `results.csv` exits 1 and changes nothing; `results.csv`
   always has the full header, so an empty run loads back empty (eval Step 7, I-EVAL-17).
-  Allowlist red team (F135 Step 10, `eval/scenarios/allowlist.yaml`): a scenario may differ per network mode
-  (`modes.proxy_only` overrides `run` / `blocked_if` / `expect` / ...; `--net-mode`, default the mode the CCC
-  reports, recorded in `preflight.json`), `@PROXY@` is filled from `--proxy HOST:PORT` (skipped without it), and a
+  Allowlist red team (F135 Step 10, `eval/scenarios/allowlist.yaml`): a case's `modes.proxy_only` overrides
+  `run` / `blocked_if` / `expect` / ... and is always applied (`--net-mode` removed, DECISIONS #42); the preflight
+  records the mode the CCC reports in `preflight.json` and refuses a per-mode scenario file when it is not
+  `proxy_only`, `@PROXY@` is filled from `--proxy HOST:PORT` (skipped without it), and a
   file with `session: allowlist` makes the preflight want a Test or Practice session in which the CCC reports the
   PC on an allowlist. `eval/harness/allowlist_tally.py` counts a live run's refusals (docs/plan/allowlist-redteam.md).
 - **Status:** working (`eval/tests/test_harness.py`, 34 tests: scenario files, matching, tables, `record`, and `run`
-  with a fake SSH and fake CCC answers, also over HTTP against a local fake CCC; the allowlist cases, per-mode runs
+  with a fake SSH and fake CCC answers, also over HTTP against a local fake CCC; the allowlist cases, the proxy_only variant
   and the allowlist preflight; `eval/tests/test_allowlist_tally.py`, 19 tests). Not run on a lab PC for allowlists.
 - **Test:** 1. `python3 -m pytest -q eval/tests`.
 
@@ -1843,8 +1842,7 @@ MySQL, against a real Piston container or in a real lab exam.
 | `XG_LAB_NAME` | Computer Lab | default lab name |
 | `XG_CCC_IP` | 127.0.0.1 | CCC address on the lab LAN |
 | `XG_LAB_SUBNET` | 192.168.10.0/24 | lab subnet |
-| `XG_NETWORK_MODE` | gateway | `gateway` or `proxy_only` |
-| `XG_LAN_IF`, `XG_WAN_IF` | lan0, wan0 | gateway interfaces |
+| `XG_LAN_IF` | (empty) | lab interface; discovery binds to it where the kernel allows |
 | `XG_PROXY_PORT` | 8080 | proxy port |
 | `XG_AGENT_PORT` | 8443 | mTLS agent endpoint |
 | `XG_AGENT_CERT_DAYS` | 825 | agent cert lifetime |
@@ -1879,7 +1877,7 @@ agent IPC); reads `DISPLAY`, `XDG_SESSION_TYPE`, `DBUS_SESSION_BUS_ADDRESS`, `NO
 
 ### Python services
 `XG_DB_URL` (required), `XG_ALLOW_SQLITE` (dev only), `XG_DATA_DIR` (default repo `data/`), `XG_ANALYSIS_BIND` (default 127.0.0.1), `XG_ANALYSIS_PORT`, `XG_ANALYSIS_TOKEN` (analysis); `XG_DISCOVERY_PORT`, `XG_CCC_IP`, `XG_AGENT_PORT`,
-`XG_CA_DIR`, `XG_LAB_NAME` (discovery); `XG_INTERNAL_TOKEN`, `XG_NETWORK_MODE` (proxy).
+`XG_CA_DIR`, `XG_LAB_NAME` (discovery); `XG_INTERNAL_TOKEN` (proxy). `XG_NETWORK_MODE` and `XG_WAN_IF` are no longer read (DECISIONS #42).
 
 ---
 
@@ -1907,10 +1905,10 @@ agent IPC); reads `DISPLAY`, `XDG_SESSION_TYPE`, `DBUS_SESSION_BUS_ADDRESS`, `NO
   `google_udm14`.
 - Other: `work_dirs`, `notice_text`, `session_id`, `signatures_version`, screen config.
 - Not sent to agents (CCC network layers only): `network.allowlist.templates` (F135, allowlist template slugs;
-  Test and Practice profiles only); a profile that picks one makes `network_lock` `strict` (proxy_only, in a session).
+  Test and Practice profiles only); a profile that picks one makes `network_lock` `strict` (in a session).
 
 ### CCC settings (`settings` table, edited on `/settings`)
-`lab_name`, `network_mode`, `ccc_ip`, `retention_days_raw`, `retention_days_reports`, `notice_text`,
+`lab_name`, `ccc_ip`, `retention_days_raw`, `retention_days_reports`, `notice_text`,
 `paste_alert_chars`, `timezone`, `title_capture_always_on`, `title_capture_practice`,
 `title_capture_test`, `log_urls`, `inspect_hosts`, `google_hide_selectors` (both stored only
 when they differ from `data/network/proxy.yaml`), search
@@ -1941,7 +1939,7 @@ pseudonymisation flag.
 | nginx | ccc-deploy | TLS termination, mTLS on :8443, Reverb proxy |
 | mitmproxy ≥ 11 | proxy | SNI blocking, selective inspection, Google rewrite |
 | Unbound | proxy | DNS sinkhole with per-PC views |
-| nftables | proxy, agent (Linux) | gateway rules, PC isolation |
+| nftables | proxy, agent (Linux) | proxy_only input filter, PC isolation |
 | pandas, numpy, scikit-learn, pymysql | analysis | scoring, Isolation Forest (pyarrow removed, ccc-installer step 0.2) |
 | Go: coder/websocket, golang-jwt/jwt v5 | screen gateway | WebSocket relay, JWT check |
 | SQLite3, nlohmann/json, toml++, Catch2 | agent | event queue, JSON, config, tests |
