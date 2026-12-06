@@ -388,7 +388,8 @@ def test_proxy_entrypoint_binds_the_ccc_ip_with_block_global():
     sh = (pathlib.Path(__file__).resolve().parents[2] / "ccc-deploy/docker/proxy-entrypoint.sh").read_text()
     assert "@0.0.0.0:" not in sh
     assert "--set block_global=true" in sh and "block_global=false" not in sh
-    assert sh.count("@${LISTEN}:80") == 4   # both listeners in both modes
+    assert "--mode regular@${LISTEN}:8080 --mode transparent@${LISTEN}:8085" in sh   # proxy_only only (DECISIONS #42)
+    assert sh.count("@${LISTEN}:80") == 2
 
 
 def test_proxy_only_input_drops_proxy_and_dns_outside_the_lab():

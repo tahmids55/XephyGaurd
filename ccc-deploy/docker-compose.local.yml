@@ -76,11 +76,9 @@ services:
     image: xephyguard/ccc-netpolicy:local
     build: { context: .., dockerfile: ccc-deploy/docker/netpolicy.Dockerfile, network: host }
     network_mode: host
-    cap_add: [NET_ADMIN]
     restart: unless-stopped
-    environment:   # no env_file: DNS and nft need no secret (I-CCC-13)
+    environment:   # no env_file: DNS needs no secret (I-CCC-13)
       XG_CCC_IP: ${XG_CCC_IP:-}
-      XG_NETWORK_MODE: ${XG_NETWORK_MODE:-proxy_only}
     volumes:
       - xg_local_net:/var/lib/xephyguard/net
       - ./docker/unbound-local.conf:/etc/unbound/unbound-local.conf.tmpl:ro
@@ -99,7 +97,6 @@ services:
       - ${XG_DNS_FALLBACK:-127.0.0.1}   # opt in to a fallback resolver by setting it in .env.local
     restart: unless-stopped
     environment:   # as production: no env_file, so no DB password, APP_KEY or screen secret (I-CCC-13)
-      XG_NETWORK_MODE: ${XG_NETWORK_MODE:-proxy_only}
       XG_CCC_IP: ${XG_CCC_IP:-}
       XG_INTERNAL_TOKEN: ${XG_INTERNAL_TOKEN}   # bearer for /api/internal/net-events (I-PROXY-13)
       XG_RETENTION_RAW_DAYS: ${XG_RETENTION_RAW_DAYS:-140}

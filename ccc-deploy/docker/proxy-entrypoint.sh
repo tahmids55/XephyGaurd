@@ -3,18 +3,11 @@ set -eu
 
 STATE_FILE="/var/lib/xephyguard/net/state.json"
 
-# One source for the mode (I-CCC-9): network_mode in state.json (Settings, F64/F104) wins; XG_NETWORK_MODE
-# (.env, the installer's answer) is only the default before the server has written state.json. Read here as
-# root, before gosu (state.json is 0640). A change takes effect when the proxy restarts.
-MODE=""
-if [ -f "$STATE_FILE" ]; then
-  MODE=$(python3 -c 'import json,sys; print((json.load(open(sys.argv[1])).get("network_mode") or "").strip())' "$STATE_FILE" 2>/dev/null || true)
-fi
-[ -n "$MODE" ] || MODE="${XG_NETWORK_MODE:-gateway}"
-echo "proxy: network mode $MODE" >&2
+# proxy_only is the only network mode (DECISIONS #42): browsers use 8080 through the PAC, and 8085 takes
+# what the lab router forwards (transparent).
 
 # Listen on the lab-side CCC address only, never 0.0.0.0 (I-CCC-4): XG_CCC_IP from .env, else ccc_ip in
-# state.json. In gateway mode the nft redirect delivers to the LAN interface's address, which is XG_CCC_IP.
+# state.json (read here as root, before gosu: state.json is 0640).
 LISTEN="${XG_CCC_IP:-}"
 if [ -z "$LISTEN" ] && [ -f "$STATE_FILE" ]; then
   LISTEN=$(python3 -c 'import json,sys; print((json.load(open(sys.argv[1])).get("ccc_ip") or "").strip())' "$STATE_FILE" 2>/dev/null || true)
@@ -25,11 +18,7 @@ case "$LISTEN" in
   *[!0-9.]*) echo "proxy: XG_CCC_IP '$LISTEN' is not an IPv4 address" >&2; exit 1 ;;
 esac
 
-if [ "$MODE" = "proxy_only" ]; then
-  MODE_ARGS="--mode regular@${LISTEN}:8080 --mode transparent@${LISTEN}:8085"
-else
-  MODE_ARGS="--mode transparent@${LISTEN}:8080 --mode regular@${LISTEN}:8085"
-fi
+MODE_ARGS="--mode regular@${LISTEN}:8080 --mode transparent@${LISTEN}:8085"
 
 CONFDIR="/home/mitmproxy/.mitmproxy"
 

@@ -1,7 +1,7 @@
 # XephyGuard CCC stack. Started by install.sh (do not run before it has written .env and the CA).
 #
 # All services use host networking:
-#   * the gateway/proxy/DNS layers must see real lab-PC source addresses (per-PC policy),
+#   * the proxy and DNS layers must see real lab-PC source addresses (per-PC policy),
 #   * Docker's own iptables rules are disabled (install.sh) so they cannot interfere with nftables.
 # Internal services bind to 127.0.0.1 only; nginx is the single entry point for the LAN.
 name: xephyguard
@@ -71,17 +71,16 @@ services:
     <<: *app
     command: ["scheduler"]
 
-  netpolicy:  # Unbound (DNS sinkhole with per-PC views) + nftables set updates
+  netpolicy:  # Unbound (DNS sinkhole with per-PC views), kept in step with state.json
     image: xephyguard/ccc-netpolicy:${XG_VERSION:-latest}
     build: { context: .., dockerfile: ccc-deploy/docker/netpolicy.Dockerfile }
     network_mode: host
-    cap_add: [NET_ADMIN]
     restart: unless-stopped
     environment:
       XG_CCC_IP: ${XG_CCC_IP:-}   # Unbound listens here and on 127.0.0.1 only (I-CCC-4)
     volumes: [ "/var/lib/xephyguard/net:/var/lib/xephyguard/net" ]
 
-  proxy:      # mitmproxy with the XephyGuard addon (SNI filter + selective inspection; transparent or regular by mode)
+  proxy:      # mitmproxy with the XephyGuard addon (SNI filter + selective inspection; regular :8080, transparent :8085)
     image: xephyguard/ccc-proxy:${XG_VERSION:-latest}
     build: { context: .., dockerfile: ccc-deploy/docker/proxy.Dockerfile }
     network_mode: host
@@ -95,7 +94,6 @@ services:
       - ${XG_DNS_FALLBACK:-127.0.0.1}   # opt in to a fallback resolver by setting it in .env
     restart: unless-stopped
     environment:
-      XG_NETWORK_MODE: ${XG_NETWORK_MODE:-gateway}   # default only: network_mode in state.json wins (I-CCC-9)
       XG_CCC_IP: ${XG_CCC_IP:-}   # mitmproxy listens on this lab-side address only (I-CCC-4)
       XG_INTERNAL_TOKEN: ${XG_INTERNAL_TOKEN}   # bearer for /api/internal/net-events; not in proxy.json (I-PROXY-13)
       XG_RETENTION_RAW_DAYS: ${XG_RETENTION_RAW_DAYS:-140}   # purge age of the event spill file (ETHICS.md raw events)
