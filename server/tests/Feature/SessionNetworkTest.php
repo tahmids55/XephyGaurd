@@ -41,7 +41,7 @@ class SessionNetworkTest extends TestCase
         $this->assertContains('ai', $state['group_categories']['test']);
         $this->assertContains('chatgpt.com', $state['categories']['ai']);
         $this->assertContains('dns.google', $state['categories']['doh']);
-        $this->assertContains('8.8.8.8', $state['doh_ips']);
+        $this->assertArrayNotHasKey('doh_ips', $state);   // gateway-only (DECISIONS #42)
         $this->assertTrue($state['google']['force_udm14']);
         $policy = $pb->forPc($pc1);
         $this->assertSame('test', $policy['mode']);

@@ -82,11 +82,10 @@ class NetworkPolicyWriter
 
         $categories = [];
         $paths = [];
-        $ips = [];
         foreach (BlocklistEntry::query()->where('enabled', true)->get(['category', 'value', 'kind']) as $e) {
             match ($e->kind) {
                 'path' => $paths[$e->category][] = $e->value,
-                'ip' => $ips[] = $e->value,
+                'ip' => null,   // DoH resolver IPs fed only the removed gateway nft sets (DECISIONS #42)
                 default => $categories[$e->category][] = $e->value,
             };
         }
@@ -106,7 +105,6 @@ class NetworkPolicyWriter
             'path_rules' => $paths,
             'group_categories' => $groupCats,
             'always_block' => ['doh'],
-            'doh_ips' => array_values(array_unique($ips)),
             'google' => [
                 'force_udm14' => $forceUdm14,
                 'udm14_clients' => $udm14Clients,
