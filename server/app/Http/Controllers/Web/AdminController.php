@@ -85,7 +85,7 @@ class AdminController extends Controller
 
     public function settings()
     {
-        $keys = ['lab_name', 'network_mode', 'ccc_ip', 'lab_subnet', 'retention_days_raw', 'retention_days_reports',
+        $keys = ['lab_name', 'ccc_ip', 'lab_subnet', 'retention_days_raw', 'retention_days_reports',
             'notice_text', 'paste_alert_chars', 'timezone', 'google_search_url'];
         $values = collect($keys)->mapWithKeys(fn ($k) => [$k => Setting::get($k)])->all();
         $lab = Lab::current();
@@ -114,7 +114,6 @@ class AdminController extends Controller
     {
         $d = $request->validate([
             'lab_name' => 'required|string|max:100',
-            'network_mode' => config('xephyguard.native') ? 'required|in:proxy_only' : 'required|in:gateway,proxy_only',
             'ccc_ip' => 'required|ipv4', 'lab_subnet' => ['required', 'regex:#^\d{1,3}(\.\d{1,3}){3}/\d{1,2}$#'],
             'retention_days_raw' => 'required|integer|min:7|max:1095', 'retention_days_reports' => 'required|integer|min:30|max:3650',
             'notice_text' => 'required|string|max:2000', 'paste_alert_chars' => 'required|integer|min:50|max:100000',
@@ -126,7 +125,7 @@ class AdminController extends Controller
             'evidence_auto_screenshot' => 'nullable|boolean', 'evidence_min_severity' => 'nullable|in:low,medium,high,critical',
         ]);
         $this->saveAutoScreenshot((bool) ($d['evidence_auto_screenshot'] ?? false), $d['evidence_min_severity'] ?? null);
-        foreach (['lab_name', 'network_mode', 'ccc_ip', 'lab_subnet', 'retention_days_raw', 'retention_days_reports', 'notice_text', 'paste_alert_chars'] as $k) {
+        foreach (['lab_name', 'ccc_ip', 'lab_subnet', 'retention_days_raw', 'retention_days_reports', 'notice_text', 'paste_alert_chars'] as $k) {
             Setting::put($k, $d[$k]);
         }
         Setting::put('timezone', ($d['timezone'] ?? '') ?: config('app.timezone', 'UTC'));

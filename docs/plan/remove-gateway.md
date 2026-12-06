@@ -23,4 +23,4 @@ Shared parts stay: Unbound views, mitmproxy addon, PAC (F71), agent network lock
 
 Start a new chat with: "Continue docs/plan/remove-gateway.md from the first step not marked done."
 
-Done: S0.
+Done: S0, S1.

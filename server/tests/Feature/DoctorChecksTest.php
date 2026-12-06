@@ -101,11 +101,8 @@ class DoctorChecksTest extends TestCase
         $this->assertStringContainsString("127.0.0.1:$port", $c['detail']);
     }
 
-    public function test_pac_is_checked_only_in_proxy_only_mode(): void
+    public function test_pac_is_checked(): void
     {
-        Setting::put('network_mode', 'gateway');
-        $this->assertNull($this->check('Proxy auto-config (PAC)'));
-        Setting::put('network_mode', 'proxy_only');
         $this->assertFalse($this->check('Proxy auto-config (PAC)')['ok']);
         $this->pac = 'function FindProxyForURL(url, host) { return "DIRECT"; }';
         $this->assertTrue($this->check('Proxy auto-config (PAC)')['ok']);

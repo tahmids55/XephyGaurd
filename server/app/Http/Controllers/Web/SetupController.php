@@ -31,7 +31,7 @@ class SetupController extends Controller
             'lab' => Lab::query()->first(),
             'defaults' => [
                 'ccc_ip' => Setting::get('ccc_ip'), 'lab_subnet' => Setting::get('lab_subnet'),
-                'network_mode' => Setting::get('network_mode'), 'retention_days_raw' => Setting::get('retention_days_raw'),
+                'retention_days_raw' => Setting::get('retention_days_raw'),
                 'notice_text' => NoticeText::adminText(), 'notice_generated' => NoticeText::featureSentences(),
             ],
         ]);
@@ -50,7 +50,6 @@ class SetupController extends Controller
             'email' => 'required|email|max:190',
             'password' => ['required', 'confirmed', Password::min(10)],
             'lab_name' => 'required|string|max:100',
-            'network_mode' => config('xephyguard.native') ? 'required|in:proxy_only' : 'required|in:gateway,proxy_only',
             'lab_subnet' => ['required', 'regex:#^\d{1,3}(\.\d{1,3}){3}/\d{1,2}$#'],
             'ccc_ip' => 'required|ipv4',
             'retention_days_raw' => 'required|integer|min:7|max:1095',
@@ -62,12 +61,12 @@ class SetupController extends Controller
         if (! $lab->enroll_key_hash) {
             $lab->rotateEnrollKey();
         }
-        foreach (['network_mode', 'lab_subnet', 'ccc_ip', 'retention_days_raw', 'notice_text'] as $k) {
+        foreach (['lab_subnet', 'ccc_ip', 'retention_days_raw', 'notice_text'] as $k) {
             Setting::put($k, $d[$k]);
         }
         Setting::put('lab_name', $d['lab_name']);
         Auth::login($user);
-        Audit::log('setup.complete', $lab, ['network_mode' => $d['network_mode'], 'subnet' => $d['lab_subnet'], 'via' => $via]);
+        Audit::log('setup.complete', $lab, ['subnet' => $d['lab_subnet'], 'via' => $via]);
         $net->write();
 
         return redirect()->route('enroll.index')->with('status', 'Setup complete. Next: add your lab PCs.');

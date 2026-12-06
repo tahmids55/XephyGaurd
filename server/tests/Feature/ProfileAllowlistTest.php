@@ -185,10 +185,11 @@ class ProfileAllowlistTest extends TestCase
         $this->assertSame(['exam-lms-only', 'python-docs'], $test->fresh()->allowlistTemplates());
 
         $after = $policies->resolve($pc);
-        // Only the notice changes (allowlist Step 9: the student is told which templates the PC may reach, by name);
-        // the slugs and the domains never reach the agent. Gateway mode: no network_lock (Step 8).
-        $skip = ['notice_text' => true, 'version' => true];
+        // Only the notice (allowlist Step 9: the student is told which templates the PC may reach, by name) and the
+        // network lock (Step 8: an allowlist PC is always strict) change; the slugs and the domains never reach the agent.
+        $skip = ['notice_text' => true, 'version' => true, 'network_lock' => true];
         $this->assertSame(array_diff_key($before, $skip), array_diff_key($after, $skip));
+        $this->assertSame(['observe', 'strict'], [$before['network_lock'], $after['network_lock']]);
         $this->assertSame($before['notice_text'].' '.NoticeText::allowlistSentence(['Exam: LMS only', 'Python documentation']),
             $after['notice_text']);
         $body = $this->withHeaders($this->agentHeaders($token, $cert))->getJson('/api/agent/v1/policy')->assertOk()->json();

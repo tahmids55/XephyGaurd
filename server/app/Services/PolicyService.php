@@ -107,7 +107,6 @@ class PolicyService
         ['profile' => $profile, 'session' => $session] = $this->effective($pc);
         $mode = $profile->mode;
         $agent = $profile->agent ?? [];
-        $proxyOnly = Setting::get('network_mode', config('xephyguard.network_mode', 'gateway')) === 'proxy_only';
 
         $ruleActions = [];
         $disabled = [];
@@ -148,14 +147,14 @@ class PolicyService
             ], fn ($v) => $v !== null && $v !== []),
             'suppress_ai_overview' => (bool) ($profile->network['google_udm14'] ?? false),
             'google_search_url' => Setting::get('google_search_url'),
-            'proxy_mode' => Setting::get('network_mode', config('xephyguard.network_mode', 'gateway')),
-            'proxy_pac_url' => (Setting::get('network_mode', config('xephyguard.network_mode', 'gateway')) === 'proxy_only' && Setting::get('ccc_ip'))
+            'proxy_mode' => 'proxy_only',   // the only network mode (DECISIONS #42); the agent's PAC and network lock need it
+            'proxy_pac_url' => Setting::get('ccc_ip')
                 ? 'https://'.Setting::get('ccc_ip').'/proxy.pac'  // lab CA: a LAN host cannot swap the PAC (F97)
                 : null,
-            // Session egress lock on the PC; only meaningful without a gateway, so gateway policies are unchanged.
+            // Session egress lock on the PC.
             // An allowlist PC (F135 Step 8) is always `strict` (only the CCC, where the proxy runs), whatever the
             // session chose: without it a PC that ignores the PAC would bypass the allowlist.
-            'network_lock' => ($proxyOnly && $session && $mode !== 'always_on')
+            'network_lock' => ($session && $mode !== 'always_on')
                 ? ($profile->picksAllowlist() ? 'strict'
                     : (in_array($session->network_lock, LabSession::NETWORK_LOCKS, true) ? $session->network_lock : 'observe'))
                 : null,

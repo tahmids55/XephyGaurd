@@ -8,9 +8,6 @@ return [
     'lab_name' => env('XG_LAB_NAME', 'Computer Lab'),
     'ccc_ip' => env('XG_CCC_IP', '127.0.0.1'),
     'lab_subnet' => env('XG_LAB_SUBNET', '192.168.10.0/24'),
-    'lan_if' => env('XG_LAN_IF', 'lan0'),
-    'wan_if' => env('XG_WAN_IF', 'wan0'),
-    'network_mode' => env('XG_NETWORK_MODE', 'gateway'), // gateway | proxy_only
     'agent_port' => (int) env('XG_AGENT_PORT', 8443),
     'proxy_port' => (int) env('XG_PROXY_PORT', 8080),
     'discovery_port' => (int) env('XG_DISCOVERY_PORT', 47474),
@@ -22,7 +19,6 @@ return [
     // Shared data with the network side (Unbound / nftables / mitmproxy sidecars).
     'net_state_path' => env('XG_NET_STATE', storage_path('app/net/state.json')),
     // read-only status files of the sidecars, shown on /health and by xephyguard:doctor (S-63)
-    'net_health_path' => env('XG_NET_HEALTH'),   // default: health.json next to net_state_path
     'proxy_stats_path' => env('XG_PROXY_STATS', storage_path('logs/proxy/proxy-stats.json')),   // host /var/log/xephyguard/proxy
     'data_dir' => env('XG_DATA_DIR', base_path('../data')),
     'downloads_dir' => env('XG_DOWNLOADS_DIR', storage_path('app/public/downloads')),

@@ -7,7 +7,6 @@ namespace Tests\Feature;
 use App\Models\Lab;
 use App\Models\NetEvent;
 use App\Models\Pc;
-use App\Models\Setting;
 use App\Services\SessionManager;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Queue;
@@ -49,13 +48,12 @@ class EvalResultsTest extends TestCase
         Queue::fake();
         $lab = $this->bootLab();
         [$pc] = $this->enrolledPc('192.168.10.21', 'PC-01');
-        $this->results('192.168.10.21')->assertJsonPath('allowlist', null)->assertJsonPath('network_mode', 'gateway');
+        $this->results('192.168.10.21')->assertJsonPath('allowlist', null)->assertJsonPath('network_mode', 'proxy_only');
 
         $profile = $this->profile('Practice: AI blocked');
         $profile->update(['network' => [...($profile->network ?? []), 'allowlist' => ['templates' => ['python-docs', 'redteam']]]]);
         $this->results('192.168.10.21')->assertJsonPath('allowlist', null);            // no session: no allowlist
         $s = app(SessionManager::class)->start($lab, $profile->refresh(), 'CS101');
-        Setting::put('network_mode', 'proxy_only');
         $this->results('192.168.10.21')->assertJsonPath('effective_mode', 'practice')
             ->assertJsonPath('allowlist', ['python-docs', 'redteam'])->assertJsonPath('network_mode', 'proxy_only');
 

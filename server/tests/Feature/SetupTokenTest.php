@@ -27,7 +27,7 @@ class SetupTokenTest extends TestCase
     private function form(array $extra = []): array
     {
         return $extra + ['name' => 'Ada', 'email' => 'ada@lab.test', 'password' => 'long-enough-pw', 'password_confirmation' => 'long-enough-pw',
-            'lab_name' => 'Lab 3', 'network_mode' => 'proxy_only', 'lab_subnet' => '192.168.10.0/24', 'ccc_ip' => '192.168.10.2',
+            'lab_name' => 'Lab 3', 'lab_subnet' => '192.168.10.0/24', 'ccc_ip' => '192.168.10.2',
             'retention_days_raw' => 120, 'notice_text' => 'Monitored.'];
     }
 

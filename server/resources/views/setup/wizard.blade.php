@@ -41,23 +41,14 @@
         <div class="fbody"><input name="lab_name" class="input" value="{{ old('lab_name', $lab->name ?? 'Computer Lab 1') }}" required></div>
       </section>
       <section class="fgroup">
-        <div class="fhead"><b>3. Network mode</b></div>
-        <div class="fbody cols-2">
-          @unless(config('xephyguard.native'))
-          <label class="opt"><input type="radio" name="network_mode" value="gateway" @checked(old('network_mode', $defaults['network_mode']) === 'gateway')><div><b>Gateway (recommended)</b><div class="small muted">This computer has two network cards and is the lab's default gateway. Students cannot bypass it by changing proxy settings.</div></div></label>
-          @endunless
-          <label class="opt"><input type="radio" name="network_mode" value="proxy_only" @checked(old('network_mode', $defaults['network_mode']) === 'proxy_only')><div><b>Proxy only</b><div class="small muted">The lab router forwards web traffic to this computer. Weaker; use only if gateway mode is impossible.</div></div></label>
-        </div>
-      </section>
-      <section class="fgroup">
-        <div class="fhead"><b>4. Addresses</b></div>
+        <div class="fhead"><b>3. Addresses</b></div>
         <div class="fbody cols-2">
           <label class="field"><span>Lab subnet</span><input name="lab_subnet" class="input mono" value="{{ old('lab_subnet', $defaults['lab_subnet']) }}" required></label>
           <label class="field"><span>This computer's lab IP (fixed)</span><input name="ccc_ip" class="input mono" value="{{ old('ccc_ip', $defaults['ccc_ip']) }}" required></label>
         </div>
       </section>
       <section class="fgroup">
-        <div class="fhead"><b>5. Privacy</b></div>
+        <div class="fhead"><b>4. Privacy</b></div>
         <div class="fbody stack">
           <label class="field" style="max-width:220px"><span>Keep raw events for (days)</span><input name="retention_days_raw" type="number" class="input" value="{{ old('retention_days_raw', $defaults['retention_days_raw']) }}"></label>
           <label class="field"><span>Notice shown to students</span><textarea name="notice_text" rows="4" class="textarea">{{ old('notice_text', $defaults['notice_text']) }}</textarea><span class="help">Added automatically: “{{ $defaults['notice_generated'] }}”</span></label>

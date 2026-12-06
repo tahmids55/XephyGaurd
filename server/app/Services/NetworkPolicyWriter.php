@@ -96,11 +96,9 @@ class NetworkPolicyWriter
         $state = [
             'version' => $version,
             'generated_at' => now()->toIso8601String(),
-            'network_mode' => Setting::get('network_mode'),
+            'network_mode' => 'proxy_only',   // the only mode (DECISIONS #42); older proxies still read it
             'ccc_ip' => Setting::get('ccc_ip'),
             'lab_subnet' => Setting::get('lab_subnet'),
-            'lan_if' => config('xephyguard.lan_if'),
-            'wan_if' => config('xephyguard.wan_if'),
             'proxy_port' => config('xephyguard.proxy_port'),
             'agent_port' => config('xephyguard.agent_port'),
             'groups' => array_map(fn ($l) => array_values(array_unique($l)), $groups),
@@ -119,8 +117,6 @@ class NetworkPolicyWriter
                 'css_hosts' => NetworkSeed::defaults('search_css_hosts'),
             ],
             'inspect_hosts' => NetworkSeed::get('inspect_hosts'),
-            // "port/proto" strings block_ai PCs may not reach through the gateway, from data/ (proxy Step 18, I-PROXY-18)
-            'vpn_ports' => NetworkSeed::defaults('vpn_ports'),
             // the proxy records `observed` AI/IDE events only for these PCs (and only with log_urls on); isolated PCs are not listed
             'session_clients' => array_values(array_unique($sessionClients)),
             'log_urls' => $logUrls,

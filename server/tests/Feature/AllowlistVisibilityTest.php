@@ -10,7 +10,6 @@ use App\Models\AllowlistTemplate;
 use App\Models\LabSession;
 use App\Models\NetEvent;
 use App\Models\Profile;
-use App\Models\Setting;
 use App\Services\AllowlistLabels;
 use App\Services\PolicyService;
 use App\Services\SessionManager;
@@ -147,10 +146,6 @@ class AllowlistVisibilityTest extends TestCase
             ->assertSee('1 PC on an allowlist by override')
             ->assertSee('allowlist: '.self::tplName('cpp-reference'))          // PC-02's override row
             ->assertSee('no allowlist (override)')                          // PC-03's override row
-            ->assertDontSee('always on network lock');                      // gateway mode: no lock shown
-
-        Setting::put('network_mode', 'proxy_only');
-        $this->get('/sessions')->assertOk()
             ->assertSee('PCs on an allowlist are always on network lock <b>strict</b>', false)
             ->assertSee('it does not loosen them')
             ->assertSee('Allowlist PCs stay strict')
@@ -166,7 +161,6 @@ class AllowlistVisibilityTest extends TestCase
     {
         $lab = $this->bootLab();
         $this->enrolledPc('192.168.10.21', 'PC-01');
-        Setting::put('network_mode', 'proxy_only');
         app(SessionManager::class)->start($lab, $this->profile('Test: AI blocked'), 'CS101');
         $this->actingAs($this->user('assistant'))->get('/sessions')->assertOk()
             ->assertDontSee('data-allowlist', false)->assertDontSee('allowlist:')->assertDontSee('always on network lock')

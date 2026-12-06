@@ -353,19 +353,17 @@ class FeatureAdminTest extends TestCase
     {
         $this->bootLab();
         $this->actingAs($this->user('admin'));
-        $ok = ['lab_name' => 'Lab 9', 'network_mode' => 'proxy_only', 'ccc_ip' => '10.1.1.2', 'lab_subnet' => '10.1.1.0/24',
+        $ok = ['lab_name' => 'Lab 9', 'ccc_ip' => '10.1.1.2', 'lab_subnet' => '10.1.1.0/24',
             'retention_days_raw' => 30, 'retention_days_reports' => 365, 'notice_text' => 'n', 'paste_alert_chars' => 500,
             'title_capture_always_on' => 'off', 'title_capture_practice' => 'app_only', 'title_capture_test' => 'full'];
         $this->post('/settings', $ok)->assertRedirect();
         $this->assertSame('Lab 9', Lab::current()->name);
-        $this->assertSame('proxy_only', Setting::get('network_mode'));
         $this->assertSame('full', Setting::get('privacy.title_capture.test'));
         $this->assertSame(['enabled' => false], Setting::get('privacy.log_urls'));
         $this->post('/settings', ['log_urls' => 1, 'log_queries' => 1] + $ok)->assertRedirect();
         $this->assertSame(['enabled' => true], Setting::get('privacy.log_urls'));   // search terms are never logged (S-62)
         $this->post('/settings', ['retention_days_raw' => 3] + $ok)->assertSessionHasErrors('retention_days_raw');
         $this->post('/settings', ['ccc_ip' => 'host.name'] + $ok)->assertSessionHasErrors('ccc_ip');
-        $this->post('/settings', ['network_mode' => 'other'] + $ok)->assertSessionHasErrors('network_mode');
         $audit = AuditLog::where('action', 'settings.save')->latest('id')->first();
         $this->assertArrayNotHasKey('notice_text', (array) ($audit->detail ?? $audit->details));
     }

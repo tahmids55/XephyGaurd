@@ -108,12 +108,11 @@ class InstallCommand extends Command
             'database' => fn () => ($e['DB_CONNECTION'] ?? '') === 'mysql' ? MysqlProvisioner::run($e) : 'not MySQL; skipped',
             'migrate' => fn () => $this->sub('migrate', ['--force' => true]),
             'proxy_only' => function () use ($e) {
-                Setting::put('network_mode', 'proxy_only');
                 foreach (['ccc_ip' => 'XG_CCC_IP', 'lab_subnet' => 'XG_LAB_SUBNET', 'lab_name' => 'XG_LAB_NAME'] as $k => $env) {
                     Setting::get($k) === null && Setting::put($k, (string) $e[$env]);
                 }
 
-                return 'network mode proxy_only';
+                return 'lab address and name';
             },
             'ca' => fn () => $this->sub('xephyguard:ca:init', ['--server-ip' => [(string) $e['XG_CCC_IP']]]),
             'bootstrap' => fn () => $this->sub('xephyguard:bootstrap'),
@@ -193,7 +192,6 @@ class InstallCommand extends Command
             'xephyguard.ccc_ip' => 'XG_CCC_IP', 'xephyguard.lab_subnet' => 'XG_LAB_SUBNET', 'xephyguard.lab_name' => 'XG_LAB_NAME'] as $k => $env) {
             isset($e[$env]) && config([$k => $e[$env]]);
         }
-        config(['xephyguard.network_mode' => 'proxy_only']);
         app()->forgetInstance('encrypter');
         Facade::clearResolvedInstance('encrypter');
         Cache::setDefaultDriver('array');   // the cache table does not exist before migrate

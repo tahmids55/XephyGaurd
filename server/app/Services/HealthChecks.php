@@ -120,30 +120,12 @@ class HealthChecks
             return [$ok, $ok ? 'Transparent proxy is listening' : 'Nothing listens on the proxy port'];
         });
 
-        // The native install has no lab DNS resolver and no gateway firewall (proxy_only, DECISIONS #34).
+        // The native install has no lab DNS resolver (DECISIONS #34).
         if (! config('xephyguard.native')) {
             $add('Lab DNS resolver', 'docker compose logs dns; make sure systemd-resolved does not hold port 53 (install.sh disables its stub listener)', 'warning', function () {
                 $ok = $this->tcp(Setting::get('ccc_ip'), 53);
 
                 return [$ok, $ok ? 'Resolver answers on port 53' : 'Resolver not reachable on port 53'];
-            });
-
-            $add('Gateway firewall sets', 'docker compose logs netpolicy; check the gateway ruleset with: nft list table inet xephyguard', 'error', function () {
-                $h = $this->readJson($this->netHealthPath());
-                if ($h === null) {
-                    return [false, 'No health.json from netpolicy yet', 'docker compose logs netpolicy', 'warning'];
-                }
-                $at = is_string($h['nft_checked_at'] ?? null) ? ' (checked '.$h['nft_checked_at'].')' : '';
-                if (($h['nft_ok'] ?? null) === false) {
-                    $since = is_string($h['nft_failed_since'] ?? null) ? ' since '.$h['nft_failed_since'] : '';
-
-                    return [false, "Loading the firewall sets fails{$since}: ".Str::limit((string) ($h['nft_error'] ?? 'no message'), 200)];
-                }
-                if (($h['nft_ok'] ?? null) === true) {
-                    return [true, 'Firewall sets loaded'.$at];
-                }
-
-                return [true, 'Not used: '.Str::limit((string) ($h['nft_skipped'] ?? 'not loaded'), 100).$at];
             });
         }
 
@@ -243,16 +225,14 @@ class HealthChecks
             return [$ok, $ok ? "Listening on $host:$port" : "Nothing listens on $host:$port"];
         });
 
-        if (Setting::get('network_mode', config('xephyguard.network_mode')) === 'proxy_only') {
-            $add('Proxy auto-config (PAC)', 'Check nginx serves /proxy.pac on port 80 and the CCC IP in Settings', 'warning', function () {
-                $ip = Setting::get('ccc_ip');
-                $ok = is_string($ip) && $ip !== '' && str_contains($this->httpBody("http://$ip/proxy.pac"), 'FindProxyForURL');
+        $add('Proxy auto-config (PAC)', 'Check nginx serves /proxy.pac on port 80 and the CCC IP in Settings', 'warning', function () {
+            $ip = Setting::get('ccc_ip');
+            $ok = is_string($ip) && $ip !== '' && str_contains($this->httpBody("http://$ip/proxy.pac"), 'FindProxyForURL');
 
-                return [$ok, $ok ? "Served at http://$ip/proxy.pac" : "http://$ip/proxy.pac does not return a PAC file",
-                    User::query()->where('role', 'admin')->exists() ? null
-                        : 'Create the admin account first (https://127.0.0.1/setup on the CCC); until then every page redirects there'];
-            });
-        }
+            return [$ok, $ok ? "Served at http://$ip/proxy.pac" : "http://$ip/proxy.pac does not return a PAC file",
+                User::query()->where('role', 'admin')->exists() ? null
+                    : 'Create the admin account first (https://127.0.0.1/setup on the CCC); until then every page redirects there'];
+        });
 
         $ca = CertificateAuthority::fromConfig();
         if ($ca->exists()) {   // without a CA the "Lab certificate authority" row already says so
@@ -310,12 +290,6 @@ class HealthChecks
     public static function gb(?float $bytes): float
     {
         return $bytes ? round($bytes / 1073741824, 1) : 0.0;
-    }
-
-    /** netpolicy's health.json (result of the last `nft -f`, proxy Step 23), next to state.json. */
-    public function netHealthPath(): string
-    {
-        return (string) (config('xephyguard.net_health_path') ?: dirname((string) config('xephyguard.net_state_path')).'/health.json');
     }
 
     /** The proxy's proxy-stats.json (event shipper counters, proxy Step 26): counts only, no hosts or IPs. */

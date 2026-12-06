@@ -128,8 +128,6 @@ class FeatureSessionsTest extends TestCase
         $this->assertSame($pol['version'], app(PolicyService::class)->forPc($pc)['version']);
         Setting::put('notice_text', 'Changed.');
         $this->assertNotSame($pol['version'], app(PolicyService::class)->forPc($pc)['version']);
-        $this->assertArrayNotHasKey('proxy_pac_url', $pol);   // gateway mode: no PAC
-        Setting::put('network_mode', 'proxy_only');
         Setting::put('ccc_ip', '10.1.1.2');
         $this->assertSame('https://10.1.1.2/proxy.pac', app(PolicyService::class)->forPc($pc)['proxy_pac_url']);
     }

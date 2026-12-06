@@ -17,7 +17,7 @@ class AdminEvidenceSettingsTest extends TestCase
 {
     use BuildsLab, RefreshDatabase;
 
-    private const FORM = ['lab_name' => 'Lab 9', 'network_mode' => 'proxy_only', 'ccc_ip' => '10.1.1.2', 'lab_subnet' => '10.1.1.0/24',
+    private const FORM = ['lab_name' => 'Lab 9', 'ccc_ip' => '10.1.1.2', 'lab_subnet' => '10.1.1.0/24',
         'retention_days_raw' => 30, 'retention_days_reports' => 365, 'notice_text' => 'n', 'paste_alert_chars' => 500,
         'title_capture_always_on' => 'off', 'title_capture_practice' => 'app_only', 'title_capture_test' => 'app_only'];
 
