@@ -230,12 +230,9 @@ def test_refused_events_follow_the_session_list(tmp_path, state_dict):
 
 
 # -- the CCC never goes through the proxy -----------------------------------------------------------
-def test_ccc_traffic_bypasses_the_proxy_in_both_modes():
-    """gateway: nftables redirects only lab traffic to a destination other than the CCC; proxy_only: the
-    PAC sends the CCC (and private addresses) DIRECT. So the dashboard, LMS and PAC never depend on the
-    proxy's allowlist check, and the proxy's own upstream check (I-PROXY-1) refuses CCC addresses anyway."""
-    nft = (ROOT / "proxy/nftables/xephyguard.nft").read_text()
-    assert 'tcp dport { 80, 443 } ip daddr != @CCC_IP@ redirect to :@PROXY_PORT@' in nft
+def test_ccc_traffic_bypasses_the_proxy():
+    """The PAC sends the CCC (and private addresses) DIRECT, so the dashboard, LMS and PAC never depend on
+    the proxy's allowlist check, and the proxy's own upstream check (I-PROXY-1) refuses CCC addresses anyway."""
     pac = (ROOT / "server/app/Http/Controllers/Web/PublicController.php").read_text()
     assert 'host === "{$safeHost}") {\n    return "DIRECT";' in pac
     assert '$host = (string) (Setting::get(\'ccc_ip\') ?: $request->getHost());' in pac

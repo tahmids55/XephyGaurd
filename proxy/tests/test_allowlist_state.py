@@ -19,17 +19,17 @@ PY_DOCS = ["docs.python.org", "peps.python.org", "pypi.org"]
 def server_doc():
     """A lab without an allowlist PC, as the server writes it (Step 4 leaves it unchanged)."""
     return {
-        "version": 12, "network_mode": "gateway", "ccc_ip": "192.168.10.2", "lab_subnet": "192.168.10.0/24",
-        "lan_if": "lan0", "wan_if": "wan0", "proxy_port": 8080, "agent_port": 8443,
+        "version": 12, "network_mode": "proxy_only", "ccc_ip": "192.168.10.2", "lab_subnet": "192.168.10.0/24",
+        "proxy_port": 8080, "agent_port": 8443,
         "groups": {"test": ["192.168.10.21", "192.168.10.23"], "block_ai": ["192.168.10.22"],
                    "isolated": [], "exempt": []},
         "categories": {"ai": ["openai.com", "chatgpt.com", "gemini.google.com"], "ide": ["githubcopilot.com"],
                        "doh": ["dns.google"]},
         "path_rules": {"ai": ["huggingface.co/chat"]},
         "group_categories": {"test": ["ai", "ide"], "block_ai": ["ai"]},
-        "always_block": ["doh"], "doh_ips": ["8.8.8.8"],
+        "always_block": ["doh"],
         "google": {"force_udm14": True, "hide_selectors": [], "strip_markers": []},
-        "inspect_hosts": ["www.google.com"], "vpn_ports": ["51820/udp"],
+        "inspect_hosts": ["www.google.com"],
         "session_clients": ["192.168.10.21", "192.168.10.22", "192.168.10.23"],
         "log_urls": {"enabled": False}, "retention_days_raw": 30, "events_url": "https://192.168.10.2/internal",
     }
@@ -139,7 +139,7 @@ def test_broken_allowlist_gives_the_pc_only_the_ccc(allow_doc, change, reason):
     assert s.group_of("192.168.10.22") == "block_ai"
     assert any(reason in x for x in s.skipped), s.skipped
     # the cleaned document reads the same way again (proxy.json is parsed a second time by the addon)
-    again = State.from_dict({k: copy.deepcopy(getattr(s, k)) for k in allow_doc})
+    again = State.from_dict({k: copy.deepcopy(getattr(s, k)) for k in allow_doc if hasattr(s, k)})
     assert again.group_of("192.168.10.21") == "allowlist" and len(again.allowlist_for("192.168.10.21")) == 0
 
 
@@ -230,26 +230,17 @@ def _generate(tmp_path, doc):
 
 
 def test_generate_without_allowlist_keeps_every_file(tmp_path, server_doc):
-    """No allowlist fields: Unbound, nft and proxy.json exactly as before Step 5 (no xg_allowlist view,
-    no allowlist_clients set flushed, no allowlist keys in proxy.json)."""
+    """No allowlist fields: Unbound and proxy.json exactly as before Step 5 (no xg_allowlist view, no
+    allowlist keys in proxy.json)."""
     out = _generate(tmp_path, server_doc)
     assert "allowlist" not in (out / "unbound-xephyguard.conf").read_text()
-    assert "allowlist" not in (out / "sets.nft").read_text()
     assert "allowlist" not in (out / "proxy.json").read_text()
 
 
-def test_generate_puts_allowlist_pcs_into_their_nft_set_and_an_unbound_view(tmp_path, allow_doc):
+def test_generate_puts_allowlist_pcs_into_an_unbound_view(tmp_path, allow_doc):
     allow_doc["groups"]["test"] = ["192.168.10.24"]
     out = _generate(tmp_path, allow_doc)
-    nft = (out / "sets.nft").read_text()
-    # own set since Step 8 (test_allowlist_nft.py also covers a table without it)
-    assert "add element inet xephyguard allowlist_clients { 192.168.10.21, 192.168.10.23 }" in nft
-    assert "add element inet xephyguard test_clients { 192.168.10.24 }" in nft
     s = State.load(out.parent / "state.json")
-    assert generate.restricted_ips(s) == {"192.168.10.21", "192.168.10.23", "192.168.10.24"}   # conntrack flush
-    want = generate.desired_sets(s)   # compared with live_sets (I-PROXY-5)
-    assert [str(n) for n in want["allowlist_clients"]] == ["192.168.10.21/32", "192.168.10.23/32"]
-    assert [str(n) for n in want["test_clients"]] == ["192.168.10.24/32"]
     # Unbound: one view per allowed set since Step 6 (test_allowlist_unbound.py); the interim
     # xg_allowlist view is gone, and the set's view refuses every name it does not allow
     unbound = (out / "unbound-xephyguard.conf").read_text()

@@ -40,52 +40,22 @@ def test_f065_empty_groups_produce_no_client_mappings(state_dict, tmp_path):
     assert 'local-zone: "dns.google." always_nxdomain' in unbound   # DoH blocked for everyone
 
 
-# ------------------------------------------------------------------ F066 nftables
-def test_f066_nft_sets_flush_every_group_and_split_ipv4_ipv6_resolvers(state_file, tmp_path):
+def test_f064_broken_state_never_replaces_working_output(state_file, tmp_path, state_dict):
     generate.generate(state_file, tmp_path / "net")
-    nft = (tmp_path / "net" / "sets.nft").read_text()
-    for name in ("test_clients", "block_ai_clients", "isolated_clients", "exempt_clients"):
-        assert f"flush set inet xephyguard {name}" in nft
-    resolvers = (tmp_path / "net" / "resolver-sets.nft").read_text()   # own file since I-PROXY-14
-    for name in ("resolver_ips", "resolver_ips6"):
-        assert f"flush set inet xephyguard {name}" in resolvers
-    assert "add element inet xephyguard block_ai_clients { 192.168.10.30 }" in nft
-    assert "add element inet xephyguard resolver_ips { 1.1.1.1, 8.8.8.8 }" in resolvers
-    assert "add element inet xephyguard exempt_clients { 192.168.10.22 }" in nft
-
-
-def test_f066_empty_group_is_flushed_without_add_element(state_dict, tmp_path):
-    state_dict["groups"]["isolated"] = []
-    p = tmp_path / "s.json"
-    p.write_text(json.dumps(state_dict))
-    generate.generate(p, tmp_path / "n")
-    nft = (tmp_path / "n" / "sets.nft").read_text()
-    assert "flush set inet xephyguard isolated_clients" in nft
-    assert "add element inet xephyguard isolated_clients" not in nft
-
-
-def test_f066_broken_state_never_replaces_working_output(state_file, tmp_path, state_dict):
-    generate.generate(state_file, tmp_path / "net")
-    before = (tmp_path / "net" / "sets.nft").read_text()
+    before = (tmp_path / "net" / "proxy.json").read_text()
     state_dict["groups"]["test"] = "192.168.10.21"   # structural error: not a list
     state_file.write_text(json.dumps(state_dict))
     with pytest.raises(ValueError):
         generate.generate(state_file, tmp_path / "net")
-    assert (tmp_path / "net" / "sets.nft").read_text() == before
+    assert (tmp_path / "net" / "proxy.json").read_text() == before
 
 
-def test_f066_ip_outside_the_lab_subnet_is_dropped_not_rendered(state_file, tmp_path, state_dict):
+def test_f064_ip_outside_the_lab_subnet_is_dropped_not_rendered(state_file, tmp_path, state_dict):
     state_dict["groups"]["test"].append("10.9.9.9")
     state_file.write_text(json.dumps(state_dict))
     generate.generate(state_file, tmp_path / "net")
-    assert "10.9.9.9" not in (tmp_path / "net" / "sets.nft").read_text()
-
-
-def test_f066_static_ruleset_template_has_the_documented_layers():
-    import pathlib
-    text = (pathlib.Path(__file__).resolve().parent.parent / "nftables" / "xephyguard.nft").read_text()
-    for needle in ("QUIC", "DoT", "resolver_ips", "redirect to :@PROXY_PORT@", "isolated_clients", "policy drop"):
-        assert needle in text
+    for f in ("proxy.json", "unbound-xephyguard.conf"):
+        assert "10.9.9.9" not in (tmp_path / "net" / f).read_text()
 
 
 # ------------------------------------------------------------------ F067 SNI blocking

@@ -3,8 +3,8 @@
 # proxy_only has a single interface (the lab router hands out the CCC as DNS and forwards web traffic to it),
 # so there is no WAN interface to match: the "WAN" is every source outside the lab subnet. The proxy
 # (8080, 8085) and DNS (53) answer the lab and loopback only, never the campus/upstream network (I-CCC-4).
-# Every other port (dashboard, agent 8443, SSH) is left as it is. Gateway mode uses xephyguard.nft instead.
-# Its own table: xg_netpolicy loads sets only into "inet xephyguard" and skips nft in proxy_only mode.
+# Every other port (dashboard, agent 8443, SSH) is left as it is. Gateway mode (xephyguard.nft) was removed
+# (DECISIONS #42; kept on branch with-gateway).
 
 table inet xephyguard_input
 delete table inet xephyguard_input

@@ -1,5 +1,5 @@
-"""Runs the real checkers on generated files: `nft -c -f` on xephyguard.nft + sets.nft and
-`unbound-checkconf` on unbound-xephyguard.conf. Each test is skipped (with the reason) when its
+"""Runs the real checkers: `nft -c -f` on the rendered xephyguard-proxy-only.nft and
+`unbound-checkconf` on the generated unbound-xephyguard.conf. Each test is skipped (with the reason) when its
 binary is missing or may not run here, e.g. on Windows or without CAP_NET_ADMIN."""
 import json
 import pathlib
@@ -12,14 +12,11 @@ import pytest
 from xg_netpolicy import generate
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-PLACEHOLDERS = {"LAN_IF": "lan_if", "WAN_IF": "wan_if", "CCC_IP": "ccc_ip", "LAB_SUBNET": "lab_subnet",
-                "PROXY_PORT": "proxy_port", "AGENT_PORT": "agent_port"}
+PLACEHOLDERS = {"LAB_SUBNET": "lab_subnet"}
 
 
 def _generated(state_dict, tmp_path):
-    # every group and both resolver families filled, so each set gets an "add element" line
     state_dict["groups"]["block_ai"] = ["192.168.10.30", "192.168.10.31"]
-    state_dict["doh_ips"] = ["8.8.8.8", "1.1.1.0/24", "2001:4860:4860::8888", "2606:4700::/32"]
     state = tmp_path / "state.json"
     state.write_text(json.dumps(state_dict))
     out = tmp_path / "net"
@@ -28,11 +25,9 @@ def _generated(state_dict, tmp_path):
 
 
 def _ruleset(state_dict):
-    text = (ROOT / "proxy/nftables/xephyguard.nft").read_text()
-    # install.sh renders the ports as fixed values; conftest's state_dict has none
-    ports = {"proxy_port": 8080, "agent_port": 8443}
+    text = (ROOT / "proxy/nftables/xephyguard-proxy-only.nft").read_text()
     for ph, key in PLACEHOLDERS.items():
-        text = text.replace(f"@{ph}@", str(state_dict.get(key, ports.get(key, ""))))
+        text = text.replace(f"@{ph}@", str(state_dict[key]))
     return text
 
 
@@ -40,7 +35,7 @@ def test_ruleset_placeholders_are_all_known(state_dict):
     # runs everywhere: the tests below (and CI, install.sh) substitute exactly these names
     rendered = _ruleset(state_dict)
     assert not re.findall(r"@[A-Z_]+@", rendered)
-    assert '"enp2s0"' in rendered and '"enp1s0"' in rendered
+    assert state_dict["lab_subnet"] in rendered
 
 
 def _run_checker(cmd):
@@ -55,26 +50,10 @@ def _run_checker(cmd):
 
 
 @pytest.mark.skipif(not shutil.which("nft"), reason="nft not installed (CI deploy-config checks the ruleset alone)")
-def test_nft_accepts_ruleset_with_generated_sets(state_dict, tmp_path):
-    out = _generated(state_dict, tmp_path)
-    combined = tmp_path / "xephyguard-with-sets.nft"
-    combined.write_text(_ruleset(state_dict) + "\n" + (out / "sets.nft").read_text() + (out / "resolver-sets.nft").read_text())
-    code, msg = _run_checker(["nft", "-c", "-f", str(combined)])
-    assert code == 0, msg
-
-
-@pytest.mark.skipif(not shutil.which("nft"), reason="nft not installed (CI deploy-config checks the ruleset alone)")
-def test_nft_accepts_ruleset_with_allowlist_set(state_dict, tmp_path):
-    """Allowlist Step 8: sets.nft fills allowlist_clients, which the ruleset declares."""
-    state_dict["groups"]["allowlist"] = ["192.168.10.50", "192.168.10.51"]
-    state_dict["allowlists"] = {"p7": ["docs.python.org"]}
-    state_dict["allowlist_clients"] = {"p7": ["192.168.10.50", "192.168.10.51"]}
-    out = _generated(state_dict, tmp_path)
-    sets = (out / "sets.nft").read_text()
-    assert "add element inet xephyguard allowlist_clients { 192.168.10.50, 192.168.10.51 }" in sets
-    combined = tmp_path / "xephyguard-with-allowlist.nft"
-    combined.write_text(_ruleset(state_dict) + "\n" + sets + (out / "resolver-sets.nft").read_text())
-    code, msg = _run_checker(["nft", "-c", "-f", str(combined)])
+def test_nft_accepts_proxy_only_ruleset(state_dict, tmp_path):
+    rendered = tmp_path / "xephyguard-proxy-only.nft"
+    rendered.write_text(_ruleset(state_dict))
+    code, msg = _run_checker(["nft", "-c", "-f", str(rendered)])
     assert code == 0, msg
 
 
