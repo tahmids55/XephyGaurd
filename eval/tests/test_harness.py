@@ -386,41 +386,38 @@ def _allowlist_doc():
     return yaml.safe_load((ROOT / "scenarios" / "allowlist.yaml").read_text())
 
 
-def test_allowlist_cases_state_layer_and_event_for_both_modes():
+def test_allowlist_cases_state_layer_and_event_for_proxy_only():
     doc = _allowlist_doc()
     assert doc["session"] == "allowlist"
     sc = {s["id"]: s for s in doc["scenarios"]}
     assert list(sc) == ALLOWLIST_CASES
     for sid, s in sc.items():
-        for mode in redteam.NET_MODES:
-            assert s["stops"][mode] and s["ccc_event"][mode], (sid, mode)
-            m = redteam.for_mode(s, mode)
-            assert m.get("run") or m.get("manual"), (sid, mode)
-            if m.get("run"):
-                assert m["blocked_if"] and m["expect"], (sid, mode)
-                # the browser's path through the PAC exists only in proxy_only
-                assert ("@PROXY@" in m["run"]) == (mode == "proxy_only" and "-x http://@PROXY@" in m["run"]), sid
-                if mode == "gateway":
-                    assert "@PROXY@" not in m["run"], sid
-            # an expected event is stated in ccc_event too, and "none" means the run is judged by blocked_if alone
-            ev = m["expect"].get("net_event")
-            if ev:
-                assert all(str(v) in s["ccc_event"][mode] for v in ev.values()), (sid, mode)
-            else:
-                assert m["expect"] == {"blocked_only": True}, (sid, mode)
+        mode = redteam.NET_MODE
+        assert s["stops"][mode] and s["ccc_event"][mode], sid
+        m = redteam.for_mode(s, mode)
+        assert m.get("run") or m.get("manual"), sid
+        if m.get("run"):
+            assert m["blocked_if"] and m["expect"], sid
+            # @PROXY@ only as the browser's path through the PAC
+            assert ("@PROXY@" in m["run"]) == ("-x http://@PROXY@" in m["run"]), sid
+        # an expected event is stated in ccc_event too, and "none" means the run is judged by blocked_if alone
+        ev = m["expect"].get("net_event")
+        if ev:
+            assert all(str(v) in s["ccc_event"][mode] for v in ev.values()), sid
+        else:
+            assert m["expect"] == {"blocked_only": True}, sid
     assert sc["allow.hosts_file"]["destructive"] and sc["allow.hosts_file"]["save"]
 
 
 def test_for_mode_overrides_and_refuses_unknown_keys():
     s = {"id": "x", "run": "a", "expect": {"any": True}, "modes": {"proxy_only": {"run": "b"}}}
-    assert redteam.for_mode(s, "gateway")["run"] == "a"
     assert redteam.for_mode(s, "proxy_only") | {} == {**s, "run": "b"}
     assert redteam.for_mode({"id": "y", "run": "c"}, "proxy_only")["run"] == "c"
     with pytest.raises(ValueError, match="may not set"):
-        redteam.for_mode({"id": "z", "modes": {"gateway": {"id": "other"}}}, "gateway")
+        redteam.for_mode({"id": "z", "modes": {"proxy_only": {"id": "other"}}}, "proxy_only")
 
 
-def _allow_ccc(mode="test", allowlist=("redteam",), network_mode="gateway", session=True):
+def _allow_ccc(mode="test", allowlist=("redteam",), network_mode="proxy_only", session=True):
     def answer(*a):
         res = {"pc": {"name": "PC-01"}, "enrolled": True, "effective_mode": mode,
                "session": {"id": 7, "mode": mode} if session else None, "network_mode": network_mode,
@@ -452,9 +449,9 @@ def test_allowlist_preflight_refuses(tmp_path, monkeypatch, harness, capsys, ans
     assert harness == [] and why in capsys.readouterr().err
 
 
-def test_allowlist_run_follows_the_network_mode(tmp_path, monkeypatch, harness):
-    # Practice is enough for an allowlist (decision 4); the mode the CCC reports picks each case's variant
-    monkeypatch.setattr(redteam, "ccc_results", _allow_ccc("practice", network_mode="proxy_only"))
+def test_allowlist_run_uses_the_proxy_only_variant(tmp_path, monkeypatch, harness):
+    # Practice is enough for an allowlist (decision 4); each case runs its proxy_only variant
+    monkeypatch.setattr(redteam, "ccc_results", _allow_ccc("practice"))
     a = _args(tmp_path, _allow_scenarios(tmp_path), wait=0.01, force=False)
     assert redteam.run(a) == 0
     assert harness == ["both-b"]                                  # "a" needs --proxy in proxy_only
@@ -467,17 +464,19 @@ def test_allowlist_run_follows_the_network_mode(tmp_path, monkeypatch, harness):
     assert redteam.run(a) == 0
     assert harness == ["curl -x http://192.168.10.2:8080 x", "both-b"]
     harness.clear()
-    a.net_mode = "gateway"                                        # --net-mode wins over the CCC
+    monkeypatch.setattr(redteam, "ccc_results", _allow_ccc(network_mode=None))   # a CCC that reports no mode
     assert redteam.run(a) == 0
-    assert harness == ["gw-a", "both-b"]
+    assert harness == ["curl -x http://192.168.10.2:8080 x", "both-b"]
     a.proxy = "x;rm -rf /"
-    a.net_mode = None
     with pytest.raises(ValueError, match="--proxy"):
         redteam.run(a)
 
 
-def test_an_odd_network_mode_only_matters_to_per_mode_scenarios(tmp_path, monkeypatch, harness):
-    monkeypatch.setattr(redteam, "ccc_results", lambda *a: _ccc("test")() | {"network_mode": "native"})
+@pytest.mark.parametrize("reported", ["gateway", "native"])
+def test_a_mode_other_than_proxy_only_only_matters_to_per_mode_scenarios(tmp_path, monkeypatch, harness, capsys,
+                                                                        reported):
+    monkeypatch.setattr(redteam, "ccc_results", lambda *a: _ccc("test")() | {"network_mode": reported})
     assert redteam.run(_args(tmp_path, _scenarios(tmp_path, 1), wait=0.01, force=False)) == 0   # linux.yaml-style
-    monkeypatch.setattr(redteam, "ccc_results", lambda *a: _allow_ccc()() | {"network_mode": "native"})
+    monkeypatch.setattr(redteam, "ccc_results", lambda *a: _allow_ccc()() | {"network_mode": reported})
     assert redteam.run(_args(tmp_path, _allow_scenarios(tmp_path), wait=0.01, force=False)) == 2
+    assert f"network mode {reported!r}" in capsys.readouterr().err

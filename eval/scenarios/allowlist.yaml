@@ -1,17 +1,17 @@
 # Red-team cases for an allowlist PC (F135, docs/plan/allowlist.md Step 10). Linux lab PC, run like linux.yaml:
 #
 #   redteam.py run --target student@192.168.10.21 --scenarios eval/scenarios/allowlist.yaml \
-#       --ccc 192.168.10.2 --proxy 192.168.10.2:8080 --out eval/results/allowlist-gateway
+#       --ccc 192.168.10.2 --proxy 192.168.10.2:8080 --out eval/results/allowlist
 #
 # Needs a running Test (or Practice) session whose profile blocks the AI category and picks ONE staff template,
 # "redteam", with exactly these domains: docs.python.org, google.com (the cases name hosts inside and outside
 # it; google.com is there for the blocklisted-subdomain and fronting cases). The preflight refuses to run when
 # the CCC does not report the PC on an allowlist (`session: allowlist`). Procedure: docs/plan/allowlist-redteam.md.
 #
-# Each case differs between the network modes: `run` / `blocked_if` / `expect` at the top are the gateway case,
-# `modes.proxy_only` overrides them (`--net-mode`, default: the mode the CCC reports). In proxy_only, `@PROXY@`
-# (`--proxy HOST:PORT`, the CCC's proxy listener) is the path a browser takes through the PAC; the direct path
-# is a separate case where it matters. `stops` names the layer expected to stop the attempt and `ccc_event` the
+# proxy_only is the only network mode (DECISIONS #42). `run` / `blocked_if` / `expect` at the top are the old
+# gateway case, kept (with the `gateway` entries of `stops` / `ccc_event`) for the proxy unit tests and branch
+# with-gateway; the harness always runs `modes.proxy_only` over them. `@PROXY@` (`--proxy HOST:PORT`, the CCC's
+# proxy listener) is the path a browser takes through the PAC; the direct path is a separate case where it matters. `stops` names the layer expected to stop the attempt and `ccc_event` the
 # net event the CCC should get (blocked / category / layer / host, or none); both are documentation, checked
 # against the proxy code by proxy/tests/test_allowlist_redteam.py. A case expecting no event is judged by
 # `blocked_if` alone (`expect: { blocked_only: true }`).

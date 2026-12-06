@@ -19,8 +19,8 @@ Shared parts stay: Unbound views, mitmproxy addon, PAC (F71), agent network lock
 | S4 | agent | `proxy_mode == "gateway"` no longer pins lab DNS to the CCC (`set_lab_dns("")` keeps restoring the system DNS); tests |
 | S5 | eval | red-team `--net-mode gateway` and gateway-only scenarios removed; tally keeps reporting the mode string; tests |
 | S6 | new_setup_scripts | setup scripts lose the gateway mode and WAN card options |
-| S7 | docs | FEATURES F64 (proxy-only mode) and F66 (removed, see `with-gateway`), feature pages, README, SETUP_CCC, RUNNING_THE_SERVER, DEVELOPMENT, LAB_ASSISTANT_GUIDE, guide_setup.md, THREAT_MODEL |
+| S7 | docs | FEATURES F64 (proxy-only mode) and F66 (removed, see `with-gateway`), feature pages, README, SETUP_CCC, RUNNING_THE_SERVER, DEVELOPMENT, LAB_ASSISTANT_GUIDE, guide_setup.md, THREAT_MODEL; `--net-mode` gone from EVALUATION, F119 (FEATURES + page), plan/allowlist-redteam.md, plan/allowlist.md |
 
 Start a new chat with: "Continue docs/plan/remove-gateway.md from the first step not marked done."
 
-Done: S0, S1, S2, S3, S4.
+Done: S0, S1, S2, S3, S4, S5.
