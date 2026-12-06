@@ -221,6 +221,8 @@ Three new fields in the state document `NetworkPolicyWriter` writes. All existin
   then.
 - [x] 8 proxy: nftables (gateway) and the session network lock (proxy_only, DECISIONS #23): allowlist PCs get strict
   egress (only the CCC and the proxy path; QUIC, DoT, IP literals dropped).
+  **2026-12-06:** the gateway part below was removed with gateway mode (DECISIONS #42, plan `remove-gateway.md`;
+  kept on branch `with-gateway`); only the proxy_only lock remains.
   Done 2026-12-01. **Gateway:** `proxy/nftables/xephyguard.nft` declares `allowlist_clients` and drops its forwarded
   traffic both ways before the established accept, exactly like `test_clients` (a test checks that every
   `@test_clients` rule has an `@allowlist_clients` twin and that no rule exempts the set); DNS DNAT to the CCC and the
@@ -314,7 +316,8 @@ Three new fields in the state document `NetworkPolicyWriter` writes. All existin
   address), domain fronting on a passed-through and on an inspected host. Each states, per network mode, the
   expected result (`blocked_if`), the stopping layer (`stops`) and the CCC event (`ccc_event`, `expect`); the
   gateway case is the top level, `modes.proxy_only` overrides it. **Harness** (`redteam.py`): `modes` per network
-  mode (`--net-mode`, default the mode the CCC reports), `@PROXY@` (`--proxy`, the PAC path), and with
+  mode (`--net-mode`, default the mode the CCC reports; since 2026-12-06 only `modes.proxy_only` is applied and
+  `--net-mode` is gone, DECISIONS #42), `@PROXY@` (`--proxy`, the PAC path), and with
   `session: allowlist` the preflight wants a Test or Practice session whose PC is on an allowlist. **Server (F106):**
   `/api/internal/eval/results` returns `allowlist` (the PC's template slugs in a session, else null) and
   `network_mode`, and takes `category` (then up to 20000 events instead of 500) for the live-run tally.
