@@ -3,7 +3,6 @@
 # Supports:
 #   --mode local       : Self-contained workstation Docker Compose stack (docker-compose.local.yml)
 #   --mode proxy_only  : Dedicated Ubuntu Server CCC (DNS/Proxy/Dashboard/mTLS, invokes ccc-deploy/install.sh)
-#   --mode gateway     : Dedicated Ubuntu Server CCC Gateway Router + nftables (invokes ccc-deploy/install.sh)
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -14,7 +13,6 @@ MODE="local"
 CCC_IP=""
 SUBNET=""
 LAN_IF=""
-WAN_IF=""
 TZ_NAME=""
 LAB_NAME="Computer Lab"
 RESEED=0
@@ -28,11 +26,10 @@ usage() {
 Usage: $(basename "$0") [options]
 
 Options:
-  --mode local|proxy_only|gateway  Deployment mode (default: local)
+  --mode local|proxy_only         Deployment mode (default: local)
   --ip <CCC_IP>                    Server LAN IP (auto-detected if omitted)
   --subnet <CIDR>                  Lab CIDR subnet (auto-detected if omitted)
   --lan-if <IFACE>                 LAN network interface (auto-detected if omitted)
-  --wan-if <IFACE>                 WAN network interface (gateway/proxy_only; auto-detected)
   --tz <IANA_TIMEZONE>             IANA timezone, e.g. Asia/Dhaka, UTC (auto-detected)
   --lab-name <NAME>                Lab display name (default: "Computer Lab")
   --reseed                         Re-import host database.sqlite into MySQL (local mode)
@@ -50,7 +47,6 @@ while [[ $# -gt 0 ]]; do
     --ip) CCC_IP="${2:?Missing value for --ip}"; shift 2 ;;
     --subnet) SUBNET="${2:?Missing value for --subnet}"; shift 2 ;;
     --lan-if) LAN_IF="${2:?Missing value for --lan-if}"; shift 2 ;;
-    --wan-if) WAN_IF="${2:?Missing value for --wan-if}"; shift 2 ;;
     --tz) TZ_NAME="${2:?Missing value for --tz}"; shift 2 ;;
     --lab-name) LAB_NAME="${2:?Missing value for --lab-name}"; shift 2 ;;
     --reseed) RESEED=1; shift ;;
@@ -64,8 +60,9 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$MODE" in
-  local|proxy_only|gateway) ;;
-  *) xg_die "Invalid --mode '$MODE'. Expected: local, proxy_only, or gateway." ;;
+  local|proxy_only) ;;
+  gateway) xg_die "Gateway mode was removed (DECISIONS #42; branch with-gateway). Use --mode proxy_only." ;;
+  *) xg_die "Invalid --mode '$MODE'. Expected: local or proxy_only." ;;
 esac
 
 IP_EXPLICIT=0
@@ -76,7 +73,6 @@ TZ_EXPLICIT=0
 [[ -n "$TZ_NAME" ]] && TZ_EXPLICIT=1
 
 [[ -n "$LAN_IF" ]]  || LAN_IF="$(xg_detect_lan_iface)"
-[[ -n "$WAN_IF" ]]  || WAN_IF="$LAN_IF"
 [[ -n "$CCC_IP" ]]  || CCC_IP="$(xg_detect_lan_ip)"
 [[ -n "$SUBNET" ]]  || SUBNET="$(xg_detect_subnet "$CCC_IP" "$LAN_IF")"
 [[ -n "$TZ_NAME" ]] || TZ_NAME="$(xg_detect_timezone)"
@@ -117,10 +113,10 @@ printf "Timezone  : %s (%s)\n" "$TZ_NAME" "$DB_TZ"
 printf "Lab Name  : %s\n\n" "$LAB_NAME"
 
 # Production Linux server deployment delegates to ccc-deploy/install.sh cleanly.
-if [[ "$MODE" == "gateway" || "$MODE" == "proxy_only" ]]; then
+if [[ "$MODE" == "proxy_only" ]]; then
   INSTALL_SH="$DEPLOY_DIR/install.sh"
   [[ -f "$INSTALL_SH" ]] || xg_die "Missing $INSTALL_SH"
-  ARGS=(--mode "$MODE" --ccc-ip "$CCC_IP" --subnet "$SUBNET" --lan-if "$LAN_IF" --wan-if "$WAN_IF" --lab-name "$LAB_NAME")
+  ARGS=(--mode "$MODE" --ccc-ip "$CCC_IP" --subnet "$SUBNET" --lan-if "$LAN_IF" --lab-name "$LAB_NAME")
   (( YES == 1 )) && ARGS+=(--yes)
   xg_info "Delegating production host setup to ccc-deploy/install.sh..."
   if [[ $EUID -eq 0 ]]; then
@@ -179,7 +175,6 @@ XG_LAB_NAME='${LAB_NAME}'
 XG_CCC_IP=${CCC_IP}
 XG_LAB_SUBNET=${SUBNET}
 XG_LAN_IF=${LAN_IF}
-XG_WAN_IF=${WAN_IF}
 XG_NETWORK_MODE=proxy_only
 XG_CA_DIR=/var/lib/xephyguard/ca
 XG_NET_STATE=/var/lib/xephyguard/net/state.json
@@ -207,7 +202,6 @@ else
     xg_set_env "$ENV_FILE" XG_CCC_IP "$CCC_IP"
     xg_set_env "$ENV_FILE" APP_URL "https://${CCC_IP}"
     xg_set_env "$ENV_FILE" XG_LAN_IF "$LAN_IF"
-    xg_set_env "$ENV_FILE" XG_WAN_IF "$WAN_IF"
     (( IP_ON_HOST == 0 && IP_EXPLICIT == 0 )) && xg_warn "Previous IP '$OLD_IP' not on this host; updated to '$CCC_IP'."
   fi
   if (( SUBNET_EXPLICIT == 1 )) || (( IP_ON_HOST == 0 )); then
