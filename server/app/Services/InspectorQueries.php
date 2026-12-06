@@ -128,8 +128,9 @@ class InspectorQueries
             'ai_traffic' => $agentAiTraffic->concat($proxyAiTraffic)->sortByDesc('at')->values(),
             'processes' => $ofTypes(['process_start', 'process_stop'], 200)
                 ->map(fn ($e) => ['at' => LabTime::fmt($e->occurred_at, $tz), 'type' => $e->type, 'pid' => $e->data['pid'] ?? null, 'exe' => $e->data['exe'] ?? '', 'rule' => $e->data['rule_id'] ?? '']),
-            'adapters' => Event::query()->where('pc_id', $pc->id)->where('type', 'net_adapter')->latest('occurred_at')
-                ->limit(30)->get(['occurred_at', 'data'])->map(fn ($e) => [
+            // The agent re-sends its full adapter list (e.g. on a mode switch): show each adapter once, newest state.
+            'adapters' => Event::query()->where('pc_id', $pc->id)->where('type', 'net_adapter')->latest('occurred_at')->latest('id')
+                ->limit(30)->get(['occurred_at', 'data'])->unique(fn ($e) => $e->data['name'] ?? '')->values()->map(fn ($e) => [
                     'at' => LabTime::fmt($e->occurred_at, $tz),
                     'change' => $e->data['change'] ?? '',
                     'name' => $e->data['name'] ?? '',
