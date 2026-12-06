@@ -28,7 +28,7 @@ live risk indicator, not a verdict. **Every alert is a flag for human review.**
 | Tile grey (offline) | PC off, agent stopped, network cut | if a session is running you also get a *Machine silent* alert; check the PC |
 | "Helper not running" alert | student closed the helper, or Wayland/RDP oddity | it restarts automatically; if repeated, log the student out and in |
 | PC "cannot see" window/clipboard | Linux Wayland session | use an X11 session for labs |
-| Sites not blocked during Test | PC uses another gateway/DNS, or not in the session | check DHCP gives the CCC as gateway + DNS; `doctor`; restart session |
+| Sites not blocked during Test | PC ignores the PAC or uses another DNS, or not in the session | check the PC's proxy settings show the PAC URL and DHCP gives the CCC as DNS; `doctor`; restart session |
 | Browser certificate warnings on PCs | lab CA not installed in that browser | reinstall the agent package / installer (it installs the CA) |
 | Google still shows AI Overview | PC does not trust the lab CA, or Google changed markup | install CA; admin: update fallback selectors in Settings |
 | Dashboard not updating live | WebSocket blocked | reload; `xephyguard-ccc logs reverb` |

@@ -5,7 +5,7 @@ The server (the "CCC") has two halves:
 | Half | What it does | Runs on |
 |---|---|---|
 | **Application** | dashboard, agent API (enroll, events, policy), live updates (Reverb), sessions, alerts, reports, scoring | Linux **or** Windows |
-| **Network layer** | DNS sinkhole (Unbound), firewall/gateway (nftables), web filter (mitmproxy) | **Linux only** (nftables and the transparent proxy need the Linux kernel) |
+| **Network layer** | DNS sinkhole (Unbound), input filter (nftables), web filter (mitmproxy) | **Linux only** (nftables and the transparent proxy need the Linux kernel) |
 
 Without the network layer, XephyGuard still works: the agents on the lab PCs detect AI tools, local
 LLMs, extensions, devices and paste/typing patterns and report them to the dashboard. Only blocking AI
@@ -39,8 +39,8 @@ Ports used on the lab network, all setups:
 
 ## A. Linux with Docker (production)
 
-Requirements: Ubuntu Server 22.04 or 24.04, 4 cores, 8 GB RAM, 100 GB disk. Two network cards for
-gateway mode, or one for proxy-only mode.
+Requirements: Ubuntu Server 22.04 or 24.04, 4 cores, 8 GB RAM, 100 GB disk, one network card on the
+lab LAN. `proxy_only` is the only network mode (gateway mode was removed, DECISIONS #42; branch `with-gateway`).
 
 ```bash
 sudo git clone <repo-url> /opt/xephyguard
@@ -48,7 +48,7 @@ cd /opt/xephyguard
 sudo ./ccc-deploy/install.sh
 ```
 
-The installer asks for the WAN and LAN cards, the CCC IP, the lab subnet and the lab name. It then
+The installer asks for the lab network card, the CCC IP, the lab subnet and the lab name. It then
 installs Docker and nftables, writes the secrets, creates the lab CA, starts everything and prints the
 dashboard URL. Next:
 
@@ -59,11 +59,8 @@ dashboard URL. Next:
 
 Full details, lab-network wiring and day-to-day commands are in [`SETUP_CCC.md`](SETUP_CCC.md).
 
-Single network card? Use proxy-only mode:
-```bash
-sudo ./ccc-deploy/install.sh --mode proxy_only
-```
-In this mode the lab router must send the lab's web traffic to the CCC (see `SETUP_CCC.md`).
+Lab PCs reach the web through the CCC's proxy by PAC, and the lab router hands out the CCC as DNS
+(see `SETUP_CCC.md`).
 
 ---
 
@@ -219,7 +216,7 @@ distro. `install.sh` installs Docker inside Ubuntu.
 sudo git clone <repo-url> /opt/xephyguard      # keep it inside Linux, not under /mnt/c (much faster)
 cd /opt/xephyguard
 ip -br addr                                    # mirrored mode shows the Windows adapters, e.g. eth0
-sudo ./ccc-deploy/install.sh --mode proxy_only --lan-if eth0 --wan-if eth0 \
+sudo ./ccc-deploy/install.sh --lan-if eth0 \
      --ccc-ip <Windows-PC-IP> --subnet 192.168.10.0/24 --lab-name "Lab 1"
 ```
 Open `https://<Windows-PC-IP>/` from another PC and finish the wizard. `sudo xephyguard-ccc doctor`
@@ -235,9 +232,8 @@ Arguments: -d Ubuntu-24.04 --exec /bin/sh -c "sleep infinity"
 The containers restart by themselves (`restart: unless-stopped`).
 
 ### Limits of the WSL2 setup
-* **Gateway mode is not supported.** Windows owns the network cards, so the lab cannot route through
-  the Linux firewall. Use proxy-only mode (the lab router sends DNS and web traffic to the server), or
-  run without the network layer and rely on the agents.
+* Proxy-only, as everywhere (the lab router hands out the server as DNS and PCs use the PAC), or run
+  without the network layer and rely on the agents.
 * Windows Update reboots stop the server until the scheduled task brings it back.
 * For a long-term lab, a cheap dedicated Linux box (setup A) is more reliable.
 
@@ -348,7 +344,7 @@ demo, prefer setup A or C.
 
 One self-contained package installs the CCC with bundled MySQL 8.4, Python environment, nginx config,
 mitmproxy web filter (`:8080`), screen gateway (`:8082`) and systemd / Windows services, in `proxy_only`
-mode (gateway / DNS mode is not offered). Build scripts live in `installers/linux-ccc/build-deb.sh` and
+mode (no lab DNS resolver). Build scripts live in `installers/linux-ccc/build-deb.sh` and
 `installers/windows-ccc/build-exe.sh`.
 
 ### Option E1: Ubuntu 24.04 `.deb` (tested in a clean VM)
