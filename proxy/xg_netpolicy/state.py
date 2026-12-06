@@ -21,14 +21,9 @@ GROUP_PRECEDENCE = ("exempt", "isolated", "allowlist", "test", "block_ai")
 
 log = logging.getLogger("xg-netpolicy.state")
 
-# VPN/tunnel ports block_ai PCs may not reach through the gateway (I-PROXY-18), as "port/proto".
-# Same list as data/network/proxy.yaml `vpn_ports` (a test keeps them equal); used when the state
-# document has no usable `vpn_ports` (missing, not a list, or nothing valid left).
-VPN_PORTS_DEFAULTS = ["51820/udp", "1194/udp", "1194/tcp", "500/udp", "4500/udp", "1723/tcp", "22/tcp", "1701/udp"]
-
 # Field types checked by validate() (I-PROXY-19). A wrong type rejects the document (ValueError).
 INT_FIELDS = ("version", "proxy_port", "agent_port")
-STR_FIELDS = ("ccc_ip", "lab_subnet", "lan_if", "wan_if")
+STR_FIELDS = ("ccc_ip", "lab_subnet")
 OPT_STR_FIELDS = ("events_url", "events_token")  # null (unset server config) is read as ""
 STR_LIST_FIELDS = ("always_block", "inspect_hosts")
 STR_LIST_DICT_FIELDS = ("categories", "path_rules", "group_categories")  # {name: [str, ...]}
@@ -44,25 +39,18 @@ class State:
     version: int = 0
     ccc_ip: str = "192.168.10.2"
     lab_subnet: str = "192.168.10.0/24"
-    lan_if: str = "lan0"
-    wan_if: str = "wan0"
     proxy_port: int = 8080
     agent_port: int = 8443
-    # None = the document has no (or a null) network_mode; generate then uses env XG_NETWORK_MODE
-    network_mode: str | None = None
     groups: dict[str, list[str]] = field(default_factory=lambda: {g: [] for g in BASE_GROUPS})
     categories: dict[str, list[str]] = field(default_factory=dict)
     path_rules: dict[str, list[str]] = field(default_factory=dict)
     group_categories: dict[str, list[str]] = field(default_factory=dict)
     always_block: list[str] = field(default_factory=lambda: ["doh"])
-    doh_ips: list[str] = field(default_factory=list)
     google: dict[str, Any] = field(default_factory=lambda: {"force_udm14": True, "udm14_clients": [], "hide_selectors": [], "strip_markers": []})
     inspect_hosts: list[str] = field(default_factory=list)
     log_urls: dict[str, Any] = field(default_factory=lambda: {"enabled": False})  # no `query` since server S-62
     events_url: str = ""
     events_token: str = ""
-    # "port/proto" (tcp|udp); validate() replaces a missing or unusable list with VPN_PORTS_DEFAULTS
-    vpn_ports: list[str] | None = None
     # PCs in a running session (I-PROXY-10); None = the document has no list, so a PC counts as in
     # a session when it is in test, block_ai or exempt (the server lists only those PCs today)
     session_clients: list[str] | None = None
@@ -104,22 +92,18 @@ class State:
         return cls.from_dict(json.loads(pathlib.Path(path).read_text()))
 
     def validate(self) -> None:
-        """Structural errors (wrong types, bad ccc_ip/lab_subnet/interface names) raise ValueError
-        and reject the document. A single bad PC entry in a group or in google.udm14_clients
-        (not a string, not an IPv4 address, outside lab_subnet) is dropped with a warning, so
-        one odd PC never stops a session from being enforced for all the others; so is a bad
-        doh_ips entry. Every field is type-checked first (I-PROXY-19): an integer ccc_ip or
+        """Structural errors (wrong types, bad ccc_ip/lab_subnet) raise ValueError and reject the
+        document. A single bad PC entry in a group or in google.udm14_clients (not a string, not an
+        IPv4 address, outside lab_subnet) is dropped with a warning, so one odd PC never stops a
+        session from being enforced for all the others. Every field is type-checked first (I-PROXY-19): an integer ccc_ip or
         lab_subnet would pass ipaddress and be rendered as e.g. 3232238085/32."""
         self._index = None
         self._check_types()
-        if self.network_mode is not None and not isinstance(self.network_mode, str):
-            raise ValueError(f"network_mode must be a string, not {_type_name(self.network_mode)}")
         # canonical text, so the Unbound/nft/proxy files only ever hold what ipaddress printed
         self.ccc_ip = str(ipaddress.ip_address(self.ccc_ip))
         net = ipaddress.ip_network(self.lab_subnet, strict=False)
         self.lab_subnet = str(net)
         self.skipped = []
-        self.doh_ips = self._doh_ips(self.doh_ips)
         groups: dict[str, list[str]] = {}
         for g, ips in self.groups.items():
             if not isinstance(ips, list):
@@ -134,7 +118,6 @@ class State:
             if not isinstance(udm, list):
                 raise ValueError(f"udm14_clients must be a list, not {type(udm).__name__}")
             self.google = {**self.google, "udm14_clients": self._pc_ips("udm14_clients", udm, net)}
-        self.vpn_ports = self._vpn_ports(self.vpn_ports)
         r = self.retention_days_raw
         if r is not None and (not isinstance(r, int) or isinstance(r, bool)):
             self.skipped.append(f"retention_days_raw: {r!r} (not an integer)")
@@ -144,9 +127,6 @@ class State:
             if not isinstance(self.session_clients, list):
                 raise ValueError(f"session_clients must be a list, not {_type_name(self.session_clients)}")
             self.session_clients = self._pc_ips("session_clients", self.session_clients, net)
-        for name in self.lan_if, self.wan_if:
-            if not isinstance(name, str) or not name.replace("-", "").replace("_", "").replace(".", "").isalnum():
-                raise ValueError(f"bad interface name {name!r}")
 
     def _check_types(self) -> None:
         """ValueError on any field of the wrong JSON type. bool is not accepted as int. An empty
@@ -177,8 +157,6 @@ class State:
         for k in STR_LIST_DICT_FIELDS:
             for name, v in getattr(self, k).items():
                 self._str_list(f"{k}.{name}", v)
-        if not isinstance(self.doh_ips, list):
-            raise ValueError(f"doh_ips must be a list, not {_type_name(self.doh_ips)}")
 
     @staticmethod
     def _str_list(where: str, v: Any) -> None:
@@ -187,22 +165,6 @@ class State:
         for e in v:
             if not isinstance(e, str):
                 raise ValueError(f"{where} entries must be strings, not {_type_name(e)} ({e!r})")
-
-    def _doh_ips(self, entries: list[Any]) -> list[str]:
-        """Resolver IPs/networks as ipaddress prints them; a bad entry (imported blocklist data) is
-        dropped with a warning instead of making nft -f fail for every set."""
-        kept: list[str] = []
-        for e in entries:
-            try:
-                if not isinstance(e, str):
-                    raise ValueError(f"not a string ({_type_name(e)})")
-                n = ipaddress.ip_network(e.strip(), strict=False)
-                kept.append(str(n.network_address) if n.prefixlen == n.max_prefixlen else str(n))
-            except ValueError as err:
-                reason = str(err) if not isinstance(e, str) else "not an IP address or network"
-                self.skipped.append(f"doh_ips: {e!r} ({reason})")
-                log.warning("doh_ips: skipping %r, %s", e, reason)
-        return kept
 
     def _pc_ips(self, where: str, entries: list[Any], net: ipaddress.IPv4Network | ipaddress.IPv6Network) -> list[str]:
         kept: list[str] = []
@@ -357,35 +319,6 @@ class State:
             self._allowlist_key[ip] = key
             if key is not None and self.allowlist_clients is not None:
                 self.allowlist_clients.setdefault(key, []).append(ip)
-
-    def _vpn_ports(self, entries: Any) -> list[str]:
-        """Canonical "port/proto" entries, de-duplicated in their order. A bad entry is dropped with
-        a warning; a missing list, a non-list or one with nothing valid left gives the defaults."""
-        if entries is None:
-            return list(VPN_PORTS_DEFAULTS)
-        if not isinstance(entries, list):
-            self.skipped.append(f"vpn_ports: {entries!r} (not a list)")
-            log.warning("vpn_ports is not a list (%s), using the built-in VPN ports", type(entries).__name__)
-            return list(VPN_PORTS_DEFAULTS)
-        kept: list[str] = []
-        for e in entries:
-            port, _, proto = e.strip().lower().partition("/") if isinstance(e, str) else ("", "", "")
-            if port.isascii() and port.isdigit() and 1 <= int(port) <= 65535 and proto in ("tcp", "udp"):
-                v = f"{int(port)}/{proto}"
-                if v not in kept:
-                    kept.append(v)
-            else:
-                self.skipped.append(f"vpn_ports: {e!r} (not port/tcp or port/udp)")
-                log.warning("vpn_ports: skipping %r, not port/tcp or port/udp", e)
-        if not kept:
-            log.warning("vpn_ports has no valid entry, using the built-in VPN ports")
-            return list(VPN_PORTS_DEFAULTS)
-        return kept
-
-    def vpn_port_numbers(self, proto: str) -> list[int]:
-        """Sorted port numbers of vpn_ports for "tcp" or "udp" (the vpn_<proto>_ports nft set)."""
-        ports = self.vpn_ports if self.vpn_ports is not None else VPN_PORTS_DEFAULTS
-        return sorted({int(p) for p, _, pr in (e.partition("/") for e in ports) if pr == proto})
 
     # -- derived views ------------------------------------------------------------------------
     def group_of(self, ip: str | None) -> str | None:

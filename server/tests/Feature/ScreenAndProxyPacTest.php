@@ -33,7 +33,7 @@ class ScreenAndProxyPacTest extends TestCase
     {
         $this->bootLab();
         [$pc] = $this->enrolledPc();
-        $form = ['lab_name' => 'Lab', 'network_mode' => 'proxy_only', 'ccc_ip' => '192.168.10.1', 'lab_subnet' => '192.168.10.0/24',
+        $form = ['lab_name' => 'Lab', 'ccc_ip' => '192.168.10.1', 'lab_subnet' => '192.168.10.0/24',
             'retention_days_raw' => 30, 'retention_days_reports' => 365, 'notice_text' => 'Monitored.', 'paste_alert_chars' => 800,
             'title_capture_always_on' => 'off', 'title_capture_practice' => 'app_only', 'title_capture_test' => 'app_only'];
         $admin = $this->user('admin');
@@ -47,16 +47,12 @@ class ScreenAndProxyPacTest extends TestCase
         $this->actingAs($admin)->get('/settings')->assertOk()->assertSee('name="screen_cpu_budget_pct"', false);
     }
 
-    public function test_proxy_pac_reflects_network_mode_and_policy_carries_pac_url(): void
+    public function test_proxy_pac_points_at_the_ccc_and_policy_carries_pac_url(): void
     {
         $this->bootLab();
         [$pc] = $this->enrolledPc();
 
-        Setting::put('network_mode', 'gateway');
         Setting::put('ccc_ip', '192.168.10.2');
-        $this->get('https://localhost/proxy.pac')->assertOk()->assertSee('return "DIRECT";', false);
-
-        Setting::put('network_mode', 'proxy_only');
         $this->get('https://localhost/proxy.pac')
             ->assertOk()
             ->assertHeader('Content-Type', 'application/x-ns-proxy-autoconfig; charset=utf-8')
@@ -71,7 +67,6 @@ class ScreenAndProxyPacTest extends TestCase
     {
         $lab = $this->bootLab();
         [$pc] = $this->enrolledPc('192.168.10.21');
-        Setting::put('network_mode', 'proxy_only');
         Setting::put('ccc_ip', '192.168.10.2');
         $fromPc = fn () => $this->withServerVariables(['REMOTE_ADDR' => '192.168.10.21'])->get('https://localhost/proxy.pac');
 
@@ -87,17 +82,13 @@ class ScreenAndProxyPacTest extends TestCase
     {
         $lab = $this->bootLab();
         $this->enrolledPc('192.168.10.21');
-        Setting::put('network_mode', 'proxy_only');
         Setting::put('ccc_ip', '192.168.10.2');
         app(SessionManager::class)->start($lab, $this->profile('Test: AI blocked'), 'EXAM');
 
-        foreach (['proxy_only', 'gateway'] as $mode) {
-            Setting::put('network_mode', $mode);
-            $this->withServerVariables(['REMOTE_ADDR' => '192.168.10.21'])->get('http://192.168.10.2/proxy.pac')
-                ->assertNotFound()
-                ->assertDontSee('FindProxyForURL', false)
-                ->assertHeader('Content-Type', 'text/plain; charset=utf-8');
-        }
+        $this->withServerVariables(['REMOTE_ADDR' => '192.168.10.21'])->get('http://192.168.10.2/proxy.pac')
+            ->assertNotFound()
+            ->assertDontSee('FindProxyForURL', false)
+            ->assertHeader('Content-Type', 'text/plain; charset=utf-8');
 
         // Behind nginx (dev-native) the scheme comes from a trusted X-Forwarded-Proto.
         $this->withServerVariables(['REMOTE_ADDR' => '127.0.0.1'])
@@ -115,7 +106,6 @@ class ScreenAndProxyPacTest extends TestCase
         $lab = $this->bootLab();
         [$pc] = $this->enrolledPc('192.168.10.21');
         $pb = app(PolicyService::class);
-        Setting::put('network_mode', 'proxy_only');
         Setting::put('ccc_ip', '192.168.10.2');
         $this->assertArrayNotHasKey('network_lock', $pb->forPc($pc));   // always-on: never locked
 
@@ -135,13 +125,8 @@ class ScreenAndProxyPacTest extends TestCase
             ->assertSessionHasErrors('network_lock');
         $this->assertSame('strict', $session->fresh()->network_lock);
 
-        // The sessions page offers the control only in proxy-only mode.
         $this->actingAs($assistant)->get('/sessions')->assertOk()->assertSee('Network: strict (proxy only)');
-        Setting::put('network_mode', 'gateway');
-        $this->assertArrayNotHasKey('network_lock', $pb->forPc($pc));   // the gateway enforces instead
-        $this->actingAs($assistant)->get('/sessions')->assertOk()->assertDontSee('Network: strict (proxy only)');
 
-        Setting::put('network_mode', 'proxy_only');
         $this->actingAs($assistant)->post('/sessions', ['course' => 'EXAM2', 'network_lock' => 'off',
             'profile_id' => $this->profile('Test: AI blocked')->id])->assertRedirect();
         $this->assertSame('off', $pb->forPc($pc)['network_lock']);

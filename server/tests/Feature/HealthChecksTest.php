@@ -80,7 +80,7 @@ class HealthChecksTest extends TestCase
             ->expectsOutputToContain('Missing: '.sys_get_temp_dir().'/<error>xg-missing</error>/state.json');
     }
 
-    /** S-63 (proxy Steps 23, 26): netpolicy's health.json and the proxy's proxy-stats.json are shown, read-only. */
+    /** S-63 (proxy Step 26): the proxy's proxy-stats.json is shown, read-only. */
     public function test_sidecar_health_and_proxy_counters_are_shown(): void
     {
         $this->bootLab();
@@ -96,21 +96,9 @@ class HealthChecksTest extends TestCase
         $put = fn (string $f, array $doc) => file_put_contents("$dir/$f", json_encode($doc));
 
         try {
-            // neither file yet: warnings, not errors
-            $this->assertSame(['ok' => false, 'level' => 'warning'], array_intersect_key($row('Gateway firewall sets'), ['ok' => 0, 'level' => 0]));
+            // no file yet: a warning, not an error
+            $this->assertArrayNotHasKey('Gateway firewall sets', array_column($this->doctorJson(), null, 'check'));
             $this->assertSame('No proxy-stats.json from the proxy yet', $row('Proxy event delivery')['detail']);
-
-            $put('health.json', ['nft_ok' => false, 'nft_error' => 'Error: Could not process rule', 'nft_skipped' => null,
-                'nft_failed_since' => '2026-11-25T08:00:00Z', 'nft_checked_at' => '2026-11-25T09:00:00Z']);
-            $r = $row('Gateway firewall sets');
-            $this->assertSame([false, 'error'], [$r['ok'], $r['level']]);
-            $this->assertSame('Loading the firewall sets fails since 2026-11-25T08:00:00Z: Error: Could not process rule', $r['detail']);
-            $this->assertSame(1, Artisan::call('xephyguard:doctor', ['--json' => true]));   // an error row fails the doctor
-
-            $put('health.json', ['nft_ok' => true, 'nft_checked_at' => '2026-11-25T09:05:00Z']);
-            $this->assertSame([true, 'Firewall sets loaded (checked 2026-11-25T09:05:00Z)'], [$row('Gateway firewall sets')['ok'], $row('Gateway firewall sets')['detail']]);
-            $put('health.json', ['nft_ok' => null, 'nft_skipped' => 'proxy_only mode']);
-            $this->assertSame('Not used: proxy_only mode', $row('Gateway firewall sets')['detail']);
 
             $stats = ['spilled' => 40, 'replayed' => 30, 'rejected' => 0, 'purged' => 0, 'spill_lost' => 0, 'queue_full' => 0,
                 'deduped_allowed' => 7, 'deduped_observed' => 2, 'queued' => 3, 'updated_at' => now()->getTimestamp() - 30];
@@ -129,7 +117,7 @@ class HealthChecksTest extends TestCase
             $this->assertSame('No proxy-stats.json from the proxy yet', $row('Proxy event delivery')['detail']);
 
             $this->actingAs($this->user('admin'))->get('/health')->assertOk()
-                ->assertSee('Gateway firewall sets')->assertSee('Not used: proxy_only mode')->assertSee('Proxy event delivery');
+                ->assertDontSee('Gateway firewall sets')->assertSee('Proxy event delivery');
         } finally {
             array_map('unlink', glob("$dir/*"));
             rmdir($dir);

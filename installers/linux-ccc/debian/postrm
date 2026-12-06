@@ -1,0 +1,32 @@
+#!/bin/sh
+# Remove keeps /var/lib/xephyguard (DB, CA, .env); purge deletes it and the service user (plan step 6.3).
+set -e
+SYSTEMD_DIR=/etc/systemd/system
+SYSTEMD_RUN=/run/systemd/system
+DATA_DIR=/var/lib/xephyguard
+RUN_DIR=/run/xephyguard
+SERVICE_USER=xephyguard
+SERVICES="xephyguard-nginx xephyguard-php xephyguard-reverb xephyguard-queue xephyguard-scheduler xephyguard-analysis xephyguard-proxy xephyguard-discovery xephyguard-screen xephyguard-mysql"
+
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+    for s in $SERVICES; do
+        rm -f "$SYSTEMD_DIR/$s.service"
+    done
+    rm -f "$SYSTEMD_DIR/xephyguard-.service.d/hardening.conf"
+    rmdir "$SYSTEMD_DIR/xephyguard-.service.d" 2>/dev/null || true
+    rm -rf "$RUN_DIR"
+    if [ -d "$SYSTEMD_RUN" ]; then
+        systemctl daemon-reload >/dev/null 2>&1 || true
+    fi
+fi
+
+if [ "$1" = purge ]; then
+    rm -rf "$DATA_DIR"
+    if getent passwd "$SERVICE_USER" >/dev/null 2>&1; then
+        deluser --quiet --system "$SERVICE_USER" >/dev/null 2>&1 || true
+    fi
+    if getent group "$SERVICE_USER" >/dev/null 2>&1; then
+        delgroup --quiet --system "$SERVICE_USER" >/dev/null 2>&1 || true
+    fi
+fi
+exit 0

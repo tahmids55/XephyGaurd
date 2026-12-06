@@ -44,6 +44,46 @@ class PistonClient
         'java' => ['java', 'Main.java'],
     ];
 
+    /** Required runtimes for doctor / health checks: config key => [Piston language, display label]. */
+    public const REQUIRED_LANGUAGES = [
+        'c' => ['c', 'C'],
+        'cpp' => ['c++', 'C++'],
+        'python' => ['python', 'Python'],
+        'java' => ['java', 'Java'],
+    ];
+
+    /**
+     * Queries GET /api/v2/runtimes on the configured code runner.
+     *
+     * @return array<string, list<string>>|null Piston language => installed versions, or null if unreachable / invalid
+     */
+    public function runtimes(): ?array
+    {
+        try {
+            $response = Http::timeout(3)->connectTimeout(2)->acceptJson()->get($this->url('/api/v2/runtimes'));
+        } catch (ConnectionException) {
+            return null;
+        }
+        if (! $response->successful() || ! str_starts_with(ltrim($response->body()), '[')) {
+            return null;
+        }
+        $rows = $response->json();
+        if (! is_array($rows) || ! array_is_list($rows)) {
+            return null;
+        }
+        $found = [];
+        foreach ($rows as $row) {
+            if (! is_array($row) || ! is_string($row['language'] ?? null) || $row['language'] === '') {
+                continue;
+            }
+            $lang = strtolower($row['language']);
+            $ver = is_string($row['version'] ?? null) ? $row['version'] : '';
+            $found[$lang][] = $ver;
+        }
+
+        return $found;
+    }
+
     /** @throws PistonFailed */
     public function execute(string $language, string $code, string $stdin = ''): RunResult
     {
@@ -97,10 +137,12 @@ class PistonClient
     /** @param array<string, mixed> $stage */
     private function result(array $stage, string $status, int $elapsedMs): RunResult
     {
-        [$stdout, $cutOut] = self::cut((string) ($stage['stdout'] ?? ''));
-        [$stderr, $cutErr] = self::cut((string) ($stage['stderr'] ?? ''));
+        // Native Windows runner programs emit CRLF; normalize to LF so stored runs and comparisons match Linux Piston.
+        [$stdout, $cutOut] = self::cut(EditorReplay::normalize((string) ($stage['stdout'] ?? '')));
+        [$stderr, $cutErr] = self::cut(EditorReplay::normalize((string) ($stage['stderr'] ?? '')));
         $message = $stage['message'] ?? null;
         if ($status !== 'ok' && $status !== 'runtime_error' && is_string($message) && $message !== '') {
+            $message = EditorReplay::normalize($message);
             [$stderr] = self::cut($stderr === '' ? $message : rtrim($stderr)."\n".$message);
         }
         $wall = $stage['wall_time'] ?? null;

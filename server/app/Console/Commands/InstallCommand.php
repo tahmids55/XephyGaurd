@@ -24,7 +24,7 @@ use InvalidArgumentException;
 
 /**
  * Native CCC install (DECISIONS #34). Part 1: data-folder `.env` with random secrets. Part 2: render ccc-deploy/native/
- * configs + register and enable the 10 services, MySQL datadir init + start, database + user,
+ * configs + register and enable the native services (10 Linux / 11 Windows), MySQL datadir init + start, database + user,
  * migrate, proxy_only settings, CA + server cert, bootstrap, mitmproxy's own interception CA + start all services. Safe to re-run: finished steps are recorded in
  * `{data_dir}/install-state.json` and skipped, so a failed run resumes where it stopped; EVERY_RUN steps run each time (upgrades). Every run appends to
  * `{data_dir}/install.log` (0600, secrets masked) with a plain-English fix for each error.
@@ -108,12 +108,11 @@ class InstallCommand extends Command
             'database' => fn () => ($e['DB_CONNECTION'] ?? '') === 'mysql' ? MysqlProvisioner::run($e) : 'not MySQL; skipped',
             'migrate' => fn () => $this->sub('migrate', ['--force' => true]),
             'proxy_only' => function () use ($e) {
-                Setting::put('network_mode', 'proxy_only');
                 foreach (['ccc_ip' => 'XG_CCC_IP', 'lab_subnet' => 'XG_LAB_SUBNET', 'lab_name' => 'XG_LAB_NAME'] as $k => $env) {
                     Setting::get($k) === null && Setting::put($k, (string) $e[$env]);
                 }
 
-                return 'network mode proxy_only';
+                return 'lab address and name';
             },
             'ca' => fn () => $this->sub('xephyguard:ca:init', ['--server-ip' => [(string) $e['XG_CCC_IP']]]),
             'bootstrap' => fn () => $this->sub('xephyguard:bootstrap'),
@@ -193,7 +192,6 @@ class InstallCommand extends Command
             'xephyguard.ccc_ip' => 'XG_CCC_IP', 'xephyguard.lab_subnet' => 'XG_LAB_SUBNET', 'xephyguard.lab_name' => 'XG_LAB_NAME'] as $k => $env) {
             isset($e[$env]) && config([$k => $e[$env]]);
         }
-        config(['xephyguard.network_mode' => 'proxy_only']);
         app()->forgetInstance('encrypter');
         Facade::clearResolvedInstance('encrypter');
         Cache::setDefaultDriver('array');   // the cache table does not exist before migrate
@@ -217,7 +215,7 @@ class InstallCommand extends Command
             return $this->laravel->make(ServiceManager::class);
         }
 
-        return PHP_OS_FAMILY === 'Windows' ? new WinswServiceManager($programDir.'/winsw/WinSW-x64.exe', $dataDir.'/services')
+        return PHP_OS_FAMILY === 'Windows' ? new WinswServiceManager($programDir.'/winsw/WinSW-x64.exe', $dataDir.'/services', $programDir)
             : new SystemdServiceManager;
     }
 

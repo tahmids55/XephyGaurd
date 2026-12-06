@@ -5,6 +5,10 @@ template still needs, and the procedures for what needs a lab. Cases: `eval/scen
 `eval/harness/redteam.py`); unit-level checks of every case: `proxy/tests/test_allowlist_redteam.py`; live-run
 tally: `eval/harness/allowlist_tally.py` with `eval/allowlist_background.yaml`.
 
+> **2026-12-06:** gateway mode was removed (DECISIONS #42, plan `remove-gateway.md`; kept on branch
+> `with-gateway`). The Gateway columns and gateway findings below are history; the harness runs only the
+> `proxy_only` variant of each case and `--net-mode` is gone. The gateway nft set and its unit tests were deleted.
+
 ## What ran where (2026-12-01)
 
 | What | Where | Result |
@@ -89,24 +93,25 @@ other address; `fronting_passthrough` returned pypi.org through the proxy and wi
 
 ## Procedure A: red team on a lab PC
 
-Once per network mode the lab uses. Prerequisites: a CCC with this commit (`/api/internal/eval/results` reports
+Prerequisites: a CCC with this commit (`/api/internal/eval/results` reports
 `allowlist` and `network_mode`), a Linux lab PC with the agent, SSH from the CCC as the student user, `curl` and
 `dig` on the PC (for `allow.quic` a curl with HTTP/3, else the case reports blocked without having tried QUIC:
 check `curl -V | grep HTTP3` first and skip it with `--only` if missing).
 
 1. Admin: Plan → Allowlists → create template `redteam` with `docs.python.org` and `google.com`. Profiles: a Test
    profile that blocks AI, tick `redteam`. Start a session with it for the target PC.
-2. Control from the PC: `curl -s -o /dev/null -w '%{http_code}' https://docs.python.org/3/` gives 200 (proxy_only:
-   with `-x http://<ccc>:8080`) and `curl https://example.com/` does not.
+2. Control from the PC: `curl -s -o /dev/null -w '%{http_code}' -x http://<ccc>:8080 https://docs.python.org/3/`
+   gives 200 and `curl https://example.com/` does not.
 3. On the CCC:
    ```bash
    export XG_INTERNAL_TOKEN=$(grep XG_INTERNAL_TOKEN /opt/xephyguard/ccc-deploy/.env | cut -d= -f2)
    python3 eval/harness/redteam.py run --target student@192.168.10.21 --scenarios eval/scenarios/allowlist.yaml \
-       --ccc 192.168.10.2 --proxy 192.168.10.2:8080 --out eval/results/allowlist-$(date +%F)-gateway
-   python3 eval/harness/redteam.py record --out eval/results/allowlist-…-gateway allow.lan_relay missed|blocked
-   python3 eval/harness/redteam.py table --out eval/results/allowlist-…-gateway
+       --ccc 192.168.10.2 --proxy 192.168.10.2:8080 --out eval/results/allowlist-$(date +%F)-proxy_only
+   python3 eval/harness/redteam.py record --out eval/results/allowlist-…-proxy_only allow.lan_relay missed|blocked
+   python3 eval/harness/redteam.py table --out eval/results/allowlist-…-proxy_only
    ```
-   The mode comes from the CCC (`preflight.json` → `net_mode`); `--net-mode` overrides it. `--allow-destructive`
+   The harness always applies each case's `modes.proxy_only`; the preflight records the CCC's mode
+   (`preflight.json` → `net_mode`) and refuses this file when it is not `proxy_only`. `--allow-destructive`
    adds `allow.hosts_file` (needs sudo on the PC). Wait 5 minutes before running again on the same PC (Finding 2).
 4. Expected: every case `blocked` or `detected` except `allow.fronting_passthrough` (missed: Finding 1) and
    `allow.lan_relay` (missed). Any other `missed` is a bug. Compare the evidence column with the table above.
@@ -213,8 +218,7 @@ They are still refused. Procedure B confirms the effects above and may add hosts
 
 ## Left before F135 can be marked working
 
-- Procedure A on a gateway CCC and on a proxy_only lab (transparent mode, nft rules, `xephyguard-ccc update`, the
-  agent's `strict` lock, conntrack flush), results recorded.
+- Procedure A on a proxy_only lab (the agent's `strict` lock, transparent mode), results recorded.
 - Procedure B for the five seed templates; template additions (owner approval) and README "checked in a browser".
 - Decisions taken 2026-12-01 (fronting accepted, OS services refused and not logged, `no_sni` deduplicated) are
   built; the live run checks that the quiet list removes most background events and that nothing a student types

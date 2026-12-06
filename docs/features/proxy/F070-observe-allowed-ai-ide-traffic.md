@@ -1,7 +1,7 @@
 # F70. Observe allowed AI/IDE traffic ⚠PRIV
 
 - **Component:** proxy (also: server)
-- **Area:** 12. Network enforcement (gateway, DNS, proxy)
+- **Area:** 12. Network enforcement (DNS, proxy)
 - **Source:** [docs/FEATURES.md](../../FEATURES.md) (status legend, roles, `S/` = `server/app/`, `A/` = `agent/`)
 
 - **What:** when AI is allowed, the proxy still records host + path of AI/IDE requests and raises

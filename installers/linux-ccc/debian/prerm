@@ -1,0 +1,20 @@
+#!/bin/sh
+# Stops and disables the native CCC services when the package is removed (plan step 6.3).
+set -e
+SYSTEMD_DIR=/etc/systemd/system
+SYSTEMD_RUN=/run/systemd/system
+SERVICES="xephyguard-nginx xephyguard-php xephyguard-reverb xephyguard-queue xephyguard-scheduler xephyguard-analysis xephyguard-proxy xephyguard-discovery xephyguard-screen xephyguard-mysql"
+
+[ -d "$SYSTEMD_RUN" ] || exit 0
+
+case "$1" in
+    remove|deconfigure)
+        for s in $SERVICES; do
+            if [ -f "$SYSTEMD_DIR/$s.service" ] || systemctl is-enabled --quiet "$s.service" 2>/dev/null; then
+                systemctl stop "$s.service" || true
+                systemctl disable --quiet "$s.service" 2>/dev/null || true
+            fi
+        done
+        ;;
+esac
+exit 0

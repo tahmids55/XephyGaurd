@@ -38,8 +38,8 @@ def doc():
     """Shaped like NetworkPolicyWriter's document (server AllowlistNetStateTest): PCs .21 and .23 on
     python-docs (p7), .22 block_ai, .24 test, .25 isolated; the allowlist profile blocks ai + ide."""
     return {
-        "version": 31, "network_mode": "gateway", "ccc_ip": "192.168.10.2", "lab_subnet": "192.168.10.0/24",
-        "lan_if": "lan0", "wan_if": "wan0", "proxy_port": 8080, "agent_port": 8443,
+        "version": 31, "network_mode": "proxy_only", "ccc_ip": "192.168.10.2", "lab_subnet": "192.168.10.0/24",
+        "proxy_port": 8080, "agent_port": 8443,
         "groups": {"test": ["192.168.10.24"], "block_ai": ["192.168.10.22"], "isolated": ["192.168.10.25"],
                    "exempt": [], "allowlist": ["192.168.10.21", "192.168.10.23"]},
         "categories": {"ai": ["openai.com", "chatgpt.com", "gemini.google.com", "ai.pypi.org"],
@@ -47,9 +47,9 @@ def doc():
                        "doh": ["dns.google", "use-application-dns.net", "doh.pypi.org"]},
         "path_rules": {},
         "group_categories": {"test": ["ai", "ide"], "block_ai": ["ai"], "allowlist": ["ai", "ide"]},
-        "always_block": ["doh"], "doh_ips": ["8.8.8.8"],
+        "always_block": ["doh"],
         "google": {"force_udm14": True, "hide_selectors": [], "strip_markers": []},
-        "inspect_hosts": [], "vpn_ports": ["51820/udp"],
+        "inspect_hosts": [],
         "session_clients": ["192.168.10.21", "192.168.10.22", "192.168.10.23", "192.168.10.24", "192.168.10.25"],
         "log_urls": {"enabled": False}, "retention_days_raw": 30, "events_url": "https://192.168.10.2/internal",
         "allowlists": {"p7": list(PY_DOCS)},

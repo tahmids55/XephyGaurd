@@ -5,7 +5,7 @@ The server (the "CCC") has two halves:
 | Half | What it does | Runs on |
 |---|---|---|
 | **Application** | dashboard, agent API (enroll, events, policy), live updates (Reverb), sessions, alerts, reports, scoring | Linux **or** Windows |
-| **Network layer** | DNS sinkhole (Unbound), firewall/gateway (nftables), web filter (mitmproxy) | **Linux only** (nftables and the transparent proxy need the Linux kernel) |
+| **Network layer** | DNS sinkhole (Unbound), input filter (nftables), web filter (mitmproxy) | **Linux only** (nftables and the transparent proxy need the Linux kernel) |
 
 Without the network layer, XephyGuard still works: the agents on the lab PCs detect AI tools, local
 LLMs, extensions, devices and paste/typing patterns and report them to the dashboard. Only blocking AI
@@ -19,26 +19,28 @@ Pick one setup:
 | **B** | Linux, native (no Docker) | development, demos | optional |
 | **C** | Windows + WSL2 (Ubuntu inside Windows) | a lab whose only server is a Windows PC | proxy-only, untested |
 | **D** | Windows, native (PHP, nginx and Python for Windows) | development, demos | no |
+| **E** | Native CCC installer (`.deb` on Ubuntu 24.04, `.exe` on Windows 10/11) | single-package lab install without Docker | proxy-only |
 
-> Setups A and B were tested end to end. C and D follow the same steps on a different OS but have
-> **not been run on a real Windows machine yet**. Please report problems.
+> Setups A and B were tested end to end; Setup E (`.deb`) passed an Ubuntu 24.04 VM test (`docs/EVALUATION.md`).
+> Setups C, D and Setup E's Windows `.exe` have **not been run end-to-end on a real Windows machine yet**. Please report problems.
 
 Ports used on the lab network, all setups:
 
 | Port | What |
 |---|---|
-| TCP 80 | CA certificate (`/ca.crt`), agent installers, student notice |
+| TCP 80 | CA certificate (`/ca.crt`), agent installers, student notice, PAC file (`/proxy.pac`) |
 | TCP 443 | dashboard |
 | TCP 8443 | agents (TLS 1.3 with client certificates) |
 | UDP 47474 | agent auto-discovery (optional; you can give agents the IP instead) |
-| UDP/TCP 53, TCP 8080 | DNS and web filter (setup A, C only) |
+| UDP/TCP 53 | DNS sinkhole (setup A, C only) |
+| TCP 8080 | web filter / proxy (setup A, C, E) |
 
 ---
 
 ## A. Linux with Docker (production)
 
-Requirements: Ubuntu Server 22.04 or 24.04, 4 cores, 8 GB RAM, 100 GB disk. Two network cards for
-gateway mode, or one for proxy-only mode.
+Requirements: Ubuntu Server 22.04 or 24.04, 4 cores, 8 GB RAM, 100 GB disk, one network card on the
+lab LAN. `proxy_only` is the only network mode (gateway mode was removed, DECISIONS #42; branch `with-gateway`).
 
 ```bash
 sudo git clone <repo-url> /opt/xephyguard
@@ -46,7 +48,7 @@ cd /opt/xephyguard
 sudo ./ccc-deploy/install.sh
 ```
 
-The installer asks for the WAN and LAN cards, the CCC IP, the lab subnet and the lab name. It then
+The installer asks for the lab network card, the CCC IP, the lab subnet and the lab name. It then
 installs Docker and nftables, writes the secrets, creates the lab CA, starts everything and prints the
 dashboard URL. Next:
 
@@ -57,11 +59,8 @@ dashboard URL. Next:
 
 Full details, lab-network wiring and day-to-day commands are in [`SETUP_CCC.md`](SETUP_CCC.md).
 
-Single network card? Use proxy-only mode:
-```bash
-sudo ./ccc-deploy/install.sh --mode proxy_only
-```
-In this mode the lab router must send the lab's web traffic to the CCC (see `SETUP_CCC.md`).
+Lab PCs reach the web through the CCC's proxy by PAC, and the lab router hands out the CCC as DNS
+(see `SETUP_CCC.md`).
 
 ---
 
@@ -217,7 +216,7 @@ distro. `install.sh` installs Docker inside Ubuntu.
 sudo git clone <repo-url> /opt/xephyguard      # keep it inside Linux, not under /mnt/c (much faster)
 cd /opt/xephyguard
 ip -br addr                                    # mirrored mode shows the Windows adapters, e.g. eth0
-sudo ./ccc-deploy/install.sh --mode proxy_only --lan-if eth0 --wan-if eth0 \
+sudo ./ccc-deploy/install.sh --lan-if eth0 \
      --ccc-ip <Windows-PC-IP> --subnet 192.168.10.0/24 --lab-name "Lab 1"
 ```
 Open `https://<Windows-PC-IP>/` from another PC and finish the wizard. `sudo xephyguard-ccc doctor`
@@ -233,9 +232,8 @@ Arguments: -d Ubuntu-24.04 --exec /bin/sh -c "sleep infinity"
 The containers restart by themselves (`restart: unless-stopped`).
 
 ### Limits of the WSL2 setup
-* **Gateway mode is not supported.** Windows owns the network cards, so the lab cannot route through
-  the Linux firewall. Use proxy-only mode (the lab router sends DNS and web traffic to the server), or
-  run without the network layer and rely on the agents.
+* Proxy-only, as everywhere (the lab router hands out the server as DNS and PCs use the PAC), or run
+  without the network layer and rely on the agents.
 * Windows Update reboots stop the server until the scheduled task brings it back.
 * For a long-term lab, a cheap dedicated Linux box (setup A) is more reliable.
 
@@ -339,6 +337,79 @@ To start everything automatically, wrap each command in a Windows service with
 [NSSM](https://nssm.cc) (`nssm install xg-web C:\php\php.exe artisan serve --host=127.0.0.1 --port=8000`,
 with the app directory set to `C:\xephyguard\server`) or use Task Scheduler. For anything beyond a
 demo, prefer setup A or C.
+
+---
+
+## E. Native CCC installer (no Docker, no WSL; `proxy_only` only)
+
+One self-contained package installs the CCC with bundled MySQL 8.4, Python environment, nginx config,
+mitmproxy web filter (`:8080`), screen gateway (`:8082`) and systemd / Windows services, in `proxy_only`
+mode (no lab DNS resolver). Build scripts live in `installers/linux-ccc/build-deb.sh` and
+`installers/windows-ccc/build-exe.sh`.
+
+### Option E1: Ubuntu 24.04 `.deb` (tested in a clean VM)
+
+Requirements: Ubuntu 24.04 x64, 4+ GB RAM, 20 GB free on `/var/lib`, ports `80, 443, 8443, 8080, 3306`
+(TCP) and `47474` (UDP) free, fixed IP, and **no** XephyGuard agent on the same host (both use
+`/var/lib/xephyguard`).
+
+```bash
+sudo apt update
+sudo apt install ./xephyguard-server_<version>_amd64.deb
+sudo xephyguard-server setup --ccc-ip=192.168.10.2 --lab-subnet=192.168.10.0/24 --lab-name="Lab 1"
+sudo xephyguard-server doctor
+```
+
+* Program files live in `/opt/xephyguard`; state, DB, CA and logs live in `/var/lib/xephyguard`.
+* Runs 10 systemd units (`xephyguard-{nginx,php,mysql,reverb,queue,scheduler,analysis,proxy,discovery,screen}`
+  under system user `xephyguard`). Note: the Linux `.deb` has no LMS code runner (Docker setup A uses Piston).
+* First-run wizard: open `https://127.0.0.1/setup` on the CCC, or `https://<CCC-IP>/setup` from another PC
+  with the setup token printed by `setup`.
+* Uninstall: `sudo apt remove xephyguard-server` stops and removes the 10 units while keeping
+  `/var/lib/xephyguard`; `sudo apt purge xephyguard-server` deletes `/var/lib/xephyguard` and the
+  `xephyguard` user.
+
+### Option E2: Windows 10 / 11 `.exe` (not yet run end-to-end on Windows)
+
+Requirements: 64-bit Windows 10 or 11, administrator privileges, 4+ GB RAM, 20 GB free, ports
+`80, 443, 8443, 8080, 3306` (TCP) and `47474` (UDP) free, fixed IP.
+
+1. Run `XephyGuard-Server-Setup-<version>.exe` as Administrator and pick the lab IP/subnet and lab name.
+2. Setup unpacks into `C:\Program Files\XephyGuard Server` (read-only) and stores state in
+   `C:\ProgramData\XephyGuard Server` (locked down to `SYSTEM`, `Administrators` and per-service virtual
+   accounts `NT SERVICE\xephyguard-*`), configures Windows Firewall rules (group `XephyGuard Server`, lab
+   subnet only), trusts the lab CA in `LocalMachine\Root` on the CCC PC, and starts 11 WinSW services.
+3. Unlike the `.deb`, the Windows package also runs the 11th service `xephyguard-runner` (`127.0.0.1:2000`,
+   LPAC AppContainer sandbox + Job Object limits) with bundled MinGW-w64, Python and Temurin JDK for LMS
+   coding exams.
+4. Manage services and view logs from the **Start Menu** (`Start`, `Stop`, `XephyGuard Server Status` via
+   `xephyguard-server.ps1`).
+5. Uninstall from Windows Apps & Features: stops and removes all 11 services, deletes the `XephyGuard Server`
+   firewall group and removes the lab CA from `LocalMachine\Root`; prompts (default **No**) before deleting
+   `C:\ProgramData\XephyGuard Server`.
+
+### Backup, restore and migrating from Docker (Setup E)
+
+Run with `XG_ENV_DIR` and `LARAVEL_STORAGE_PATH` pointing at the data folder (`/var/lib/xephyguard` on
+Ubuntu with `/opt/xephyguard/server/artisan`; `C:\ProgramData\XephyGuard Server` on Windows with
+`C:\Program Files\XephyGuard Server\server\artisan`):
+
+```bash
+# Back up DB dump, CA, interception CA and .env into one 0600 zip archive
+php /opt/xephyguard/server/artisan xephyguard:backup /path/to/backup-dir --data-dir=... --program-dir=...
+
+# Restore into a new or existing (--force) native data folder, then refresh templates/ACLs/services
+php /opt/xephyguard/server/artisan xephyguard:restore /path/to/xephyguard-backup-....zip --data-dir=... --program-dir=...
+php /opt/xephyguard/server/artisan xephyguard:install --data-dir=... --program-dir=... --ccc-ip=... --lab-subnet=... --lab-name="..."
+php /opt/xephyguard/server/artisan xephyguard:doctor
+
+# Import a Docker `xephyguard-ccc backup` directory directly into Setup E
+php /opt/xephyguard/server/artisan xephyguard:import-docker /path/to/docker-backup-dir --data-dir=... --program-dir=...
+```
+
+> In `proxy_only` mode (Setup E), configure the lab router to block direct HTTP/HTTPS/DoT (ports 80, 443, 853)
+> and point lab PCs to the proxy on `<CCC-IP>:8080` (the agent also configures browser PAC hints and, in
+> strict/allowlist sessions, blocks direct outbound connections on the lab PC itself).
 
 ---
 

@@ -20,7 +20,7 @@ class NetworkSeedTest extends TestCase
 {
     use BuildsLab, RefreshDatabase;
 
-    private const FORM = ['lab_name' => 'Lab', 'network_mode' => 'gateway', 'ccc_ip' => '192.168.10.1', 'lab_subnet' => '192.168.10.0/24',
+    private const FORM = ['lab_name' => 'Lab', 'ccc_ip' => '192.168.10.1', 'lab_subnet' => '192.168.10.0/24',
         'retention_days_raw' => 30, 'retention_days_reports' => 365, 'notice_text' => 'Monitored.', 'paste_alert_chars' => 800,
         'title_capture_always_on' => 'off', 'title_capture_practice' => 'app_only', 'title_capture_test' => 'app_only'];
 

@@ -33,7 +33,6 @@ class AllowlistNetworkLockTest extends TestCase
 
     private function proxyOnly(): void
     {
-        Setting::put('network_mode', 'proxy_only');
         Setting::put('ccc_ip', '192.168.10.2');
     }
 
@@ -74,12 +73,6 @@ class AllowlistNetworkLockTest extends TestCase
             $sm->stop($session);
             $this->assertArrayNotHasKey('network_lock', $pb->forPc($pc));   // no session: Always-on, never locked
         }
-
-        // the gateway enforces instead (nft allowlist_clients): no lock in the policy
-        $session = $sm->start($lab, $this->profile('Test: AI blocked'), 'CS102');
-        Setting::put('network_mode', 'gateway');
-        $this->assertArrayNotHasKey('network_lock', $pb->forPc($pc));
-        $sm->stop($session);
     }
 
     public function test_without_templates_the_session_lock_is_unchanged_and_picks_change_the_version(): void

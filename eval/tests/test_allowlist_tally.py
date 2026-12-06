@@ -101,7 +101,7 @@ class _Ccc(http.server.BaseHTTPRequestHandler):
             {"host": "b.example", "layer": "sni", "action": "blocked", "category": "allowlist",
              "occurred_at": "2026-12-01T12:00:00Z"}], "server_time_ms": 1}
         if not type(self).old:
-            res |= {"allowlist": ["python-docs"], "network_mode": "gateway"}
+            res |= {"allowlist": ["python-docs"], "network_mode": "proxy_only"}
         body = json.dumps(res).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")

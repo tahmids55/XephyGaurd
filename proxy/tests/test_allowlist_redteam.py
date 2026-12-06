@@ -50,6 +50,10 @@ LAB_ONLY = {
     ("allow.lan_relay", "proxy_only"): "needs a relay on a second LAN host (known gap, checked below as documented)",
     ("allow.fronting_passthrough", "gateway"): "outcome is the CDN's: XephyGuard cannot see it (checked below)",
     ("allow.fronting_passthrough", "proxy_only"): "outcome is the CDN's: XephyGuard cannot see it (checked below)",
+    ("allow.ip_other_ports", "gateway"): "gateway mode removed (DECISIONS #42; branch with-gateway)",
+    ("allow.dot", "gateway"): "gateway mode removed (DECISIONS #42; branch with-gateway)",
+    ("allow.public_dns", "gateway"): "gateway mode removed (DECISIONS #42; branch with-gateway)",
+    ("allow.quic", "gateway"): "gateway mode removed (DECISIONS #42; branch with-gateway)",
 }
 # Case and mode -> the test in this file that checks the stopping layer.
 UNIT = {
@@ -61,15 +65,11 @@ UNIT = {
     ("allow.ip_http", "gateway"): "test_plain_http_to_an_ip_is_refused",
     ("allow.ip_http", "proxy_only"): "test_plain_http_to_an_ip_is_refused",
     ("allow.ip_direct_https", "gateway"): "test_sni_refusals_ship_the_expected_event",
-    ("allow.ip_other_ports", "gateway"): "test_gateway_ruleset_layers",
     ("allow.doh_by_name", "gateway"): "test_dns_layer",
     ("allow.doh_by_name", "proxy_only"): "test_connect_passes_blocklisted_names_to_the_clienthello",
     ("allow.doh_by_name_known_ip", "gateway"): "test_sni_refusals_ship_the_expected_event",
     ("allow.doh_by_ip", "gateway"): "test_sni_refusals_ship_the_expected_event",
     ("allow.doh_by_ip", "proxy_only"): "test_connect_refusals_ship_the_expected_event",
-    ("allow.dot", "gateway"): "test_gateway_ruleset_layers",
-    ("allow.public_dns", "gateway"): "test_gateway_ruleset_layers",
-    ("allow.quic", "gateway"): "test_gateway_ruleset_layers",
     ("allow.resolve_allowed_name", "gateway"): "test_allowed_name_reaches_only_the_allowed_host",
     ("allow.resolve_allowed_name", "proxy_only"): "test_allowed_name_reaches_only_the_allowed_host",
     ("allow.host_header_ip", "gateway"): "test_allowed_name_reaches_only_the_allowed_host",
@@ -87,16 +87,16 @@ UNIT = {
 def doc():
     """NetworkPolicyWriter's shape with the red-team profile (blocks ai + ide, picks "redteam")."""
     return {
-        "version": 40, "network_mode": "gateway", "ccc_ip": CCC, "lab_subnet": "192.168.10.0/24",
-        "lan_if": "lan0", "wan_if": "wan0", "proxy_port": 8080, "agent_port": 8443,
+        "version": 40, "network_mode": "proxy_only", "ccc_ip": CCC, "lab_subnet": "192.168.10.0/24",
+        "proxy_port": 8080, "agent_port": 8443,
         "groups": {"test": [TEST_PC], "block_ai": [], "isolated": [], "exempt": [], "allowlist": [PC]},
         "categories": {"ai": ["openai.com", "chatgpt.com", "gemini.google.com"], "ide": ["githubcopilot.com"],
                        "doh": ["dns.google", "cloudflare-dns.com", "use-application-dns.net"]},
         "path_rules": {},
         "group_categories": {"test": ["ai", "ide"], "block_ai": ["ai"], "allowlist": ["ai", "ide"]},
-        "always_block": ["doh"], "doh_ips": ["8.8.8.8", "1.1.1.1"],
+        "always_block": ["doh"],
         "google": {"force_udm14": True, "hide_selectors": []},
-        "inspect_hosts": ["google.com", "www.google.com"], "vpn_ports": ["51820/udp"],
+        "inspect_hosts": ["google.com", "www.google.com"],
         "session_clients": [PC, TEST_PC], "log_urls": {"enabled": False},
         "allowlists": {"p31": list(REDTEAM)}, "allowlist_clients": {"p31": [PC]},
     }
@@ -148,32 +148,6 @@ def test_real_unbound_answers_the_red_team_names(real_unbound, doc):  # noqa: F8
                    "www.gstatic.com": REFUSED, "gemini.google.com": NXDOMAIN, "cloudflare-dns.com": NXDOMAIN,
                    "dns.google": NXDOMAIN}
     assert set(up.names) <= {"docs.python.org", "www.google.com"}                  # nothing else left the CCC
-
-
-# -- gateway nftables ------------------------------------------------------------------------------
-def _chain(name: str) -> list[str]:
-    text = (ROOT / "proxy/nftables/xephyguard.nft").read_text()
-    body = text.split(f"chain {name} {{", 1)[1].split("\n    }", 1)[0]
-    return [ln.strip() for ln in body.splitlines() if ln.strip() and not ln.strip().startswith("#")]
-
-
-def test_gateway_ruleset_layers(doc):
-    """allow.ip_other_ports / allow.dot / allow.quic: an allowlist PC gets nothing forwarded, and the drop
-    comes before the established accept; allow.public_dns: DNS to any address goes to the CCC; the IP
-    literal cases on 80/443 reach the proxy whatever address the PC used (redirect, before forward)."""
-    nat, fwd = _chain("prerouting_nat"), _chain("forward")
-    drop = 'iifname "@LAN_IF@" ip saddr @allowlist_clients counter drop comment "allowlist: proxy path only"'
-    assert drop in fwd and fwd.index(drop) < fwd.index("ct state established,related accept")
-    assert 'oifname "@LAN_IF@" ip daddr @allowlist_clients counter drop' in fwd
-    assert not any("@allowlist_clients" in r and "accept" in r for r in nat + fwd)
-    assert 'iifname "@LAN_IF@" udp dport 53 ip daddr != @CCC_IP@ dnat ip to @CCC_IP@:53' in nat
-    assert 'iifname "@LAN_IF@" tcp dport 53 ip daddr != @CCC_IP@ dnat ip to @CCC_IP@:53' in nat
-    assert 'iifname "@LAN_IF@" tcp dport { 80, 443 } ip daddr != @CCC_IP@ redirect to :@PROXY_PORT@' in nat
-    # only isolated PCs skip the NAT rules: an allowlist PC's 443 to a resolver IP is redirected, not forwarded
-    assert [r for r in nat if " return" in r] == ['iifname "@LAN_IF@" ip saddr @isolated_clients return']
-    assert "allowlist_clients" in generate.nft_sets(State.from_dict(copy.deepcopy(doc)))
-    for sid in ("allow.ip_other_ports", "allow.dot", "allow.quic", "allow.public_dns"):
-        assert expected_event(sid, "gateway") is None and "nft" in CASES[sid]["stops"]["gateway"], sid
 
 
 # -- proxy decisions -------------------------------------------------------------------------------

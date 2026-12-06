@@ -291,7 +291,7 @@ TEST_CASE("network lock follows the session in proxy_only mode only") {
     h.agent->apply_policy(pol(Mode::test, "proxy_only", "strict"));
     CHECK(h.iso->lock_calls == calls);  // unchanged policy: no rule churn
 
-    // Gateway mode (the gateway enforces) and Always-on never lock the PC.
+    // A mode other than proxy_only ("gateway" from an older CCC, DECISIONS #42) and Always-on never lock the PC.
     h.agent->apply_policy(pol(Mode::test, "gateway", "strict"));
     CHECK(h.iso->lock == NetworkLock::off);
     h.agent->apply_policy(pol(Mode::always_on, "proxy_only", "strict"));

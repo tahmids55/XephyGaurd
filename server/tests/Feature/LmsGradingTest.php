@@ -166,10 +166,62 @@ class LmsGradingTest extends TestCase
     public function test_output_comparison_ignores_only_line_ends_and_trailing_whitespace(): void
     {
         $this->assertTrue(OutputMatch::equal("a b\n1\n", "a b  \r\n1\t\r\n\r\n\n"));
-        $this->assertFalse(OutputMatch::equal("a b\n", "a  b\n"));
-        $this->assertFalse(OutputMatch::equal("a\nb\n", "a\n\nb\n"));
-        $this->assertFalse(OutputMatch::equal("x\n", " x\n"));
-        $this->assertFalse(OutputMatch::passes(new RunResult("x\n", '', 0, 1, 'ok', true), "x\n"));   // cut output
+        $this->assertTrue(OutputMatch::equal("a\r\n\r\nb\r\n", "a\n\nb\n"));
+        $this->assertTrue(OutputMatch::equal("a\rb\r", "a\r\nb\r\n"));
+        $this->assertTrue(OutputMatch::equal('', "\r\n\r\n"));
+        $this->assertTrue(OutputMatch::equal('', " \t\r\n"));
+        $this->assertFalse(OutputMatch::equal("a b\n", "a  b\r\n"));
+        $this->assertFalse(OutputMatch::equal("a\nb\n", "a\r\n\r\nb\r\n"));
+        $this->assertFalse(OutputMatch::equal("x\n", " x\r\n"));
+        $this->assertFalse(OutputMatch::passes(new RunResult("x\r\n", '', 0, 1, 'ok', true), "x\n"));   // cut output
+        $this->assertFalse(OutputMatch::passes(new RunResult("x\r\n", '', 1, 1, 'runtime_error', false), "x\n"));
+    }
+
+    public function test_grading_and_review_normalize_crlf_across_runner_output_stdin_expected_and_code(): void
+    {
+        $exam = Exam::factory()->code()->open()->pin('551122')->create(['duration_min' => 30]);
+        $q = Question::factory()->code('c')->create(['exam_id' => $exam->id, 'starter_code' => '']);
+        // Mix of LF and CRLF expected_stdout + CRLF stdin + empty expected output.
+        $c1 = CodeTestCase::factory()->create(['question_id' => $q->id, 'stdin' => "1\r\n2\r\n", 'expected_stdout' => "line 1\n\nline 2\n", 'points' => 4, 'hidden' => false]);
+        $c2 = CodeTestCase::factory()->create(['question_id' => $q->id, 'stdin' => "empty\r\n", 'expected_stdout' => "\r\n", 'points' => 3, 'hidden' => true]);
+        $c3 = CodeTestCase::factory()->create(['question_id' => $q->id, 'stdin' => "bad\r\n", 'expected_stdout' => "ok\r\n", 'points' => 3, 'hidden' => true]);
+
+        Http::fake(function (HttpRequest $request) {
+            return match ($request['stdin']) {
+                "1\n2\n" => Http::response(['language' => 'c', 'version' => '16.2.0', 'run' => [
+                    'stdout' => "line 1 \r\n\r\nline 2\t\r\n\r\n", 'stderr' => "warn 1\r\nwarn 2\r\n",
+                    'code' => 0, 'signal' => null, 'message' => null, 'status' => null, 'wall_time' => 15]]),
+                "empty\n" => Http::response(['language' => 'c', 'version' => '16.2.0', 'run' => [
+                    'stdout' => "  \r\n\r\n", 'stderr' => '', 'code' => 0, 'signal' => null, 'message' => null, 'status' => null, 'wall_time' => 8]]),
+                default => Http::response(['language' => 'c', 'version' => '16.2.0', 'run' => [
+                    'stdout' => "wrong\r\n", 'stderr' => "err\r\n", 'code' => 0, 'signal' => null, 'message' => null, 'status' => null, 'wall_time' => 9]]),
+            };
+        });
+
+        $this->post('/lms/login', ['exam_id' => $exam->id, 'student_number' => '2007001', 'pin' => '551122'])->assertRedirect('/lms/exam');
+        $attempt = Attempt::query()->where('exam_id', $exam->id)->sole();
+        // Stored code contains CRLF; CodeGrader and AttemptReview must hash the same LF-normalized source.
+        Answer::query()->create(['attempt_id' => $attempt->id, 'question_id' => $q->id, 'code' => "int main() {\r\n    return 0;\r\n}\r\n"]);
+        $this->postJson("/lms/attempts/{$attempt->id}/submit")->assertOk();
+
+        $attempt->refresh();
+        $this->assertSame(7.0, $attempt->score);
+        $runs = Run::query()->where('attempt_id', $attempt->id)->where('kind', 'grade')->orderBy('test_case_id')->get()->keyBy('test_case_id');
+        $this->assertTrue($runs[$c1->id]->passed);
+        $this->assertTrue($runs[$c2->id]->passed);
+        $this->assertFalse($runs[$c3->id]->passed);
+
+        // Runner outputs, stderr and stdin are stored with LF only (no stray CR from Windows runner).
+        foreach ($runs as $run) {
+            $this->assertStringNotContainsString("\r", (string) $run->stdout);
+            $this->assertStringNotContainsString("\r", (string) $run->stderr);
+            $this->assertStringNotContainsString("\r", (string) $run->stdin);
+        }
+        $this->assertSame("warn 1\nwarn 2\n", $runs[$c1->id]->stderr);
+
+        // Every grade run is matched on the review page even though the raw answer had CRLF.
+        $review = app(AttemptReview::class)->build($attempt);
+        $this->assertCount(3, array_filter(array_column($review['items'][0]['tests'], 'run')));
     }
 
     public function test_an_mcq_paper_is_graded_at_submit(): void

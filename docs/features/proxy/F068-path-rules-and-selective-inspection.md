@@ -1,7 +1,7 @@
 # F68. Path rules and selective inspection
 
 - **Component:** proxy
-- **Area:** 12. Network enforcement (gateway, DNS, proxy)
+- **Area:** 12. Network enforcement (DNS, proxy)
 - **Source:** [docs/FEATURES.md](../../FEATURES.md) (status legend, roles, `S/` = `server/app/`, `A/` = `agent/`)
 
 - **What:** for chosen hosts (`inspect_hosts`, seeded from `data/network/proxy.yaml`, editable on `/settings`)

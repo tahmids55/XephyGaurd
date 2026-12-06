@@ -139,11 +139,7 @@ class NetworkPolicyWriterTest extends TestCase
         $this->assertSame($seed['google_ai_paths'], $google['ai_paths']);
         $this->assertSame($seed['search_css_hosts'], $google['css_hosts']);
         $this->assertSame(['/async/folwr'], $google['ai_paths']);
-        Setting::put('vpn_ports', ['9999/tcp']);   // proxy Step 18: vpn_ports is a signature too, top-level
-        $vpn = app(NetworkPolicyWriter::class)->build()['vpn_ports'];
-        $this->assertSame($seed['vpn_ports'], $vpn);
-        $this->assertContains('51820/udp', $vpn);
-        $this->assertNotContains('9999/tcp', $vpn);
+        $this->assertArrayNotHasKey('vpn_ports', app(NetworkPolicyWriter::class)->build());   // gateway-only, removed (DECISIONS #42)
         foreach (NetworkSeed::SIGNATURE_KEYS as $key) {
             $this->assertNotContains($key, NetworkSeed::KEYS);
         }
@@ -164,7 +160,7 @@ class NetworkPolicyWriterTest extends TestCase
         Setting::put('retention_days_raw', '2');                           // clamped like /settings validates
         $this->assertSame(7, $writer->build()['retention_days_raw']);
 
-        $payload = ['lab_name' => 'Lab', 'network_mode' => 'gateway', 'lab_subnet' => '192.168.10.0/24', 'ccc_ip' => '192.168.10.2',
+        $payload = ['lab_name' => 'Lab', 'lab_subnet' => '192.168.10.0/24', 'ccc_ip' => '192.168.10.2',
             'retention_days_raw' => 45, 'retention_days_reports' => 730, 'paste_alert_chars' => 800,
             'title_capture_always_on' => 'off', 'title_capture_practice' => 'app_only', 'title_capture_test' => 'app_only',
             'notice_text' => 'Monitored.'];

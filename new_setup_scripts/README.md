@@ -38,17 +38,17 @@ What `--mode local` (the default) does automatically on any fresh Linux workstat
 2. Creates `ccc-deploy/.env.local` with freshly generated `APP_KEY`, database passwords, Reverb credentials, `XG_INTERNAL_TOKEN`, and Screen Gateway secrets (or adapts IPs cleanly if copied to another PC).
 3. Builds Docker images if not already present, starts MySQL, initializes or seeds the Lab CA and `mitmproxy` CA, runs migrations, imports `server/database/database.sqlite` if present (or runs `php artisan xephyguard:bootstrap` on a fresh clone), writes network state, and launches the full stack via `start_server/linux/start-server.sh --mode docker`.
 
-**Dedicated Ubuntu Lab Server (Production `gateway` or `proxy_only`):**
+**Dedicated Ubuntu Lab Server (Production `proxy_only`):**
 
 ```bash
 sudo ./new_setup_scripts/linux/setup-server-docker.sh --mode proxy_only
-# or gateway router mode (2 NICs):
-sudo ./new_setup_scripts/linux/setup-server-docker.sh --mode gateway --lan-if eth1 --wan-if eth0 --subnet 192.168.10.0/24 --ccc-ip 192.168.10.1
+# or with explicit lab card and addresses:
+sudo ./new_setup_scripts/linux/setup-server-docker.sh --mode proxy_only --lan-if eth1 --subnet 192.168.10.0/24 --ip 192.168.10.1
 ```
 
 **Common Flags (`setup-server-docker.sh`):**
-- `--mode local|proxy_only|gateway` (default: `local`)
-- `--ip <IP>`, `--subnet <CIDR>`, `--lan-if <IFACE>`, `--wan-if <IFACE>`
+- `--mode local|proxy_only` (default: `local`; gateway mode was removed, see DECISIONS #42 and branch `with-gateway`)
+- `--ip <IP>`, `--subnet <CIDR>`, `--lan-if <IFACE>`
 - `--tz <IANA_TIMEZONE>` (e.g. `UTC`, `Asia/Dhaka`)
 - `--lab-name "<NAME>"`
 - `--rebuild` (rebuild images), `--reseed` (re-import `database.sqlite`), `--force-ca`, `--skip-start`, `--yes`

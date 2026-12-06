@@ -25,7 +25,6 @@ class UiRegressionTest extends TestCase
 
         $payload = [
             'lab_name' => 'Lab Updated 51',
-            'network_mode' => 'gateway',
             'lab_subnet' => '192.168.10.0/24',
             'ccc_ip' => '192.168.10.2',
             'retention_days_raw' => 120,

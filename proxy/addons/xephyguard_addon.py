@@ -1,7 +1,7 @@
 """mitmproxy addon implementing XephyGuard's proxy layers.
 
-Run (transparent mode, gateway):
-    mitmdump --mode transparent --listen-port 8080 --showhost \
+Run (proxy_only: regular for the PAC, transparent for traffic the lab router forwards):
+    mitmdump --mode regular@<ccc_ip>:8080 --mode transparent@<ccc_ip>:8085 --showhost \
              --set confdir=/var/lib/xephyguard/mitmproxy \
              -s /opt/xephyguard/proxy/addons/xephyguard_addon.py \
              --set xg_policy=/var/lib/xephyguard/net/proxy.json

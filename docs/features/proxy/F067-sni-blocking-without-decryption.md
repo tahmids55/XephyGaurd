@@ -1,7 +1,7 @@
 # F67. SNI blocking without decryption
 
 - **Component:** proxy
-- **Area:** 12. Network enforcement (gateway, DNS, proxy)
+- **Area:** 12. Network enforcement (DNS, proxy)
 - **Source:** [docs/FEATURES.md](../../FEATURES.md) (status legend, roles, `S/` = `server/app/`, `A/` = `agent/`)
 
 - **What:** the proxy closes TLS connections to blocked hosts from the ClientHello alone.
@@ -12,4 +12,4 @@
 - **Code:** `proxy/addons/hooks_tls.py::tls_clienthello` (loaded through `xephyguard_addon.py`); `server_connect` also refuses, for every client and both listeners, upstream ports other than 80/443 and loopback, link-local, unspecified, multicast and CCC (`ccc_ip`) destinations (`proxy_logic.refused_destination`). Hostnames are resolved there and the connection is pinned to the checked address.
   Runs on mitmproxy 12 (`FROM mitmproxy/mitmproxy:12` in `ccc-deploy/docker/proxy.Dockerfile`); `proxy/requirements.txt` allows `mitmproxy>=11,<13`, so a local install can't pull a major whose `tls`/`server_hooks` APIs the addon was never tested on (I-PROXY-32, `requirements_mitmproxy_range_matches_image_pin`).
 - **Status:** working (`tls_clienthello_blocks_without_decryption`, `server_connect_refuses_internal_and_odd_ports`, `server_connect_pins_resolved_name`, `policy_change_closes_tightened_live_connections`).
-- **Test:** 1. In a Test session, `curl https://chatgpt.com` via the proxy fails at TLS. 2. From any lab PC, `curl -x http://<ccc>:8085 https://127.0.0.1:8953` (gateway mode; 8080 in proxy_only) is refused.
+- **Test:** 1. In a Test session, `curl https://chatgpt.com` via the proxy fails at TLS. 2. From any lab PC, `curl -x http://<ccc>:8080 https://127.0.0.1:8953` is refused.

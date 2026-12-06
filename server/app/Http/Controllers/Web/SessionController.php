@@ -10,7 +10,6 @@ use App\Models\Lab;
 use App\Models\LabSession;
 use App\Models\Pc;
 use App\Models\Profile;
-use App\Models\Setting;
 use App\Services\AllowlistLabels;
 use App\Services\Audit;
 use App\Services\CommandBus;
@@ -36,8 +35,6 @@ class SessionController extends Controller
             'history' => LabSession::query()->with('profile')->where('lab_id', $lab->id)->latest('starts_at')->paginate(20),
             'profiles' => Profile::query()->orderBy('mode')->get(),
             'commands' => Command::query()->with('pc:id,name')->latest()->limit(20)->get(),
-            // The network lock is enforced by the agent only in proxy-only mode (DECISIONS #23).
-            'proxyOnly' => Setting::get('network_mode', config('xephyguard.network_mode', 'gateway')) === 'proxy_only',
         ]);
     }
 

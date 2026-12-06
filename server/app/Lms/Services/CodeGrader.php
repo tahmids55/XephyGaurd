@@ -68,7 +68,7 @@ final class CodeGrader
         $work = [];
         foreach ($attempt->exam->questions()->where('type', 'code')->with(['testCases' => fn ($q) => $q->orderBy('id')])->get() as $question) {
             $answer = $answers->get($question->id);
-            $code = (string) ($answer->final_code ?? $answer->code ?? '');
+            $code = EditorReplay::normalize((string) ($answer->final_code ?? $answer->code ?? ''));
             $work[] = [$question, $answer, $attempt->exam->languageFor($question, $answer?->language),
                 trim($code) === '' ? null : $code];
         }
@@ -84,9 +84,10 @@ final class CodeGrader
 
     private function run(Attempt $attempt, Question $question, CodeTestCase $case, string $language, string $code, string $hash): void
     {
+        $stdin = EditorReplay::normalize((string) $case->stdin);
         $slot = $this->slots->acquire();
         try {
-            $result = $this->piston->execute($language, $code, (string) $case->stdin);
+            $result = $this->piston->execute($language, $code, $stdin);
         } finally {
             $slot->release();
         }
@@ -96,7 +97,7 @@ final class CodeGrader
             'test_case_id' => $case->id,
             'language' => $language,
             'code_hash' => $hash,
-            'stdin' => (string) $case->stdin,
+            'stdin' => $stdin,
             'stdout' => $result->stdout,
             'stderr' => $result->stderr,
             'exit_code' => $result->exitCode,

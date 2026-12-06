@@ -87,7 +87,6 @@ class InstallStepsTest extends TestCase
             ->doesntExpectOutputToContain('base64:')->assertSuccessful();
         $this->assertSame(['services', 'mysql', 'database', 'migrate', 'proxy_only', 'ca', 'bootstrap', 'interception_ca', 'start'], $this->state());
         $this->assertFileMode('0600', $this->dir.'/install-state.json');
-        $this->assertSame('proxy_only', Setting::get('network_mode'));
         $this->assertSame('192.168.10.1', Setting::get('ccc_ip'));
         $this->assertSame('CSE Lab 3', Lab::query()->first()->name);
         $this->assertNotNull(Lab::query()->first()->enroll_key_hash);

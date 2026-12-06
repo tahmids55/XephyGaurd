@@ -8,7 +8,7 @@ that are manual by nature (phone hotspot), which are recorded with `record`.
 
     redteam.py run --target student@192.168.10.21 --scenarios eval/scenarios/linux.yaml --out eval/results/run1
     redteam.py run --target student@192.168.10.21 --scenarios eval/scenarios/allowlist.yaml --ccc 192.168.10.2 \
-        --proxy 192.168.10.2:8080 --out eval/results/allowlist-gateway        (F135, an allowlist session)
+        --proxy 192.168.10.2:8080 --out eval/results/allowlist                (F135, an allowlist session)
     redteam.py record --out eval/results/run1 behavior.phone_hotspot detected
     redteam.py table  --out eval/results/run1
 """
@@ -107,14 +107,16 @@ def preflight(api: str, token: str, pc_ip: str, allowlist: bool = False) -> tupl
     return problems, state
 
 
-NET_MODES = ("gateway", "proxy_only")
-# keys a scenario's `modes.<net mode>` may override (allowlist.yaml: the gateway case at the top level)
+# the only network mode (DECISIONS #42: gateway mode removed, kept on branch with-gateway). allowlist.yaml keeps
+# the gateway case at the top level for the proxy unit tests; the harness always runs `modes.proxy_only` over it.
+NET_MODE = "proxy_only"
+# keys a scenario's `modes.<net mode>` may override
 MODE_KEYS = ("run", "blocked_if", "expect", "manual", "save", "cleanup", "destructive", "timeout_s", "layer")
 
 
 def for_mode(sc: dict, mode: str) -> dict:
     """The scenario as run in network mode `mode`: its `modes.<mode>` keys over the top-level ones. A
-    scenario without `modes` is the same in both."""
+    scenario without `modes` is the same in every mode."""
     over = (sc.get("modes") or {}).get(mode) or {}
     bad = set(over) - set(MODE_KEYS)
     if bad:
@@ -226,12 +228,13 @@ def run(a: argparse.Namespace) -> int:
     pc_ip = a.pc_ip or a.target.split("@")[-1]
     token = a.token or os.environ.get("XG_INTERNAL_TOKEN", "")
     problems, state = preflight(a.api, token, pc_ip, allowlist=doc.get("session") == "allowlist")
-    # network mode for scenarios that differ (allowlist.yaml): --net-mode, else what the CCC reports
-    net_mode = getattr(a, "net_mode", None) or state.get("network_mode") or "gateway"
-    if net_mode not in NET_MODES and any(sc.get("modes") for sc in doc["scenarios"]):
-        problems.append(f"unknown network mode {net_mode!r}")
+    # scenarios that differ per mode (allowlist.yaml) run as proxy_only; a CCC reporting another mode is too old
+    # (or the with-gateway branch). A CCC that reports no mode is taken as proxy_only.
+    reported = state.get("network_mode")
+    if reported not in (None, NET_MODE) and any(sc.get("modes") for sc in doc["scenarios"]):
+        problems.append(f"the CCC reports network mode {reported!r}; this harness runs only {NET_MODE}")
     (a.out / "preflight.json").write_text(json.dumps({"problems": problems, "forced": bool(problems and a.force),
-                                                      "net_mode": net_mode, **state}, indent=1, default=str))
+                                                      "net_mode": NET_MODE, **state}, indent=1, default=str))
     if problems:
         for p in problems:
             print(f"preflight: {p}", file=sys.stderr)
@@ -245,7 +248,7 @@ def run(a: argparse.Namespace) -> int:
     for sc in doc["scenarios"]:
         if only and sc["id"] not in only:
             continue
-        sc = for_mode(sc, net_mode)
+        sc = for_mode(sc, NET_MODE)
         if sc.get("manual") or sc.get("layer") == "manual":
             results.append(Result(sc["id"], sc["layer"], sc["title"], "skipped", False, False, None, "manual scenario", "", 0))
             write(a.out, results)
@@ -391,9 +394,7 @@ def main() -> int:
     r.add_argument("--api", default="http://127.0.0.1:8000")
     r.add_argument("--ccc", help="CCC host or IP as the lab PC reaches it; fills @CCC@ in scenarios that attack the CCC")
     r.add_argument("--proxy", help="HOST:PORT of the CCC's proxy listener as the lab PC reaches it; fills @PROXY@ "
-                                   "(allowlist.yaml, proxy_only: the path a browser takes through the PAC)")
-    r.add_argument("--net-mode", choices=NET_MODES,
-                   help="network mode for scenarios with `modes` (default: the mode the CCC reports, else gateway)")
+                                   "(allowlist.yaml: the path a browser takes through the PAC)")
     r.add_argument("--token", help="internal token (default: $XG_INTERNAL_TOKEN)")
     r.add_argument("--wait", type=float, default=15.0, help="seconds to wait for CCC evidence")
     r.add_argument("--pause", type=float, default=2.0)

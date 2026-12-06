@@ -51,9 +51,17 @@ Var LABNAME
 Var Hwnd_IP
 Var Hwnd_NAME
 
+!define MUI_FINISHPAGE_NOAUTOCLOSE   ; keep the setup details on screen until Next is pressed
+; The control panel window (xephyguard-control.ps1, DECISIONS #38); -Detach closes the console it starts with.
+!define PANEL_ARGS '-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "$INSTDIR\xephyguard-control.ps1" -Detach'
+
 !insertmacro MUI_PAGE_DIRECTORY
 Page custom LabPage LabPageLeave
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_TEXT "Open the XephyGuard Control Panel"
+!define MUI_FINISHPAGE_RUN_FUNCTION OpenControlPanel
+!insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
@@ -83,6 +91,8 @@ Page custom LabPage LabPageLeave
   Pop $R9
   nsExec::ExecToLog 'sc.exe ${ACTION} xephyguard-screen'
   Pop $R9
+  nsExec::ExecToLog 'sc.exe ${ACTION} xephyguard-runner'
+  Pop $R9
   nsExec::ExecToLog 'sc.exe ${ACTION} xephyguard-mysql'
   Pop $R9
 !macroend
@@ -100,6 +110,13 @@ Page custom LabPage LabPageLeave
   CreateShortcut "$SMPROGRAMS\XephyGuard Server\${NAME}.lnk" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" \
     '-NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\xephyguard-server.ps1" ${ACTION} -Pause'
 !macroend
+
+; The finish page checkbox. The installer runs elevated, so the panel starts without a second UAC prompt.
+Function OpenControlPanel
+  ${DisableX64FSRedirection}
+  Exec '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" ${PANEL_ARGS}'
+  ${EnableX64FSRedirection}
+FunctionEnd
 
 Function .onInit
   ${If} ${Silent}
@@ -258,6 +275,10 @@ Section "XephyGuard Server" SecMain
   ; No file-system redirection: the shortcuts must name the 64-bit powershell.exe, not SysWOW64.
   WriteINIStr "$SMPROGRAMS\XephyGuard Server\XephyGuard Dashboard.url" "InternetShortcut" "URL" "https://127.0.0.1/"
   ${DisableX64FSRedirection}
+  CreateShortcut "$SMPROGRAMS\XephyGuard Server\XephyGuard Control Panel.lnk" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" \
+    '${PANEL_ARGS}' "$INSTDIR\app.ico" 0 SW_SHOWMINIMIZED
+  CreateShortcut "$DESKTOP\XephyGuard Control Panel.lnk" "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" \
+    '${PANEL_ARGS}' "$INSTDIR\app.ico" 0 SW_SHOWMINIMIZED
   !insertmacro ControlShortcut "Start XephyGuard Server" "start"
   !insertmacro ControlShortcut "Stop XephyGuard Server" "stop"
   !insertmacro ControlShortcut "XephyGuard Server Status" "status"
@@ -304,12 +325,26 @@ Section "XephyGuard Server" SecMain
   ${EndIf}
 SectionEnd
 
-; Removes services, program files and shortcuts. The data folder (database, CA, .env) stays (plan step 6.3).
+; Removes services, firewall group, lab CA trust, program files and shortcuts; asks before deleting data (plan step 6.3).
 Section "Uninstall"
   SetRegView 64
   SetShellVarContext all
+  ReadRegStr $DATADIR HKLM "${APP_KEY}" "DataDir"
+  ${If} $DATADIR == ""
+    StrCpy $DATADIR "$COMMONPROGRAMDATA\XephyGuard Server"
+  ${EndIf}
+
   !insertmacro StopServicesAndWait
   !insertmacro ForEachService "delete"
+
+  ; Remove firewall group XephyGuard Server and the lab CA cert from LocalMachine\Root before deleting data (firstrun.ps1 adds both).
+  DetailPrint "Removing firewall rules and lab CA certificate..."
+  !insertmacro SetEnv "XG_UNINSTALL_DATA_DIR" "$DATADIR"
+  ${DisableX64FSRedirection}
+  nsExec::ExecToLog `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$ErrorActionPreference = 'SilentlyContinue'; Get-NetFirewallRule -Group 'XephyGuard Server' | Remove-NetFirewallRule; $$d = [Environment]::GetEnvironmentVariable('XG_UNINSTALL_DATA_DIR'); if ($$d -and (Test-Path -LiteralPath $$d) -and -not ([IO.File]::GetAttributes($$d) -band [IO.FileAttributes]::ReparsePoint)) { $$caDir = Join-Path $$d 'ca'; $$caFile = Join-Path $$caDir 'ca.crt'; if ((Test-Path -LiteralPath $$caFile) -and -not ([IO.File]::GetAttributes($$caDir) -band [IO.FileAttributes]::ReparsePoint) -and -not ([IO.File]::GetAttributes($$caFile) -band [IO.FileAttributes]::ReparsePoint)) { $$ca = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 $$caFile; if ($$ca.Thumbprint -match '^[0-9A-Fa-f]{40,64}$$') { $$p = 'Cert:\LocalMachine\Root\' + $$ca.Thumbprint; if (Test-Path -LiteralPath $$p) { Remove-Item -LiteralPath $$p } } } }"`
+  Pop $R9
+  ${EnableX64FSRedirection}
+
   ; Only the folders build-exe.sh stages: the user may have chosen a folder with other files in it.
   RMDir /r "$INSTDIR\server"
   RMDir /r "$INSTDIR\data"
@@ -324,11 +359,34 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\winsw"
   RMDir /r "$INSTDIR\redist"
   RMDir /r "$INSTDIR\screen"
+  RMDir /r "$INSTDIR\runner"
   Delete "$INSTDIR\firstrun.ps1"
   Delete "$INSTDIR\xephyguard-server.ps1"
+  Delete "$INSTDIR\xephyguard-control.ps1"
+  Delete "$INSTDIR\app.ico"
+  Delete "$DESKTOP\XephyGuard Control Panel.lnk"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   RMDir /r "$SMPROGRAMS\XephyGuard Server"
+
+  ${If} $DATADIR != ""
+  ${AndIf} $DATADIR != "$COMMONPROGRAMDATA"
+  ${AndIf} ${FileExists} "$DATADIR\*.*"
+    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Remove XephyGuard Server data in $DATADIR (database, certificates, .env, logs)?$\r$\n$\r$\nChoose No to keep your data for a later reinstall." /SD IDNO IDNO keep_data
+    DetailPrint "Removing data folder $DATADIR..."
+    !insertmacro SetEnv "XG_UNINSTALL_DATA_DIR" "$DATADIR"
+    ${DisableX64FSRedirection}
+    nsExec::ExecToLog `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "$$d = [Environment]::GetEnvironmentVariable('XG_UNINSTALL_DATA_DIR'); $$s = New-Object System.Collections.Stack; $$s.Push($$d); while ($$s.Count -gt 0) { $$p = $$s.Pop(); if ([IO.File]::GetAttributes($$p) -band [IO.FileAttributes]::ReparsePoint) { Write-Output ('Refusing link: ' + $$p); exit 2 }; foreach ($$e in [IO.Directory]::GetFileSystemEntries($$p)) { if ([IO.File]::GetAttributes($$e) -band [IO.FileAttributes]::ReparsePoint) { Write-Output ('Refusing link: ' + $$e); exit 2 }; if ([IO.Directory]::Exists($$e)) { $$s.Push($$e) } } }"`
+    Pop $R9
+    ${EnableX64FSRedirection}
+    ${If} $R9 == 0
+      RMDir /r "$DATADIR"
+    ${Else}
+      MessageBox MB_ICONEXCLAMATION "Did not delete $DATADIR because it contains a link or unreadable entry. Remove it manually."
+    ${EndIf}
+    keep_data:
+  ${EndIf}
+
   DeleteRegKey HKLM "${UNINST_KEY}"
   DeleteRegKey HKLM "${APP_KEY}"
 SectionEnd

@@ -125,9 +125,7 @@ void Agent::apply_policy(const Policy& p) {
         apply_extension_blocklist();
         plat_.system->set_browser_ai_overview_suppressed(p.suppress_ai_overview, p.google_search_url);
         plat_.system->set_browser_proxy_pac(effective_pac_url());
-        const std::string dns_target =
-            (p.proxy_mode == "gateway" && p.mode != Mode::always_on) ? cfg_.ccc_host : std::string{};
-        plat_.system->set_lab_dns(dns_target);
+        plat_.system->set_lab_dns({});  // no DNS pin: gateway mode was removed (DECISIONS #42)
     }
     apply_network_lock();
     push_helper_config();
@@ -2047,9 +2045,7 @@ int Agent::run(std::atomic<bool>& stop) {
         apply_extension_blocklist();
         plat_.system->set_browser_ai_overview_suppressed(policy_.suppress_ai_overview, policy_.google_search_url);
         plat_.system->set_browser_proxy_pac(effective_pac_url());
-        const std::string dns_target =
-            (policy_.proxy_mode == "gateway" && policy_.mode != Mode::always_on) ? cfg_.ccc_host : std::string{};
-        plat_.system->set_lab_dns(dns_target);
+        plat_.system->set_lab_dns({});  // no DNS pin: gateway mode was removed (DECISIONS #42)
     }
     if (queue_->kv_get("isolated").value_or("0") == "1") {
         log::warn("isolation: PC was isolated before the agent (re)started; re-applying the network block");

@@ -81,6 +81,8 @@ For tests, point `--data-dir` at a temp dir with a pre-seeded `.env` (`DB_CONNEC
   `name==version --hash=sha256:<sha256sum>` line per wheel in that folder. MySQL bumps: see `pins.env`.
 
 ## Native CCC Windows bundle (installers/windows-ccc/)
+- Control panel (DECISIONS #38): on a Windows PC with the server installed, run it from the source tree with
+  `powershell -ExecutionPolicy Bypass -File installers\windows-ccc\xephyguard-control.ps1` (asks for admin rights).
 - `installers/windows-ccc/test.sh` (pins, lock vs the Linux lock, win32 dependency closure once wheels are cached), then
   `installers/windows-ccc/build-exe.sh [version]` on Linux (git, composer, npm, curl, unzip, php8.3, python3 + pip, go >= 1.21
   for `GOTOOLCHAIN=go$GO_VERSION` from pins.env, which downloads the pinned toolchain once; not

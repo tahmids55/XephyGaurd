@@ -12,6 +12,6 @@
 
 **Feature:**
 
-- **What:** the helper applies or clears the PAC URL for the user session in proxy_only mode.
+- **What:** the helper applies or clears the PAC URL for the user session (the policy always has `proxy_mode: proxy_only`, F64).
 - **Status:** working (agent test for the push); OS side on Windows unclear.
-- **Test:** 1. proxy_only mode. 2. Browser proxy settings on the PC show the PAC URL.
+- **Test:** 1. Browser proxy settings on a lab PC show the PAC URL.

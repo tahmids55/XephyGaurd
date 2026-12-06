@@ -1,7 +1,7 @@
 # F69. Google AI Overview suppression
 
 - **Component:** proxy
-- **Area:** 12. Network enforcement (gateway, DNS, proxy)
+- **Area:** 12. Network enforcement (DNS, proxy)
 - **Source:** [docs/FEATURES.md](../../FEATURES.md) (status legend, roles, `S/` = `server/app/`, `A/` = `agent/`)
 
 - **What:** forces Google Search to web results (`udm=14`), strips AI elements with CSS, sets

@@ -76,6 +76,8 @@ echo "== package"
 install -m 0755 "$HERE/xephyguard-server" "$ROOT/usr/bin/xephyguard-server"
 sed -e "s/@@VERSION@@/$VERSION/" -e "s/@@SIZE@@/$(du -sk "$P" | cut -f1)/" "$HERE/debian/control.in" > "$ROOT/DEBIAN/control"
 install -m 0755 "$HERE/debian/postinst" "$ROOT/DEBIAN/postinst"
+install -m 0755 "$HERE/debian/prerm" "$ROOT/DEBIAN/prerm"
+install -m 0755 "$HERE/debian/postrm" "$ROOT/DEBIAN/postrm"
 chmod -R go-w "$ROOT"
 mkdir -p "$REPO/dist"
 OUT=$REPO/dist/xephyguard-server_${VERSION}_amd64.deb

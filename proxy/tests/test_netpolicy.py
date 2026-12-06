@@ -100,7 +100,6 @@ def test_state_skips_bad_group_entries_and_keeps_the_rest(state_dict, caplog):
     {"google": {"udm14_clients": "192.168.10.21"}},
     {"ccc_ip": "ccc"},
     {"lab_subnet": "lab"},
-    {"lan_if": "lan0; flush ruleset"},
     {"lab_subnet": 3232238080},
     {"ccc_ip": 3232238082},
 ])
@@ -117,12 +116,9 @@ def test_generate_and_proxy_enforce_other_pcs_when_one_ip_is_bad(state_dict, tmp
     state.write_text(json.dumps(state_dict))
     out = tmp_path / "net"
     generate.generate(state, out)
-    sets = (out / "sets.nft").read_text()
-    assert "add element inet xephyguard test_clients { 192.168.10.21 }" in sets
-    assert "add element inet xephyguard isolated_clients { 192.168.10.40 }" in sets
     unbound = (out / "unbound-xephyguard.conf").read_text()
     assert "access-control-view: 192.168.10.21/32 xg_test" in unbound
-    assert "10.0.0.5" not in unbound + sets and "2001:db8" not in unbound + sets
+    assert "10.0.0.5" not in unbound and "2001:db8" not in unbound
     proxy = json.loads((out / "proxy.json").read_text())
     assert proxy["groups"]["test"] == ["192.168.10.21"]
     assert proxy["google"]["udm14_clients"] == ["192.168.10.21"]
@@ -142,9 +138,8 @@ def test_generate_and_proxy_enforce_other_pcs_when_one_ip_is_bad(state_dict, tmp
 
 def test_watch_applies_document_with_one_bad_ip(state_file, state_dict, tmp_path, monkeypatch, caplog):
     calls = []
-    monkeypatch.setattr(generate, "apply", lambda out, changed, network_mode=None, flush_ips=frozenset():
-                        calls.append((json.loads((out / "proxy.json").read_text())["version"], set(flush_ips))))
     out = tmp_path / "net"
+    monkeypatch.setattr(generate, "apply", lambda changed: calls.append(json.loads((out / "proxy.json").read_text())["version"]))
 
     def on_sleep(n):
         if n == 1:  # a new Test session; one PC reported from an address outside the lab subnet
@@ -154,8 +149,7 @@ def test_watch_applies_document_with_one_bad_ip(state_file, state_dict, tmp_path
 
     with caplog.at_level("WARNING"):
         _run_watch(state_file, out, monkeypatch, on_sleep)
-    assert [v for v, _ in calls] == [5, 6]
-    assert calls[1][1] == {"192.168.10.50"}  # conntrack flushed for the new PC only (Step 4)
+    assert calls == [5, 6]
     assert "invalid state document" not in caplog.text
     assert "groups.test: skipping '10.0.0.5', outside the lab subnet" in caplog.text
 
@@ -173,10 +167,7 @@ def test_generate_outputs(state_file, tmp_path):
     assert 'local-zone: "githubcopilot.com." always_nxdomain' in test_view
     block_ai_view = unbound.split('name: "xg_block_ai"')[1].split("view:")[0]
     assert "githubcopilot.com" not in block_ai_view
-    nft = (out / "sets.nft").read_text()
-    assert "add element inet xephyguard test_clients { 192.168.10.21 }" in nft
-    assert "resolver_ips" not in nft                              # own transaction (Step 23 follow-up)
-    assert "resolver_ips6 { 2001:4860:4860::8888 }" in (out / "resolver-sets.nft").read_text()
+    assert sorted(f.name for f in out.iterdir()) == ["proxy.json", "unbound-xephyguard.conf"]   # no nft files (DECISIONS #42)
     proxy = json.loads((out / "proxy.json").read_text())
     assert proxy["version"] == 5
     # unchanged input -> nothing rewritten
@@ -297,51 +288,6 @@ def test_ai_observation_matching_and_dedup(state_file, tmp_path):
         shipper.stop()
 
 
-def test_apply_skips_nft_in_proxy_only_or_without_table(state_file, tmp_path, monkeypatch):
-    out = tmp_path / "net"
-    changed = generate.generate(state_file, out)
-    calls = []
-
-    class Res:
-        def __init__(self, code=0, stdout="", stderr=""):
-            self.returncode = code
-            self.stdout = stdout
-            self.stderr = stderr
-
-    def fake_run(cmd, capture_output=True, text=True):
-        calls.append(cmd)
-        if cmd[:3] == ["nft", "list", "table"]:
-            return Res(1, "", "No such file or directory")
-        return Res(0, "", "")
-
-    monkeypatch.setattr(generate.subprocess, "run", fake_run)
-
-    # proxy_only skips nft entirely and still reloads unbound
-    monkeypatch.delenv("XG_UNBOUND_CONF", raising=False)
-    generate.apply(out, changed, network_mode="proxy_only")
-    assert all(c[0] != "nft" for c in calls)
-    assert ["unbound-control", "-c", "/etc/unbound/unbound.conf", "reload"] in calls
-
-    # the run script exports the config actually in use (proxy_only renders its own)
-    calls.clear()
-    monkeypatch.setenv("XG_UNBOUND_CONF", str(out / "unbound.conf"))
-    generate.apply(out, changed, network_mode="proxy_only")
-    assert ["unbound-control", "-c", str(out / "unbound.conf"), "reload"] in calls
-    monkeypatch.delenv("XG_UNBOUND_CONF")
-
-    # missing inet xephyguard table in gateway mode skips nft -f sets.nft cleanly
-    calls.clear()
-    generate.apply(out, changed, network_mode="gateway")
-    assert ["nft", "list", "table", "inet", "xephyguard"] in calls
-    assert not any(c[:2] == ["nft", "-f"] for c in calls)
-
-    # existing table invokes nft -f sets.nft
-    calls.clear()
-    monkeypatch.setattr(generate.subprocess, "run", lambda cmd, **kw: (calls.append(cmd) or Res(0)))
-    generate.apply(out, changed, network_mode="gateway")
-    assert ["nft", "-f", str(out / "sets.nft")] in calls
-
-
 def test_default_paths_come_from_env(state_file, tmp_path, monkeypatch):
     monkeypatch.delenv("XG_NET_STATE", raising=False)
     assert generate.default_state_path().as_posix() == "/var/lib/xephyguard/net/state.json"
@@ -442,7 +388,8 @@ def test_proxy_entrypoint_binds_the_ccc_ip_with_block_global():
     sh = (pathlib.Path(__file__).resolve().parents[2] / "ccc-deploy/docker/proxy-entrypoint.sh").read_text()
     assert "@0.0.0.0:" not in sh
     assert "--set block_global=true" in sh and "block_global=false" not in sh
-    assert sh.count("@${LISTEN}:80") == 4   # both listeners in both modes
+    assert "--mode regular@${LISTEN}:8080 --mode transparent@${LISTEN}:8085" in sh   # proxy_only only (DECISIONS #42)
+    assert sh.count("@${LISTEN}:80") == 2
 
 
 def test_proxy_only_input_drops_proxy_and_dns_outside_the_lab():
@@ -464,116 +411,9 @@ def _nft_chain(text, name):
     return [ln.strip() for ln in body.splitlines() if ln.strip() and not ln.strip().startswith("#")]
 
 
-def test_wan_input_accepts_only_established_and_required_ports():
-    import pathlib
-
-    nft = (pathlib.Path(__file__).resolve().parents[2] / "proxy/nftables/xephyguard.nft").read_text()
-    inp = _nft_chain(nft, "input")
-    # the WAN jump comes first, so no later input rule can accept WAN traffic
-    assert inp[1] == 'iifname "@WAN_IF@" jump wan_input'
-    wan = _nft_chain(nft, "wan_input")
-    assert wan[0] == "ct state established,related accept"
-    assert wan[-1].startswith("counter drop")
-    accepts = [ln for ln in wan if " accept" in ln]
-    assert accepts == [
-        "ct state established,related accept",
-        "meta l4proto { icmp, ipv6-icmp } accept",
-        'udp sport 67 udp dport 68 accept comment "DHCPv4 client"',
-        'udp sport 547 udp dport 546 accept comment "DHCPv6 client"',
-        'tcp dport 22 accept comment "SSH administration"',
-    ]
-    for port in ("53", "80", "443", "8080", "8085", "@PROXY_PORT@", "@AGENT_PORT@"):
-        assert not any(f"dport {port} " in ln or f"dport {{ {port}" in ln for ln in accepts), port
-
-
-def test_forward_restricted_drops_come_before_established():
-    import pathlib
-
-    nft = (pathlib.Path(__file__).resolve().parents[2] / "proxy/nftables/xephyguard.nft").read_text()
-    fwd = _nft_chain(nft, "forward")
-    est = fwd.index("ct state established,related accept")
-    for rule in ('iifname "@LAN_IF@" ip saddr @isolated_clients counter drop',
-                 'iifname "@LAN_IF@" ip saddr @test_clients counter drop comment "Test mode: proxy path only"',
-                 'oifname "@LAN_IF@" ip daddr @isolated_clients counter drop',
-                 'oifname "@LAN_IF@" ip daddr @test_clients counter drop'):
-        assert fwd.index(rule) < est, rule
-    # only the general lab accept follows; nothing accepts restricted PCs before their drops
-    assert not any(" accept" in ln for ln in fwd[:est])
-
-
 class _Res:
     def __init__(self, code=0, stdout="", stderr=""):
         self.returncode, self.stdout, self.stderr = code, stdout, stderr
-
-
-def test_apply_flushes_conntrack_after_sets(state_file, tmp_path, monkeypatch):
-    out = tmp_path / "net"
-    changed = generate.generate(state_file, out)
-    calls = []
-
-    def fake_run(cmd, **kw):
-        calls.append(cmd)
-        if cmd[0] == "conntrack":
-            # conntrack-tools exits 1 when nothing matched
-            return _Res(1, "", "conntrack v1.4.7 (conntrack-tools): 0 flow entries have been deleted.")
-        return _Res(0)
-
-    monkeypatch.setattr(generate.subprocess, "run", fake_run)
-    generate.apply(out, changed, network_mode="gateway", flush_ips={"192.168.10.40", "192.168.10.21"})
-    nft_i = calls.index(["nft", "-f", str(out / "sets.nft")])
-    flushes = [i for i, c in enumerate(calls) if c[0] == "conntrack"]
-    assert [calls[i] for i in flushes] == [["conntrack", "-D", "-s", "192.168.10.21"],
-                                           ["conntrack", "-D", "-s", "192.168.10.40"]]
-    assert all(i > nft_i for i in flushes)
-
-    # unchanged sets still flush (sets are already loaded), but never in proxy_only mode
-    calls.clear()
-    generate.apply(out, {}, network_mode="gateway", flush_ips={"192.168.10.40"})
-    assert ["conntrack", "-D", "-s", "192.168.10.40"] in calls
-    calls.clear()
-    generate.apply(out, changed, network_mode="proxy_only", flush_ips={"192.168.10.40"})
-    assert not any(c[0] in ("nft", "conntrack") for c in calls)
-
-    # a failed nft -f leaves the old sets: flushing would only let flows reopen unrestricted
-    calls.clear()
-    monkeypatch.setattr(generate.subprocess, "run",
-                        lambda cmd, **kw: calls.append(cmd) or _Res(1 if cmd[:2] == ["nft", "-f"] else 0))
-    generate.apply(out, changed, network_mode="gateway", flush_ips={"192.168.10.40"})
-    assert not any(c[0] == "conntrack" for c in calls)
-
-
-def test_flush_conntrack_without_binary_warns(monkeypatch, caplog):
-    def missing(cmd, **kw):
-        raise FileNotFoundError(cmd[0])
-
-    monkeypatch.setattr(generate.subprocess, "run", missing)
-    with caplog.at_level("WARNING", logger="xg-netpolicy"):
-        generate.flush_conntrack({"192.168.10.40"})
-    assert "conntrack not installed" in caplog.text
-
-
-def test_watch_flushes_only_newly_restricted_ips(state_file, state_dict, tmp_path, monkeypatch):
-    seen = []
-    monkeypatch.setattr(generate, "apply", lambda out, changed, network_mode=None, flush_ips=frozenset():
-                        seen.append(set(flush_ips)))
-
-    class Stop(Exception):
-        pass
-
-    def fake_sleep(_):
-        if len(seen) == 1:
-            state_dict["groups"]["test"].append("192.168.10.50")  # joins a Test session
-            state_dict["groups"]["isolated"] = []                  # released
-            state_dict["version"] += 1
-            state_file.write_text(json.dumps(state_dict))
-        else:
-            raise Stop
-
-    monkeypatch.setattr(generate.time, "sleep", fake_sleep)
-    with pytest.raises(Stop):
-        generate.main(["--state", str(state_file), "--out", str(tmp_path / "net"), "--watch", "--apply"])
-    # first pass: every restricted IP (connections from before the watcher started); then only the new one
-    assert seen == [{"192.168.10.21", "192.168.10.40"}, {"192.168.10.50"}]
 
 
 def _live_json(sets):
@@ -597,84 +437,6 @@ def _in_sync_sets():
             "vpn_tcp_ports": [1723, 22, 1194], "vpn_udp_ports": [51820, 1194, {"range": [500, 500]}, 4500, 1701]}
 
 
-def test_sets_out_of_sync_compares_live_elements(state_file, monkeypatch):
-    s = generate.State.load(state_file)
-
-    class Res:
-        def __init__(self, code, out=""):
-            self.returncode, self.stdout, self.stderr = code, out, ""
-
-    live = _in_sync_sets()
-    monkeypatch.setattr(generate.subprocess, "run", lambda cmd, **kw: Res(0, _live_json(live)))
-    assert not generate.sets_out_of_sync(s)  # ranges/prefixes/wrapped elements normalised
-
-    live = {k: [] for k in _in_sync_sets()}  # table reloaded by xephyguard.nft: sets empty
-    assert generate.sets_out_of_sync(s)
-    live = dict(_in_sync_sets(), test_clients=["192.168.10.21", "192.168.10.22"])
-    assert generate.sets_out_of_sync(s)
-    live = dict(_in_sync_sets(), vpn_udp_ports=[51820])  # the port sets are compared too (Step 18)
-    assert generate.sets_out_of_sync(s)
-    live = _in_sync_sets()
-    del live["vpn_tcp_ports"]  # a ruleset from before Step 18 has no port sets
-    assert generate.sets_out_of_sync(s)
-
-    # no table / no nft: nothing to re-apply to
-    monkeypatch.setattr(generate.subprocess, "run", lambda cmd, **kw: Res(1))
-    assert not generate.sets_out_of_sync(s)
-
-    def missing(cmd, **kw):
-        raise FileNotFoundError(cmd[0])
-
-    monkeypatch.setattr(generate.subprocess, "run", missing)
-    assert not generate.sets_out_of_sync(s)
-
-
-def test_watch_applies_sets_on_start_even_if_files_unchanged(state_file, tmp_path, monkeypatch):
-    out = tmp_path / "net"
-    generate.generate(state_file, out)  # netpolicy-run.sh pre-generates the files before the watcher
-    seen = []
-    monkeypatch.setattr(generate, "apply", lambda out, changed, network_mode=None, flush_ips=frozenset():
-                        seen.append(dict(changed)))
-    generate.main(["--state", str(state_file), "--out", str(out), "--apply"])
-    assert seen and seen[0]["nft"] is True and seen[0]["unbound"] is False
-
-
-@pytest.mark.parametrize("mode,in_sync,reapplied", [("gateway", True, False), ("gateway", False, True),
-                                                    ("proxy_only", False, False)])
-def test_watch_reapplies_sets_when_live_table_differs(state_file, state_dict, tmp_path, monkeypatch,
-                                                       mode, in_sync, reapplied):
-    state_dict["network_mode"] = mode
-    state_file.write_text(json.dumps(state_dict))
-    calls = []
-    monkeypatch.setattr(generate, "apply", lambda out, changed, network_mode=None, flush_ips=frozenset():
-                        calls.append((dict(changed), set(flush_ips))))
-    checks = []
-    monkeypatch.setattr(generate, "sets_out_of_sync", lambda s: checks.append(s) or not in_sync)
-
-    class Stop(Exception):
-        pass
-
-    sleeps = []
-
-    def fake_sleep(_):
-        sleeps.append(1)
-        if len(sleeps) > 2:
-            raise Stop
-
-    monkeypatch.setattr(generate.time, "sleep", fake_sleep)
-    with pytest.raises(Stop):
-        generate.main(["--state", str(state_file), "--out", str(tmp_path / "net"), "--watch", "--apply",
-                       "--resync", "0"])
-    assert len(calls[0][1]) == 2  # first pass
-    restricted = {"192.168.10.21", "192.168.10.40"}
-    if reapplied:
-        # same digest, but the live sets were emptied: re-apply and flush every restricted PC again
-        assert calls[1:] == [({"nft": True}, restricted)] * 2
-    else:
-        assert calls[1:] == []
-    assert bool(checks) == (mode != "proxy_only")
-
-
 class _Stop(Exception):
     pass
 
@@ -696,16 +458,13 @@ def _run_watch(state_file, out, monkeypatch, on_sleep, extra=()):
 
 @pytest.mark.parametrize("bad", [
     {"groups": None},                       # AttributeError in from_dict
-    {"lan_if": 7},                          # not a valid interface name
     {"groups": {"test": "192.168.10.21"}},  # a group that is not a list (one bad IP is only skipped)
-    {"network_mode": 3},                    # non-str mode would break apply
     "not json",
     [1, 2],                                 # not an object
 ])
 def test_watch_survives_invalid_documents(state_file, state_dict, tmp_path, monkeypatch, caplog, bad):
     calls = []
-    monkeypatch.setattr(generate, "apply", lambda out, changed, network_mode=None, flush_ips=frozenset():
-                        calls.append(state_version()))
+    monkeypatch.setattr(generate, "apply", lambda changed: calls.append(state_version()))
     out = tmp_path / "net"
 
     def state_version():
@@ -732,48 +491,20 @@ def test_watch_survives_oserror_and_retries_everything(state_file, tmp_path, mon
     real_write = generate._write
 
     def flaky_write(path, text):
-        if len(calls) == 0 and path.name == "sets.nft" and not getattr(flaky_write, "failed", 0) >= 2:
+        if len(calls) == 0 and path.name == "proxy.json" and not getattr(flaky_write, "failed", 0) >= 2:
             flaky_write.failed = getattr(flaky_write, "failed", 0) + 1
             raise PermissionError(13, "Permission denied", str(path))
         return real_write(path, text)
 
     monkeypatch.setattr(generate, "_write", flaky_write)
-    monkeypatch.setattr(generate, "apply", lambda out, changed, network_mode=None, flush_ips=frozenset():
-                        calls.append((dict(changed), set(flush_ips))))
+    monkeypatch.setattr(generate, "apply", lambda changed: calls.append(dict(changed)))
     with caplog.at_level("INFO", logger="xg-netpolicy"):
         _run_watch(state_file, tmp_path / "net", monkeypatch, lambda n: n < 4)
     # unbound-xephyguard.conf was written before the failure; the retry must still apply it
-    assert calls == [({"unbound": True, "nft": True, "proxy": True},
-                      {"192.168.10.21", "192.168.10.40"})]
+    assert calls == [{"unbound": True, "proxy": True}]
     assert "watch iteration failed (failure 1, 1 in a row)" in caplog.text
     assert "failure 2, 2 in a row" in caplog.text
     assert "recovered after 2 failed iteration(s)" in caplog.text
-
-
-def test_watch_survives_failing_resync_check_and_apply(state_file, tmp_path, monkeypatch, caplog):
-    calls = []
-
-    def apply(out, changed, network_mode=None, flush_ips=frozenset()):
-        calls.append(dict(changed))
-        if len(calls) == 2:
-            raise OSError("nft: Operation not permitted")
-
-    monkeypatch.setattr(generate, "apply", apply)
-    checks = []
-
-    def out_of_sync(s):
-        checks.append(1)
-        if len(checks) == 1:
-            raise RuntimeError("unexpected nft -j output")
-        return True
-
-    monkeypatch.setattr(generate, "sets_out_of_sync", out_of_sync)
-    with caplog.at_level("ERROR", logger="xg-netpolicy"):
-        n = _run_watch(state_file, tmp_path / "net", monkeypatch, lambda n: n < 5, extra=("--resync", "0"))
-    assert n == 5  # still looping
-    # first pass, then: check raised, re-apply raised, re-apply, re-apply
-    assert len(checks) == 4 and calls[1:] == [{"nft": True}] * 3
-    assert "RuntimeError" in caplog.text and "nft: Operation not permitted" in caplog.text
 
 
 def test_one_shot_exit_code_reports_failure(state_file, tmp_path):
@@ -932,109 +663,8 @@ def test_compose_binds_analysis_to_loopback():
 
 # -- Step 17 (I-PROXY-29): network_mode comes from the parsed State, the document is read once per digest --
 
-@pytest.mark.parametrize("doc_mode,expected", [("proxy_only", "proxy_only"), ("gateway", "gateway"),
-                                               (None, None), ("missing", None)])
-def test_watch_reads_state_once_and_uses_its_network_mode(state_file, state_dict, tmp_path, monkeypatch,
-                                                          doc_mode, expected):
-    doc = dict(state_dict)
-    doc.pop("network_mode", None)
-    if doc_mode != "missing":
-        doc["network_mode"] = doc_mode
-    state_file.write_text(json.dumps(doc))
-    modes = []
-    monkeypatch.setattr(generate, "apply", lambda out, changed, network_mode=None, flush_ips=frozenset():
-                        modes.append(network_mode))
-    reads = []
-    real_bytes, real_text = pathlib.Path.read_bytes, pathlib.Path.read_text
-
-    def count_bytes(self):
-        if self == state_file:
-            reads.append("bytes")
-        return real_bytes(self)
-
-    def count_text(self, *a, **k):
-        if self == state_file:
-            reads.append("text")
-        return real_text(self, *a, **k)
-
-    monkeypatch.setattr(pathlib.Path, "read_bytes", count_bytes)
-    monkeypatch.setattr(pathlib.Path, "read_text", count_text)
-    assert generate.main(["--state", str(state_file), "--out", str(tmp_path / "net"), "--apply"]) == 0
-    assert reads == ["bytes"]   # hashed and parsed from one read (was three: digest, State.load, mode)
-    assert modes == [expected]  # None: apply falls back to env XG_NETWORK_MODE, as before
-
-
-def test_state_network_mode_default_and_type_check(state_dict):
-    doc = dict(state_dict)
-    doc.pop("network_mode", None)
-    assert State.from_dict(doc).network_mode is None
-    assert State.from_dict({**doc, "network_mode": "proxy_only"}).network_mode == "proxy_only"
-    with pytest.raises(ValueError, match="network_mode"):
-        State.from_dict({**doc, "network_mode": 3})
-
 
 # -- Step 18 (I-PROXY-18): block_ai PCs may not reach VPN/tunnel ports; ports from data/ YAML --
-
-def test_builtin_vpn_ports_equal_data_yaml():
-    yaml = pytest.importorskip("yaml")
-    from xg_netpolicy.state import VPN_PORTS_DEFAULTS
-
-    seed = yaml.safe_load((pathlib.Path(__file__).resolve().parents[2] / "data/network/proxy.yaml").read_text())
-    assert seed["vpn_ports"] == VPN_PORTS_DEFAULTS
-    assert State.from_dict({"vpn_ports": seed["vpn_ports"]}).vpn_ports == VPN_PORTS_DEFAULTS
-
-
-def test_state_vpn_ports_defaults_and_bad_entries(state_dict, caplog):
-    from xg_netpolicy.state import VPN_PORTS_DEFAULTS
-
-    assert State.from_dict(state_dict).vpn_ports == VPN_PORTS_DEFAULTS  # today's state.json has none
-    for unusable in (None, "22/tcp", {"22": "tcp"}, [], ["nope", 5]):
-        assert State.from_dict(dict(state_dict, vpn_ports=unusable)).vpn_ports == VPN_PORTS_DEFAULTS, unusable
-    caplog.clear()
-    s = State.from_dict(dict(state_dict, vpn_ports=[" 51820/UDP ", "22/tcp", "22/tcp", "0/tcp", "65536/udp",
-                                                     "53/icmp", "x/tcp", "²/tcp", 1194, "8443"]))
-    assert s.vpn_ports == ["51820/udp", "22/tcp"]
-    assert s.vpn_port_numbers("tcp") == [22] and s.vpn_port_numbers("udp") == [51820]
-    assert len([r for r in caplog.records if "vpn_ports: skipping" in r.getMessage()]) == 7
-    assert len([x for x in s.skipped if x.startswith("vpn_ports:")]) == 7
-    assert State().vpn_port_numbers("tcp") == [22, 1194, 1723]  # not validated yet: defaults too
-
-
-def test_sets_nft_fills_vpn_port_sets(state_dict, tmp_path):
-    state = tmp_path / "state.json"
-    state.write_text(json.dumps(state_dict))
-    out = tmp_path / "net"
-    generate.generate(state, out)
-    nft = (out / "sets.nft").read_text().splitlines()
-    i = nft.index("flush set inet xephyguard vpn_tcp_ports")
-    assert nft[i + 1] == "add element inet xephyguard vpn_tcp_ports { 22, 1194, 1723 }"
-    j = nft.index("flush set inet xephyguard vpn_udp_ports")
-    assert nft[j + 1] == "add element inet xephyguard vpn_udp_ports { 500, 1194, 1701, 4500, 51820 }"
-    # a list from the state replaces the built-in one; an emptied proto still flushes its set
-    state_dict["vpn_ports"] = ["443/udp"]
-    state.write_text(json.dumps(state_dict))
-    assert generate.generate(state, out)["nft"]
-    nft = (out / "sets.nft").read_text()
-    assert "flush set inet xephyguard vpn_tcp_ports\nflush set inet xephyguard vpn_udp_ports\n" in nft
-    assert nft.endswith("add element inet xephyguard vpn_udp_ports { 443 }\n")
-    assert generate.desired_sets(State.load(state))["vpn_udp_ports"] == [443]
-
-
-def test_forward_drops_vpn_ports_for_block_ai_before_established():
-    nft = (pathlib.Path(__file__).resolve().parents[2] / "proxy/nftables/xephyguard.nft").read_text()
-    assert "set vpn_tcp_ports    { type inet_service; }" in nft
-    assert "set vpn_udp_ports    { type inet_service; }" in nft
-    fwd = _nft_chain(nft, "forward")
-    est = fwd.index("ct state established,related accept")
-    for proto in ("tcp", "udp"):
-        rule = (f'iifname "@LAN_IF@" ip saddr @block_ai_clients {proto} dport @vpn_{proto}_ports '
-                'counter drop comment "block_ai: VPN/tunnel"')
-        assert fwd.index(rule) < est, rule
-    # Steps 3-4 order kept: test/isolated drops first, nothing accepted before the established rule
-    assert fwd.index('oifname "@LAN_IF@" ip daddr @test_clients counter drop') < fwd.index(rule)
-    assert not any(" accept" in ln for ln in fwd[:est])
-    # exempt_clients stays a filled set that no rule reads (documented in the ruleset)
-    assert not any("@exempt_clients" in ln for ln in nft.splitlines() if not ln.strip().startswith("#"))
 
 
 # -- Step 20 (I-PROXY-15): reload never replaces the last good policy; no policy yet = fail closed --
@@ -1155,10 +785,9 @@ def test_event_limits_match_net_events_controller():
 
 @pytest.mark.parametrize("bad", [
     {"version": "5"}, {"version": True}, {"version": None}, {"proxy_port": "8080"}, {"agent_port": 8443.0},
-    {"ccc_ip": None}, {"lab_subnet": ["192.168.10.0/24"]}, {"wan_if": 0},
+    {"ccc_ip": None}, {"lab_subnet": ["192.168.10.0/24"]},
     {"events_url": 5}, {"events_token": ["t"]},
     {"always_block": "doh"}, {"always_block": [None]}, {"inspect_hosts": {"google.com": 1}},
-    {"doh_ips": "8.8.8.8"},
     {"categories": ["ai"]}, {"categories": {"ai": "openai.com"}}, {"categories": {"ai": [5]}},
     {"path_rules": {"ai": None}}, {"group_categories": {"test": "ai"}}, {"group_categories": None},
     {"log_urls": True}, {"log_urls": []}, {"google": "on"}, {"groups": []},
@@ -1170,15 +799,11 @@ def test_state_type_checks_every_field(state_dict, bad):
 
 def test_state_renders_canonical_addresses_and_reads_php_empty_arrays(state_dict, caplog):
     doc = dict(state_dict, lab_subnet="192.168.10.7/24", ccc_ip="192.168.10.2",
-               categories=[], path_rules=[], group_categories=[], events_token=None,
-               doh_ips=["8.8.8.8", " 45.90.28.0/24 ", "45.90.28.1/24", "2001:4860:4860::8888/128", "dns", 5, "1.1.1.1/33"])
-    with caplog.at_level("WARNING", logger="xg-netpolicy.state"):
-        s = State.from_dict(doc)
+               categories=[], path_rules=[], group_categories=[], events_token=None)
+    s = State.from_dict(doc)
     assert s.lab_subnet == "192.168.10.0/24" and s.ccc_ip == "192.168.10.2"
     assert (s.categories, s.path_rules, s.group_categories, s.events_token) == ({}, {}, {}, "")
-    assert s.doh_ips == ["8.8.8.8", "45.90.28.0/24", "45.90.28.0/24", "2001:4860:4860::8888"]
-    assert [x.split(" (")[0] for x in s.skipped] == ["doh_ips: 'dns'", "doh_ips: 5", "doh_ips: '1.1.1.1/33'"]
-    assert caplog.text.count("doh_ips: skipping") == 3
+    assert not s.skipped
     assert "access-control: 192.168.10.0/24 allow" in generate.unbound_conf(s)
 
 
@@ -1217,19 +842,19 @@ def test_unbound_config_is_checked_before_it_replaces_the_old_one(state_file, st
     assert generate.generate(state_file, out)["unbound"] is True
     good = (out / "unbound-xephyguard.conf").read_text()
     assert calls == [["/usr/sbin/unbound-checkconf", str(out / "unbound-xephyguard.conf.check.main")]]
-    assert sorted(f.name for f in out.iterdir()) == ["proxy.json", "resolver-sets.nft", "sets.nft", "unbound-xephyguard.conf"]
+    assert sorted(f.name for f in out.iterdir()) == ["proxy.json", "unbound-xephyguard.conf"]
 
-    # a rejected config keeps the old file, is not reloaded, and the nft/proxy files still update
+    # a rejected config keeps the old file, is not reloaded, and proxy.json still updates
     verdict["code"] = 1
     state_file.write_text(json.dumps(dict(state_dict, version=6)))
     with caplog.at_level("ERROR", logger="xg-netpolicy"):
         changed = generate.generate(state_file, out)
-    assert changed == {"unbound": False, "nft": True, "proxy": True}
+    assert changed == {"unbound": False, "proxy": True}
     assert (out / "unbound-xephyguard.conf").read_text() == good
-    assert sorted(f.name for f in out.iterdir()) == ["proxy.json", "resolver-sets.nft", "sets.nft", "unbound-xephyguard.conf"]
+    assert sorted(f.name for f in out.iterdir()) == ["proxy.json", "unbound-xephyguard.conf"]
     assert "unbound-checkconf rejected the generated config, keeping the previous one: syntax error line 3" in caplog.text
     calls.clear()
-    generate.apply(out, changed, network_mode="proxy_only")
+    generate.apply(changed)
     assert not any("unbound-control" in c[0] for c in calls)
 
     # accepted again: replaced and reloaded
@@ -1251,95 +876,6 @@ def test_unbound_check_skipped_with_one_warning_without_binary(state_file, state
 
 
 # -- Step 23 (I-PROXY-14): doh_ips collapsed; a failed nft -f is a health flag, not only a log line --
-
-def test_failing_resolver_sets_do_not_keep_group_sets_old(state_file, tmp_path, monkeypatch):
-    """Step 23 follow-up (I-PROXY-14): resolver_ips/resolver_ips6 load in their own nft -f after
-    sets.nft, so nft rejecting the resolver list leaves the group sets updated, the conntrack flush
-    still runs, and health.json names the failing file."""
-    out = tmp_path / "net"
-    changed = generate.generate(state_file, out)
-    calls = []
-
-    def fake_run(cmd, **kw):
-        calls.append(cmd)
-        if cmd[:2] == ["nft", "-f"] and cmd[2].endswith("resolver-sets.nft"):
-            return _Res(1, "", "Error: Could not process rule: File exists")
-        return _Res(0)
-
-    monkeypatch.setattr(generate, "_nft_table_present", lambda: True)
-    monkeypatch.setattr(generate.subprocess, "run", fake_run)
-    generate.apply(out, changed, network_mode="gateway", flush_ips={"192.168.10.21"})
-    nft = [c for c in calls if c[:2] == ["nft", "-f"]]
-    assert nft == [["nft", "-f", str(out / "sets.nft")], ["nft", "-f", str(out / "resolver-sets.nft")]]   # groups first
-    assert ["conntrack", "-D", "-s", "192.168.10.21"] in calls      # group sets are in place
-    h = json.loads((out / "health.json").read_text())
-    assert h["nft_ok"] is False and h["nft_error"] == "resolver-sets.nft: Error: Could not process rule: File exists"
-    assert "resolver_ips" not in (out / "sets.nft").read_text()
-    assert "test_clients" not in (out / "resolver-sets.nft").read_text()
-    # a doh_ips-only change rewrites resolver-sets.nft alone and still reports a change to apply
-    doc = json.loads(state_file.read_text())
-    state_file.write_text(json.dumps(dict(doc, doh_ips=["9.9.9.9"])))
-    before = (out / "sets.nft").read_text()
-    assert generate.generate(state_file, out)["nft"] is True
-    assert (out / "sets.nft").read_text() == before and "9.9.9.9" in (out / "resolver-sets.nft").read_text()
-
-
-def test_sets_nft_collapses_overlapping_resolver_ips(state_dict):
-    doc = dict(state_dict, doh_ips=["45.90.28.0/24", "45.90.28.1", "8.8.8.8", "8.8.8.8", "8.8.4.0/25", "8.8.4.128/25",
-                                    "2001:4860:4860::8888", "2001:4860:4860::/48", "1.1.1.1"])
-    s = State.from_dict(doc)
-    nft = generate.nft_resolver_sets(s)
-    assert "add element inet xephyguard resolver_ips { 1.1.1.1, 8.8.4.0/24, 8.8.8.8, 45.90.28.0/24 }" in nft
-    assert "add element inet xephyguard resolver_ips6 { 2001:4860:4860::/48 }" in nft
-    # the resync check compares the same collapsed elements, so it does not re-apply forever
-    want = generate.desired_sets(s)
-    assert [str(n) for n in want["resolver_ips"]] == ["1.1.1.1/32", "8.8.4.0/24", "8.8.8.8/32", "45.90.28.0/24"]
-    assert [str(n) for n in want["resolver_ips6"]] == ["2001:4860:4860::/48"]
-
-
-def test_apply_writes_nft_health_flag(state_file, tmp_path, monkeypatch, caplog):
-    out = tmp_path / "net"
-    changed = generate.generate(state_file, out)
-    result = {"code": 1}
-    clock = iter(["2026-11-25T10:00:00Z", "2026-11-25T10:00:10Z", "2026-11-25T10:00:20Z", "2026-11-25T10:00:30Z"])
-    monkeypatch.setattr(generate, "_now", lambda: next(clock))
-    monkeypatch.setattr(generate, "_nft_table_present", lambda: True)
-    monkeypatch.setattr(generate.subprocess, "run",
-                        lambda cmd, **kw: _Res(result["code"], "", "Error: interval overlaps" if result["code"] else ""))
-
-    def health():
-        return json.loads((out / "health.json").read_text())
-
-    with caplog.at_level("ERROR", logger="xg-netpolicy"):
-        generate.apply(out, changed, network_mode="gateway")
-    assert "nft failed: Error: interval overlaps (sets.nft)" in caplog.text  # still logged, with the file
-    assert health() == {"nft_ok": False, "nft_skipped": None,
-                        "nft_error": "sets.nft: Error: interval overlaps; resolver-sets.nft: Error: interval overlaps",
-                        "nft_failed_since": "2026-11-25T10:00:00Z", "nft_checked_at": "2026-11-25T10:00:00Z"}
-    generate.apply(out, {"nft": True}, network_mode="gateway")  # e.g. the resync re-apply fails again
-    assert health()["nft_failed_since"] == "2026-11-25T10:00:00Z"
-    assert health()["nft_checked_at"] == "2026-11-25T10:00:10Z"
-    result["code"] = 0
-    generate.apply(out, {"nft": True}, network_mode="gateway")
-    assert health() == {"nft_ok": True, "nft_error": None, "nft_skipped": None, "nft_failed_since": None,
-                        "nft_checked_at": "2026-11-25T10:00:20Z"}
-    generate.apply(out, {"nft": True}, network_mode="proxy_only")
-    assert health()["nft_ok"] is None and health()["nft_skipped"] == "proxy_only mode"
-    # nothing to load (sets.nft unchanged): the last result stays
-    generate.apply(out, {"unbound": True}, network_mode="gateway")
-    assert health()["nft_checked_at"] == "2026-11-25T10:00:30Z"
-
-
-def test_conntrack_not_flushed_when_nft_fails(state_file, tmp_path, monkeypatch):
-    out = tmp_path / "net"
-    changed = generate.generate(state_file, out)
-    calls = []
-    monkeypatch.setattr(generate, "_nft_table_present", lambda: True)
-    monkeypatch.setattr(generate.subprocess, "run",
-                        lambda cmd, **kw: (calls.append(cmd) or _Res(1 if cmd[0] == "nft" else 0, "", "bad")))
-    generate.apply(out, changed, network_mode="gateway", flush_ips={"192.168.10.21"})
-    assert not any(c[0] == "conntrack" for c in calls)
-    assert json.loads((out / "health.json").read_text())["nft_ok"] is False
 
 
 # -- Step 24 (I-PROXY-28): groups are disjoint; exempt wins, then isolated, test, block_ai --
@@ -1366,9 +902,8 @@ def test_state_makes_groups_disjoint_exempt_wins(state_dict, caplog):
         assert s.group_of(ip) == g
 
 
-def test_gateway_dns_and_proxy_agree_on_an_ip_in_two_groups(state_dict, tmp_path):
-    # exempt + test used to get the test DNS view and test_clients drops while the proxy let it pass;
-    # exempt + block_ai used to be dropped towards VPN ports (Step 18)
+def test_dns_and_proxy_agree_on_an_ip_in_two_groups(state_dict, tmp_path):
+    # exempt + test used to get the test DNS view while the proxy let it pass
     state_dict["groups"] = {"test": ["192.168.10.21", "192.168.10.22"], "block_ai": ["192.168.10.30", "192.168.10.31"],
                             "isolated": [], "exempt": ["192.168.10.22", "192.168.10.31"]}
     out = tmp_path / "net"
@@ -1376,11 +911,6 @@ def test_gateway_dns_and_proxy_agree_on_an_ip_in_two_groups(state_dict, tmp_path
     unbound = (out / "unbound-xephyguard.conf").read_text()
     assert "192.168.10.22/32" not in unbound and "192.168.10.31/32" not in unbound
     assert "access-control-view: 192.168.10.21/32 xg_test" in unbound
-    sets = (out / "sets.nft").read_text()
-    assert "add element inet xephyguard test_clients { 192.168.10.21 }" in sets
-    assert "add element inet xephyguard block_ai_clients { 192.168.10.30 }" in sets
-    assert "add element inet xephyguard exempt_clients { 192.168.10.22, 192.168.10.31 }" in sets
-    assert generate.restricted_ips(State.from_dict(state_dict)) == {"192.168.10.21"}
     c = PolicyCache(out / "proxy.json")
     assert json.loads((out / "proxy.json").read_text())["groups"]["test"] == ["192.168.10.21"]
     for ip in ("192.168.10.22", "192.168.10.31"):
@@ -1556,28 +1086,24 @@ def test_path_rule_hosts_are_inspected_for_their_group(state_file, state_dict, t
     assert c.decide_tls(test, "huggingface.co").reason == "selective inspection host"   # already listed
 
 
-def test_server_shaped_document_with_vpn_ports(tmp_path):
-    """I-PROXY-18 CROSS (server S-59): NetworkPolicyWriter::build sends data/network/proxy.yaml
-    `vpn_ports` top-level as "port/proto" strings; the gateway uses that list, not the built-in one."""
+def test_gateway_fields_from_an_older_server_are_ignored(tmp_path):
+    """DECISIONS #42: network_mode, lan_if, wan_if, doh_ips and vpn_ports were for the removed gateway
+    mode. A document that still has them (older server, branch with-gateway) is read without error and
+    produces only the Unbound and proxy files, never nft sets."""
     doc = {
         "version": 13, "network_mode": "gateway", "ccc_ip": "192.168.10.2", "lab_subnet": "192.168.10.0/24",
         "lan_if": "enp2s0", "wan_if": "enp1s0", "proxy_port": 3128, "agent_port": 8443,
         "groups": {"test": [], "block_ai": ["192.168.10.30"], "isolated": [], "exempt": []},
         "categories": {"ai": ["chatgpt.com"]}, "path_rules": [], "group_categories": {"test": [], "block_ai": ["ai"]},
-        "always_block": ["doh"], "doh_ips": [], "google": {"force_udm14": False, "udm14_clients": []},
-        "inspect_hosts": [], "vpn_ports": ["51820/udp", "22/tcp", "8443/tcp"], "session_clients": ["192.168.10.30"],
+        "always_block": ["doh"], "doh_ips": ["8.8.8.8"], "google": {"force_udm14": False, "udm14_clients": []},
+        "inspect_hosts": [], "vpn_ports": ["51820/udp"], "session_clients": ["192.168.10.30"],
         "log_urls": {"enabled": False}, "events_url": "http://127.0.0.1:8080/api/internal/net-events",
     }
     s = State.from_dict(doc)
-    assert s.vpn_ports == ["51820/udp", "22/tcp", "8443/tcp"] and not s.skipped
+    assert not s.skipped
+    for gone in ("network_mode", "lan_if", "wan_if", "doh_ips", "vpn_ports"):
+        assert not hasattr(s, gone), gone
     p = tmp_path / "state.json"
     p.write_text(json.dumps(doc))
     generate.generate(p, tmp_path / "net")
-    nft = (tmp_path / "net" / "sets.nft").read_text()
-    assert "add element inet xephyguard vpn_tcp_ports { 22, 8443 }" in nft
-    assert "add element inet xephyguard vpn_udp_ports { 51820 }" in nft
-    # the list the server sends is the seed itself, so a server-shaped document equals the defaults
-    yaml_text = (pathlib.Path(__file__).resolve().parents[2] / "data/network/proxy.yaml").read_text()
-    block = yaml_text.split("\nvpn_ports:\n", 1)[1].split("\n\n", 1)[0]
-    seed = [ln.split("#")[0].strip()[2:].strip() for ln in block.splitlines() if ln.strip().startswith("- ")]
-    assert State.from_dict({**doc, "vpn_ports": seed}).vpn_ports == seed
+    assert sorted(f.name for f in (tmp_path / "net").iterdir()) == ["proxy.json", "unbound-xephyguard.conf"]

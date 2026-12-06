@@ -4,7 +4,7 @@
 - **Area:** 19. Packaging and deployment tools
 - **Source:** [docs/FEATURES.md](../../FEATURES.md) (status legend, roles, `S/` = `server/app/`, `A/` = `agent/`)
 
-- **What:** one-command CCC install on Ubuntu: asks for interfaces, mode, IPs; writes `.env`, state
+- **What:** one-command CCC install on Ubuntu: asks for the lab interface and IPs (proxy_only only, [F64](../proxy/F064-gateway-or-proxy-only-network-mode.md)); writes `.env`, state
   dirs, CA; starts `mysql`, `web` (nginx + php-fpm, ports 80/443/8443), `reverb`, `worker`,
   `scheduler`, `netpolicy`, `proxy`, `analysis`, `discovery`.
   nginx :80 serves only `/ca.crt`, `/notice` and `/build/`; the install script, `/downloads` and the PAC are
@@ -13,11 +13,11 @@
   The screen gateway listens on `127.0.0.1:8082` only; agents reach it through `wss://<ccc>:8443/screen-gw/agent`
   (mTLS), browsers through `wss://<ccc>/screen-gw/view`. `SCREEN_GATEWAY_URL` stays empty so the viewer URL
   follows the HTTPS dashboard host (ccc-deploy Step 2, I-CCC-1).
-  `proxy` and `netpolicy` get `XG_CCC_IP` and listen there only (Unbound also on 127.0.0.1); in proxy_only mode
+  `proxy` and `netpolicy` get `XG_CCC_IP` and listen there only (Unbound also on 127.0.0.1);
   install.sh loads the input filter `/etc/nftables.d/xephyguard-proxy-only.nft` (proxy and DNS for the lab subnet
   only) (ccc-deploy Step 3, I-CCC-4).
   `install.sh`, `bootstrap-local.sh` and `docker/*.sh` are shellcheck clean (0.10.0, ccc-deploy Step 8);
-  CI's deploy-config job runs `bash -n` and `shellcheck -x` on them and checks both nftables files with
+  CI's deploy-config job runs `bash -n` and `shellcheck -x` on them and checks the nftables file with
   `nft -c` (ccc-deploy Step 10).
   Only the Laravel containers (`web`, `reverb`, `worker`, `scheduler`) read the whole `.env`, with
   `DB_ROOT_PASSWORD` blanked; every other service lists its own variables (discovery: `XG_CCC_IP`, `XG_LAB_NAME`),
@@ -25,12 +25,13 @@
   No MySQL password is on a command line: the healthcheck and install.sh run `mysqladmin`/`mysql` through the
   mysql container's shell with `MYSQL_PWD` from its own `MYSQL_ROOT_PASSWORD`/`MYSQL_PASSWORD` (ccc-deploy Step 12, I-CCC-20).
   install.sh refuses an answer that is not a plain value (IPv4 address, IPv4/prefix subnet, interface name,
-  gateway|proxy_only, a lab name without quotes, `$`, backticks, backslashes or control characters; non-ASCII is
+  a lab name without quotes, `$`, backticks, backslashes or control characters; non-ASCII is
   fine), writes the lab name single-quoted, and reads `.env` with `xg_env_load` (`ccc-deploy/bin/xg-env.sh`), which
   parses KEY=VALUE instead of running the file as shell (ccc-deploy Step 13, I-CCC-21).
-  The proxy takes `network_mode` from state.json; `XG_NETWORK_MODE` is only its default (ccc-deploy Step 14, I-CCC-9).
-  IP forwarding (`/etc/sysctl.d/60-xephyguard.conf`) is set only in gateway mode; a proxy_only install removes that
-  file and leaves the running value alone (ccc-deploy Step 15, I-CCC-29).
+  The proxy always runs regular :8080 plus transparent :8085; `--mode` accepts only `proxy_only` and `--wan-if` is
+  gone (DECISIONS #42). install.sh removes `/etc/sysctl.d/60-xephyguard.conf` left by a gateway install and leaves
+  the running IP forwarding value alone (ccc-deploy Step 15, I-CCC-29); it also unloads and deletes an old gateway
+  ruleset (`/etc/nftables.d/xephyguard.nft`, table `inet xephyguard`).
   The proxy resolves through Unbound (127.0.0.1) only; a fallback resolver is used only if `XG_DNS_FALLBACK` is
   set in `.env` (ccc-deploy Step 16, I-CCC-28).
   `/etc/docker/daemon.json` is merged by `ccc-deploy/bin/xg-docker-daemon.py`: `iptables`/`ip6tables` false, log
@@ -60,5 +61,5 @@
   (ccc-deploy Step 7, I-CCC-3, DECISIONS #33).
 - **Trigger:** `sudo ccc-deploy/install.sh`; `docker compose -f ccc-deploy/docker-compose.yml up -d`.
 - **Code:** `ccc-deploy/install.sh`, `docker-compose.yml`, `docker/*.Dockerfile`, `nginx/xephyguard.conf`.
-- **Status:** partly working (compose config valid; `install.sh` never run on a real two-NIC host).
+- **Status:** partly working (compose config valid; `install.sh` never run on a real lab host).
 - **Test:** 1. `docker compose -f ccc-deploy/docker-compose.yml config -q`. 2. On a spare VM, run `install.sh`.

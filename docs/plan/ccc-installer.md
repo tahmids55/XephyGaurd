@@ -103,9 +103,85 @@ Gateway mode is not offered (code stays, untouched). The Docker `install.sh` pat
       `-trimpath`) into `screen/`; uninstall removes it; test.sh; rebuild the .exe. Built 0.1.2 .exe + .deb; the Linux
       binary answers /screen-gw/health; Windows not run.
 
+### Phase 5C: Windows control panel (owner 2026-11-30, DECISIONS #38)
+- [x] C.1 installers: `xephyguard-control.ps1` (PowerShell + WinForms), staged with `app.ico`, desktop + Start menu
+      shortcuts, finish-page checkbox, uninstall; test.sh. Window and logic tested on Windows with simulated services;
+      installer not compiled (no NSIS on that PC).
+- [ ] C.2 rebuild the .exe, install, check on Windows as administrator: shortcuts, finish page, real start / stop /
+      restart, logs, health check.
+- [ ] C.3 [ASK] Linux counterpart for the .deb.
+
+### Phase 5R: native code runner (Opus; owner 2026-12-02, DECISIONS #41)
+Spike (owner, not in the repo): 21/21 tests passed; Windows Defender scans each new .exe for about 2.8 s (so the wall
+clock starts after launch); the Windows job CPU limit is imprecise (so the runner polls job CPU time every 50 ms).
+New Go dependency `golang.org/x/sys` (approved with #41). Linux keeps Piston.
+- [x] R.1 [ASK folder] runner service (Go, like `xephyguard-screen/`): Piston-compatible `POST /api/v2/execute` on
+      127.0.0.1:2000; LPAC AppContainer with `registryRead` only, registered profile, one container SID per slot;
+      job object (memory, processes, UI); CPU limit by polling every 50 ms; detached processes, no child processes;
+      wall clock from launch; output caps as F132; Go tests; Windows code behind build tags.
+      Done 2026-12-02 in `runner/` (`module xephyguard-runner`, `golang.org/x/sys v0.50.0`): compile allows child
+      processes (`CREATE_NO_WINDOW`, cap 64) for `gcc`/`g++` drivers while run blocks them (`DETACHED_PROCESS`,
+      `PROCESS_CREATION_CHILD_PROCESS_RESTRICTED`, cap 1); `go vet`, Linux cross-compile check, and Windows LPAC + API
+      tests pass; bundled toolchains and virtual service account not yet run (R.3/R.6).
+- [x] R.2 ccc-deploy/native + server: WinSW template `xephyguard-runner` (11 services), per-slot folders with ACLs
+      for that slot's container SID only, service account ACLs as #42 (`WinswServiceManager`); tests.
+      Done 2026-12-02: `ccc-deploy/native/winsw/xephyguard-runner.xml.in` (11 Windows services; Linux stays 10),
+      runner + toolchains under `<program-dir>/runner/{mingw,python,jdk}`, per-slot `<data-dir>/runner/slot-0..7`
+      Modify ACLs for each slot's derived AppContainer SID (`S-1-15-2-...`) only, toolchain RX ACLs for the 8 slot
+      SIDs when present, `NT SERVICE\xephyguard-runner` ACLs as #42; `pint --test` and 486/488 server tests pass
+      (2 skipped, 0 failed); `installers/windows-ccc/` service lists deferred to R.3; not yet run against real WinSW/icacls.
+- [x] R.3 [ASK] installers: `build-exe.sh` toolchain pins in `pins.env` (MinGW-w64 gcc / g++ static, Python
+      embeddable, Temurin JDK; SHA-256 after checking the publisher's proof, as 5.1), build the runner as G.2;
+      uninstall removes it; test.sh; rebuild the .exe.
+      Done 2026-12-02 (owner approved pins): pinned WinLibs MinGW-w64 16.2.0 UCRT (.zip, `.zip.sha256` proof) and
+      Temurin JDK 21.0.13.1+2 (.zip, Adoptium API + `.zip.sha256.txt` proof), reused GPG-verified Python 3.13.17
+      embeddable for clean `runner/python/`, built `runner/xephyguard-runner.exe` (`GO_VERSION=1.27.4`), updated
+      service lists (`firstrun.ps1`, `xephyguard-server.nsi`, working-tree `xephyguard-control.ps1`) to 11 services
+      and uninstaller `RMDir /r "$INSTDIR\runner"`. `bash -n`, PowerShell parse check, and `windows-ccc/test.sh` pass
+      in WSL; installer `.exe` not rebuilt on this PC (no `makensis`/`php8.3`/`unzip`/`go` in WSL).
+- [x] R.4 server: config for the native runner (URL, language versions) and an `xephyguard:doctor` check (runner
+      answers, C / C++ / Python / Java present); tests.
+      Done 2026-12-02: env-configurable `piston_versions` (`XG_PISTON_VERSION_{C,CPP,PYTHON,JAVA}`, defaulting to `*`
+      when `XG_NATIVE=true` and `native.env` setting `XG_PISTON_URL` + `*`), `PistonClient::runtimes()`, and
+      `HealthChecks` `Code runner` row for Docker and native Windows (skipped on native Linux `.deb`); `pint --test`
+      and 487/489 server tests pass (2 skipped, 0 failed).
+- [x] R.5 server: CRLF normalization in grading (`OutputMatch` already maps CRLF to LF in output; cover every
+      compared value with `\r\n` runner output); tests.
+      Done 2026-12-02: normalized runner `stdout`/`stderr`/`message` in `PistonClient::result()`, normalized graded
+      `code` (matching `AttemptReview` `code_hash`) and `stdin` in `CodeGrader`, normalized CR/CRLF in
+      `TestCaseController`, and expanded `LmsGradingTest` to cover CRLF/CR across `OutputMatch`, runner output,
+      expected output, stdin, code hashing, and review lookup; `pint --test` and 488/490 server tests pass (2 skipped, 0 failed).
+- [ ] R.6 [ASK] Windows: runner under its virtual service account (profiles, slot ACLs, limits) and a Windows 10
+      test (C, C++, Python, Java; time / memory limit; no network). Fixes as follow-up commits; result in
+      docs/EVALUATION.md.
+      Partial 2026-12-02 (Windows 11 10.0.26200, non-admin live HTTP test, temp slot ACLs + local gcc 14.2 / Python
+      3.12 / JDK 17): 14/14 passed after two LPAC fixes (create per-slot `Packages\<moniker>\AC\Temp` for redirected
+      `TEMP`/`TMP` used by `gcc`/`g++`; desktop connect handling for `user32.dll` imported by `jli.dll`, plus `javac`
+      child-process restriction). Still open: `.exe` rebuild on Linux, `NT SERVICE\xephyguard-runner` Session 0 service
+      account test, Windows 10 test, and `docs/EVALUATION.md` entry.
+
 ### Phase 6: backup, import, docs (Sonnet; Opus for 6.1-6.2)
-- [ ] 6.1 server: `xephyguard:backup` / `restore` (DB dump, CA, `.env`); tests.
-- [ ] 6.2 server: import a Docker `xephyguard-ccc backup` archive (check its format first); tests.
-- [ ] 6.3 uninstall: deb remove keeps data, purge deletes; NSIS asks before deleting data; NSIS removes the firewall
+- [x] 6.1 server: `xephyguard:backup` / `restore` (DB dump, CA, `.env`); tests.
+      Done 2026-12-02: `NativeBackup`, `BackupCommand` (`xephyguard:backup`), and `RestoreCommand` (`xephyguard:restore`)
+      write/restore a 0600 zip (`manifest.json`, `db.sql` / `db.sqlite`, `.env`, `ca/`, optional `mitmproxy/`), passing
+      DB password via `MYSQL_PWD` env only (never argv), verifying `-- Dump completed`, rejecting Zip Slip / symlinks /
+      disallowed entries / SQLite paths outside data dir, and requiring `--force` before overwriting; `pint --test` and
+      493/495 server tests pass (2 skipped, 0 failed); not yet run against live MySQL.
+- [x] 6.2 server: import a Docker `xephyguard-ccc backup` archive (check its format first); tests.
+      Done 2026-12-02: checked `ccc-deploy/bin/xephyguard-ccc` + `docs/SETUP_CCC.md` (`xephyguard-{db,ca,storage,mitmproxy,env}-TS`);
+      added `DockerBackupArchive`, `NativeBackup::importDocker()`, and `xephyguard:import-docker` (validates tar checksums,
+      refuses symlinks/hardlinks/traversal/wrong root/truncated `.sql.gz`, migrates `.env` to native `proxy_only` while
+      keeping secrets and lab settings, loads MySQL via `MYSQL_PWD` env before writing disk, requires `--force` to
+      overwrite); `pint --test` and 496/498 server tests pass (2 skipped, 0 failed); not yet run against live MySQL.
+- [x] 6.3 uninstall: deb remove keeps data, purge deletes; NSIS asks before deleting data; NSIS removes the firewall
       group `XephyGuard Server` and the lab CA from LocalMachine\Root (firstrun.ps1 adds both).
-- [ ] 6.4 docs: RUNNING_THE_SERVER setup E, SETUP_CCC, README status.
+      Done 2026-12-02: added `installers/linux-ccc/debian/{prerm,postrm}` (installed in `build-deb.sh`, stops/removes
+      the 10 CCC systemd units on remove while keeping `/var/lib/xephyguard` and `xephyguard-agent.service`, deletes
+      data + `xephyguard` user on purge) and updated `xephyguard-server.nsi` Uninstall to remove firewall group
+      `XephyGuard Server` + lab CA from `LocalMachine\Root` and prompt (default No, link-checked) before deleting
+      `$DATADIR`; `bash -n`, `linux-ccc/test.sh`, `windows-ccc/test.sh`, and `makensis` compile pass (live `.deb`/`.exe`
+      uninstall not run).
+- [x] 6.4 docs: RUNNING_THE_SERVER setup E, SETUP_CCC, README status.
+      Done 2026-12-02: added Setup E (`.deb` + `.exe`, backup/restore/import-docker, uninstall) to
+      `docs/RUNNING_THE_SERVER.md`, added native import cross-reference under Restore in `docs/SETUP_CCC.md`, and
+      updated `README.md` repository table (`runner/`, `installers/`) and status table.

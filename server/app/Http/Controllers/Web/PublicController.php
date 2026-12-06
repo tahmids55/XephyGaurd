@@ -154,11 +154,10 @@ class PublicController extends Controller
         if (! $request->isSecure()) {
             return response("PAC is served over HTTPS only.\n", 404, ['Content-Type' => 'text/plain; charset=utf-8']);
         }
-        $mode = (string) Setting::get('network_mode', config('xephyguard.network_mode', 'gateway'));
         $host = (string) (Setting::get('ccc_ip') ?: $request->getHost());
         $port = (int) config('xephyguard.proxy_port', 8080);
 
-        if ($mode !== 'proxy_only' || $host === '' || $host === 'localhost') {
+        if ($host === '' || $host === 'localhost') {
             $js = "function FindProxyForURL(url, host) {\n  return \"DIRECT\";\n}\n";
         } else {
             $safeHost = addcslashes($host, '\\"');

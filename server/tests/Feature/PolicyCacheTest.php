@@ -78,7 +78,7 @@ class PolicyCacheTest extends TestCase
         [$pc] = $this->enrolledPc();
         $svc = app(PolicyService::class);
         $svc->forPc($pc);
-        config(['xephyguard.network_mode' => 'proxy_only', 'xephyguard.ccc_ip' => '192.168.10.2']);
+        config(['xephyguard.ccc_ip' => '192.168.10.2']);
         $this->assertSame('proxy_only', $svc->forPc($pc)['proxy_mode']);
     }
 }

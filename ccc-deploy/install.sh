@@ -2,17 +2,18 @@
 # XephyGuard CCC installer (Ubuntu Server 22.04 / 24.04 LTS).
 #
 #   sudo ./ccc-deploy/install.sh                      # interactive
-#   sudo ./ccc-deploy/install.sh --lan-if enp2s0 --wan-if enp1s0 --ccc-ip 192.168.10.2 \
-#        --subnet 192.168.10.0/24 --lab-name "Lab 3" --mode gateway --yes
+#   sudo ./ccc-deploy/install.sh --lan-if enp2s0 --ccc-ip 192.168.10.2 \
+#        --subnet 192.168.10.0/24 --lab-name "Lab 3" --yes
 #
-# Installs Docker, writes secrets, creates the internal CA, renders nftables rules, starts the
-# Compose stack and prints the dashboard URL. Safe to re-run (keeps existing secrets, CA and data).
+# Installs Docker, writes secrets, creates the internal CA, renders the proxy_only nftables input
+# filter, starts the Compose stack and prints the dashboard URL. Safe to re-run (keeps existing
+# secrets, CA and data). proxy_only is the only network mode (DECISIONS #42).
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DEPLOY="$ROOT/ccc-deploy"
 STATE=/var/lib/xephyguard
-LAN_IF="" WAN_IF="" CCC_IP="" SUBNET="" LAB_NAME="Computer Lab" MODE="gateway" YES=0 TZ_NAME=""
+LAN_IF="" CCC_IP="" SUBNET="" LAB_NAME="Computer Lab" YES=0 TZ_NAME=""
 
 say()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m!!\033[0m  %s\n' "$*"; }
@@ -21,10 +22,11 @@ ask()  { local v; [ "$YES" = 1 ] && { echo "$2"; return; }; read -r -p "$1 [$2]:
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --lan-if) LAN_IF=$2; shift 2;;  --wan-if) WAN_IF=$2; shift 2;;
+    --lan-if) LAN_IF=$2; shift 2;;
     --ccc-ip) CCC_IP=$2; shift 2;;  --subnet) SUBNET=$2; shift 2;;
-    --lab-name) LAB_NAME=$2; shift 2;; --mode) MODE=$2; shift 2;;
-    --yes|-y) YES=1; shift;; -h|--help) sed -n '2,10p' "$0"; exit 0;;
+    --lab-name) LAB_NAME=$2; shift 2;;
+    --mode) [ "$2" = proxy_only ] || die "gateway mode was removed (DECISIONS #42; branch with-gateway)"; shift 2;;
+    --yes|-y) YES=1; shift;; -h|--help) sed -n '2,11p' "$0"; exit 0;;
     *) die "unknown option $1";;
   esac
 done
@@ -37,17 +39,8 @@ done
 # ---------------------------------------------------------------- network questions
 ifaces=$(for p in /sys/class/net/*; do n=${p##*/}; case $n in lo*|docker*|veth*|br-*) ;; *) printf '%s ' "$n" ;; esac; done)
 say "Network interfaces: $ifaces"
-default_wan=$(ip route show default | awk '{print $5; exit}' || true)
-WAN_IF=${WAN_IF:-$(ask "Internet-facing interface (WAN)" "$default_wan")}
-default_lan=$(for i in $ifaces; do if [ "$i" != "$WAN_IF" ]; then echo "$i"; break; fi; done)
-MODE=$(ask "Network mode (gateway|proxy_only)" "$MODE")
-if [ "$MODE" = gateway ]; then
-  LAN_IF=${LAN_IF:-$(ask "Lab-facing interface (LAN)" "${default_lan:-}")}
-  # shellcheck disable=SC2015  # intended: die unless both tests pass
-  [ -n "$LAN_IF" ] && [ "$LAN_IF" != "$WAN_IF" ] || die "gateway mode needs two different interfaces"
-else
-  LAN_IF=${LAN_IF:-$WAN_IF}
-fi
+default_if=$(ip route show default | awk '{print $5; exit}' || true)
+LAN_IF=${LAN_IF:-$(ask "Interface on the lab network" "$default_if")}
 cur_ip=$(ip -4 -o addr show dev "$LAN_IF" 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1 || true)
 [ -n "$cur_ip" ] || cur_ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}' | head -1 || true)
 CCC_IP=${CCC_IP:-$(ask "CCC address on the lab network" "${cur_ip:-}")}
@@ -58,8 +51,7 @@ TZ_NAME=$(timedatectl show -p Timezone --value 2>/dev/null || echo UTC)
 ipv4='((25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])'
 [[ $CCC_IP =~ ^$ipv4$ ]] || die "CCC address '$CCC_IP' is not an IPv4 address"
 [[ $SUBNET =~ ^$ipv4/(3[0-2]|[12]?[0-9])$ ]] || die "lab subnet '$SUBNET' is not IPv4/prefix (e.g. 192.168.10.0/24)"
-for i in "$LAN_IF" "$WAN_IF"; do [[ $i =~ ^[A-Za-z0-9_.@:-]{1,15}$ ]] || die "interface name '$i' is not valid"; done
-case $MODE in gateway | proxy_only) ;; *) die "network mode must be gateway or proxy_only" ;; esac
+[[ $LAN_IF =~ ^[A-Za-z0-9_.@:-]{1,15}$ ]] || die "interface name '$LAN_IF' is not valid"
 case $LAB_NAME in
   '' | *[\'\"\$\`\\]* | *[[:cntrl:]]*) die "lab name may not be empty or contain quotes, \$, backticks, backslashes or control characters" ;;
 esac
@@ -81,7 +73,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq docker.io docker-compose-v2 nftables openssl curl dnsutils chrony jq python3 >/dev/null
 mkdir -p /etc/docker
-# Docker must not touch the firewall: XephyGuard owns forwarding via nftables, and all CCC
+# Docker must not touch the firewall: XephyGuard owns the host's nftables rules, and all CCC
 # containers use host networking, so Docker's NAT/iptables rules are not needed. The keys are merged
 # into the admin's daemon.json (backup first), never written over it (I-CCC-17).
 daemon=$(python3 "$DEPLOY/bin/xg-docker-daemon.py" /etc/docker/daemon.json) \
@@ -90,16 +82,10 @@ daemon=$(python3 "$DEPLOY/bin/xg-docker-daemon.py" /etc/docker/daemon.json) \
 systemctl enable --now docker chrony >/dev/null
 
 # ---------------------------------------------------------------- host networking
-# Only the gateway routes lab traffic; a proxy_only host must not become a router (I-CCC-29).
-if [ "$MODE" = gateway ]; then
-  say "Configuring the host (IP forwarding, DNS port 53)"
-  echo 'net.ipv4.ip_forward=1' > /etc/sysctl.d/60-xephyguard.conf
-  sysctl -q -p /etc/sysctl.d/60-xephyguard.conf
-else
-  say "Configuring the host (DNS port 53; no IP forwarding in proxy_only mode)"
-  # An earlier gateway install left this file; the running value is left to the admin.
-  rm -f /etc/sysctl.d/60-xephyguard.conf
-fi
+# The CCC is not a router: no IP forwarding (I-CCC-29).
+say "Configuring the host (DNS port 53; no IP forwarding)"
+# A gateway install (removed, DECISIONS #42) left this file; the running value is left to the admin.
+rm -f /etc/sysctl.d/60-xephyguard.conf
 if systemctl is-active -q systemd-resolved; then
   mkdir -p /etc/systemd/resolved.conf.d
   printf '[Resolve]\nDNSStubListener=no\n' > /etc/systemd/resolved.conf.d/xephyguard.conf
@@ -149,8 +135,6 @@ XG_LAB_NAME='$LAB_NAME'
 XG_CCC_IP=$CCC_IP
 XG_LAB_SUBNET=$SUBNET
 XG_LAN_IF=$LAN_IF
-XG_WAN_IF=$WAN_IF
-XG_NETWORK_MODE=$MODE
 XG_CA_DIR=$STATE/ca
 XG_NET_STATE=$STATE/net/state.json
 XG_INTERNAL_TOKEN=$(rand 24)
@@ -208,26 +192,22 @@ chown 1500:1500 "$STATE/mitmproxy" "$STATE/mitmproxy"/mitmproxy-ca*.pem
 artisan xephyguard:bootstrap
 
 # ---------------------------------------------------------------- firewall
-if [ "$MODE" = gateway ]; then
-  say "Installing nftables gateway rules ($LAN_IF -> $WAN_IF)"
-  install -d /etc/nftables.d
-  sed -e "s|@LAN_IF@|$LAN_IF|g; s|@WAN_IF@|$WAN_IF|g; s|@CCC_IP@|$CCC_IP|g; s|@LAB_SUBNET@|$SUBNET|g; s|@PROXY_PORT@|8080|g; s|@AGENT_PORT@|8443|g" \
-      "$ROOT/proxy/nftables/xephyguard.nft" > /etc/nftables.d/xephyguard.nft
-  grep -q 'nftables.d/xephyguard.nft' /etc/nftables.conf || echo 'include "/etc/nftables.d/xephyguard.nft"' >> /etc/nftables.conf
-  nft -c -f /etc/nftables.d/xephyguard.nft
-  nft -f /etc/nftables.d/xephyguard.nft
-  systemctl enable nftables >/dev/null
-else
-  # One interface: the proxy and DNS answer only the lab subnet, not the campus/upstream network (I-CCC-4).
-  say "Installing nftables proxy_only input filter (proxy and DNS for $SUBNET only)"
-  install -d /etc/nftables.d
-  sed -e "s|@LAB_SUBNET@|$SUBNET|g" "$ROOT/proxy/nftables/xephyguard-proxy-only.nft" > /etc/nftables.d/xephyguard-proxy-only.nft
-  grep -q 'nftables.d/xephyguard-proxy-only.nft' /etc/nftables.conf || echo 'include "/etc/nftables.d/xephyguard-proxy-only.nft"' >> /etc/nftables.conf
-  nft -c -f /etc/nftables.d/xephyguard-proxy-only.nft
-  nft -f /etc/nftables.d/xephyguard-proxy-only.nft
-  systemctl enable nftables >/dev/null
-  warn "proxy_only mode: configure the lab router to forward TCP 80/443 to $CCC_IP:8080 and to hand out $CCC_IP as DNS."
+# A gateway install (removed, DECISIONS #42) left its ruleset: unload it so its forwarding and redirect rules go.
+if [ -f /etc/nftables.d/xephyguard.nft ]; then
+  warn "Removing the old gateway nftables rules (gateway mode was removed; see branch with-gateway)"
+  nft delete table inet xephyguard 2>/dev/null || true
+  sed -i '\|"/etc/nftables\.d/xephyguard\.nft"|d' /etc/nftables.conf
+  rm -f /etc/nftables.d/xephyguard.nft
 fi
+# One interface: the proxy and DNS answer only the lab subnet, not the campus/upstream network (I-CCC-4).
+say "Installing nftables proxy_only input filter (proxy and DNS for $SUBNET only)"
+install -d /etc/nftables.d
+sed -e "s|@LAB_SUBNET@|$SUBNET|g" "$ROOT/proxy/nftables/xephyguard-proxy-only.nft" > /etc/nftables.d/xephyguard-proxy-only.nft
+grep -q 'nftables.d/xephyguard-proxy-only.nft' /etc/nftables.conf || echo 'include "/etc/nftables.d/xephyguard-proxy-only.nft"' >> /etc/nftables.conf
+nft -c -f /etc/nftables.d/xephyguard-proxy-only.nft
+nft -f /etc/nftables.d/xephyguard-proxy-only.nft
+systemctl enable nftables >/dev/null
+warn "proxy_only mode: configure the lab router to forward TCP 80/443 to $CCC_IP:8080 and to hand out $CCC_IP as DNS."
 
 # ---------------------------------------------------------------- start
 say "Starting XephyGuard"

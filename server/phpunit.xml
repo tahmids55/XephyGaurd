@@ -32,8 +32,9 @@
         <env name="XG_ANALYSIS_URL" value="http://analysis.test"/>
         <env name="XG_ANALYSIS_TOKEN" value="test-analysis-token"/>
         <env name="SCREEN_GATEWAY_SECRET" value="phpunit-ephemeral-gateway-secret-32b"/>
-        <!-- port 9 (discard): revoke calls in tests never reach a locally running gateway; tests that check them use Http::fake -->
+        <!-- port 9 (discard): revoke/health calls in tests never reach locally running services; tests that check them use Http::fake -->
         <env name="SCREEN_GATEWAY_INTERNAL_URL" value="http://127.0.0.1:9"/>
+        <env name="XG_PISTON_URL" value="http://127.0.0.1:9"/>
         <!-- The config defaults (as in CI, which has no .env), so a local install's .env cannot leak in: a native dev
              .env made tests fail and made them overwrite the running proxy's state.json. Paths are relative to server/. -->
         <env name="XG_NETWORK_MODE" value="gateway"/>

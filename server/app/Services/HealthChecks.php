@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Lms\Services\PistonClient;
 use App\Models\Pc;
 use App\Models\Setting;
 use App\Models\SignatureVersion;
@@ -26,6 +27,8 @@ class HealthChecks
 
     /** @var Collection<int, Pc>|null */
     private ?Collection $pcs = null;
+
+    public function __construct(private ?string $osFamily = null) {}
 
     /**
      * Every check runs on its own: one that throws is reported as an error row and the rest still run.
@@ -117,30 +120,12 @@ class HealthChecks
             return [$ok, $ok ? 'Transparent proxy is listening' : 'Nothing listens on the proxy port'];
         });
 
-        // The native install has no lab DNS resolver and no gateway firewall (proxy_only, DECISIONS #34).
+        // The native install has no lab DNS resolver (DECISIONS #34).
         if (! config('xephyguard.native')) {
             $add('Lab DNS resolver', 'docker compose logs dns; make sure systemd-resolved does not hold port 53 (install.sh disables its stub listener)', 'warning', function () {
                 $ok = $this->tcp(Setting::get('ccc_ip'), 53);
 
                 return [$ok, $ok ? 'Resolver answers on port 53' : 'Resolver not reachable on port 53'];
-            });
-
-            $add('Gateway firewall sets', 'docker compose logs netpolicy; check the gateway ruleset with: nft list table inet xephyguard', 'error', function () {
-                $h = $this->readJson($this->netHealthPath());
-                if ($h === null) {
-                    return [false, 'No health.json from netpolicy yet', 'docker compose logs netpolicy', 'warning'];
-                }
-                $at = is_string($h['nft_checked_at'] ?? null) ? ' (checked '.$h['nft_checked_at'].')' : '';
-                if (($h['nft_ok'] ?? null) === false) {
-                    $since = is_string($h['nft_failed_since'] ?? null) ? ' since '.$h['nft_failed_since'] : '';
-
-                    return [false, "Loading the firewall sets fails{$since}: ".Str::limit((string) ($h['nft_error'] ?? 'no message'), 200)];
-                }
-                if (($h['nft_ok'] ?? null) === true) {
-                    return [true, 'Firewall sets loaded'.$at];
-                }
-
-                return [true, 'Not used: '.Str::limit((string) ($h['nft_skipped'] ?? 'not loaded'), 100).$at];
             });
         }
 
@@ -181,6 +166,36 @@ class HealthChecks
             return [$ok, $ok ? 'Behavioral scoring service answers' : 'Behavioral scoring service does not answer'];
         });
 
+        // Docker runs Piston; native Windows runs xephyguard-runner (DECISIONS #41). Native Linux .deb has no runner.
+        $os = $this->osFamily ?? PHP_OS_FAMILY;
+        if (! config('xephyguard.native') || $os === 'Windows') {
+            $runnerFix = config('xephyguard.native')
+                ? 'Check the xephyguard-runner service and its log in the data folder'
+                : 'docker compose logs piston; install languages with sudo bash ccc-deploy/bin/xg-piston-packages.sh';
+            $add('Code runner', $runnerFix, 'warning', function () {
+                $runtimes = app(PistonClient::class)->runtimes();
+                if ($runtimes === null) {
+                    return [false, 'Code runner at '.config('xephyguard.piston_url').' does not answer'];
+                }
+                $have = $missing = [];
+                foreach (PistonClient::REQUIRED_LANGUAGES as $key => [$lang, $label]) {
+                    $versions = $runtimes[$lang] ?? [];
+                    $want = (string) (config("xephyguard.piston_versions.{$key}") ?: '*');
+                    $matched = $want === '*' ? ($versions[0] ?? null) : (in_array($want, $versions, true) ? $want : null);
+                    if ($matched === null) {
+                        $missing[] = $want === '*' ? $label : "$label ($want)";
+                    } else {
+                        $have[] = $matched !== '' ? "$label ($matched)" : $label;
+                    }
+                }
+                if ($missing !== []) {
+                    return [false, 'Missing languages: '.implode(', ', $missing).' (has: '.($have ? implode(', ', $have) : 'none').')'];
+                }
+
+                return [true, implode(', ', $have)];
+            });
+        }
+
         $add('Background jobs', $this->hint('queue', 'docker compose logs worker'), 'warning', function () {
             $backlog = DB::table('jobs')->count();
 
@@ -210,16 +225,14 @@ class HealthChecks
             return [$ok, $ok ? "Listening on $host:$port" : "Nothing listens on $host:$port"];
         });
 
-        if (Setting::get('network_mode', config('xephyguard.network_mode')) === 'proxy_only') {
-            $add('Proxy auto-config (PAC)', 'Check nginx serves /proxy.pac on port 80 and the CCC IP in Settings', 'warning', function () {
-                $ip = Setting::get('ccc_ip');
-                $ok = is_string($ip) && $ip !== '' && str_contains($this->httpBody("http://$ip/proxy.pac"), 'FindProxyForURL');
+        $add('Proxy auto-config (PAC)', 'Check nginx serves /proxy.pac on port 80 and the CCC IP in Settings', 'warning', function () {
+            $ip = Setting::get('ccc_ip');
+            $ok = is_string($ip) && $ip !== '' && str_contains($this->httpBody("http://$ip/proxy.pac"), 'FindProxyForURL');
 
-                return [$ok, $ok ? "Served at http://$ip/proxy.pac" : "http://$ip/proxy.pac does not return a PAC file",
-                    User::query()->where('role', 'admin')->exists() ? null
-                        : 'Create the admin account first (https://127.0.0.1/setup on the CCC); until then every page redirects there'];
-            });
-        }
+            return [$ok, $ok ? "Served at http://$ip/proxy.pac" : "http://$ip/proxy.pac does not return a PAC file",
+                User::query()->where('role', 'admin')->exists() ? null
+                    : 'Create the admin account first (https://127.0.0.1/setup on the CCC); until then every page redirects there'];
+        });
 
         $ca = CertificateAuthority::fromConfig();
         if ($ca->exists()) {   // without a CA the "Lab certificate authority" row already says so
@@ -279,12 +292,6 @@ class HealthChecks
         return $bytes ? round($bytes / 1073741824, 1) : 0.0;
     }
 
-    /** netpolicy's health.json (result of the last `nft -f`, proxy Step 23), next to state.json. */
-    public function netHealthPath(): string
-    {
-        return (string) (config('xephyguard.net_health_path') ?: dirname((string) config('xephyguard.net_state_path')).'/health.json');
-    }
-
     /** The proxy's proxy-stats.json (event shipper counters, proxy Step 26): counts only, no hosts or IPs. */
     public function proxyStatsPath(): string
     {
@@ -298,7 +305,7 @@ class HealthChecks
             return $docker;
         }
 
-        return PHP_OS_FAMILY === 'Windows' ? "Check the xephyguard-$service service and its log in the data folder"
+        return ($this->osFamily ?? PHP_OS_FAMILY) === 'Windows' ? "Check the xephyguard-$service service and its log in the data folder"
             : "Check the service: sudo journalctl -u xephyguard-$service -n 50";
     }
 

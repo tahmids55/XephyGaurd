@@ -85,5 +85,51 @@ gomod=$(sed -n 's/^go //p' "$HERE/../../xephyguard-screen/gateway/go.mod")
 docker_go=$(sed -n 's/^FROM golang:\([0-9.]*\)-.*/\1/p' "$HERE/../../ccc-deploy/docker/screen-gateway.Dockerfile")
 [ "$GO_VERSION" = "$gomod" ] && [ "$GO_VERSION" = "$docker_go" ] ||
     { echo "FAIL: GO_VERSION=$GO_VERSION, go.mod $gomod, Dockerfile $docker_go"; fail=1; }
+
+# prerm / postrm: service lists match ccc-deploy/native/systemd; remove keeps data, purge deletes data + user.
+sys_ids=$(cd "$HERE/../../ccc-deploy/native/systemd" && ls ./*.service.in | sed -E 's#^\./(.*)\.service\.in$#\1#' | sort)
+for s in prerm postrm; do
+    list_ids=$(sed -n 's/^SERVICES="\([^"]*\)"/\1/p' "$HERE/debian/$s" | tr ' ' '\n' | sort)
+    [ "$list_ids" = "$sys_ids" ] || { echo "FAIL: debian/$s SERVICES differ from ccc-deploy/native/systemd"; fail=1; }
+    grep -q "install -m 0755 \"\\\$HERE/debian/$s\" \"\\\$ROOT/DEBIAN/$s\"" "$HERE/build-deb.sh" ||
+        { echo "FAIL: build-deb.sh does not install debian/$s"; fail=1; }
+done
+
+for t in deluser delgroup; do printf '#!/bin/sh\necho "%s $*" >> "$CALLS"\n' "$t" > "$T/bin/$t"; done
+chmod +x "$T/bin/deluser" "$T/bin/delgroup"
+SD=$T/systemd; SDR=$T/run-systemd; RD=$T/run-xg; PD=$T/purge-data
+mkdir -p "$SD/xephyguard-.service.d" "$SDR" "$RD" "$PD/ca"
+touch "$SD/xephyguard-.service.d/hardening.conf" "$SD/xephyguard-agent.service" "$PD/.env" "$PD/ca/ca.key"
+for u in $sys_ids; do touch "$SD/$u.service"; done
+
+sed -e "s|^SYSTEMD_DIR=.*|SYSTEMD_DIR=$SD|" -e "s|^SYSTEMD_RUN=.*|SYSTEMD_RUN=$SDR|" "$HERE/debian/prerm" > "$T/prerm"
+sed -e "s|^SYSTEMD_DIR=.*|SYSTEMD_DIR=$SD|" -e "s|^SYSTEMD_RUN=.*|SYSTEMD_RUN=$SDR|" \
+    -e "s|^DATA_DIR=.*|DATA_DIR=$PD|" -e "s|^RUN_DIR=.*|RUN_DIR=$RD|" "$HERE/debian/postrm" > "$T/postrm"
+
+: > "$CALLS"
+sh "$T/prerm" upgrade 0.2.0
+[ ! -s "$CALLS" ] || { echo "FAIL: prerm stopped services on upgrade"; fail=1; }
+sh "$T/prerm" remove
+grep -q '^stop xephyguard-mysql.service$' "$CALLS" && grep -q '^disable --quiet xephyguard-screen.service$' "$CALLS" ||
+    { echo "FAIL: prerm remove did not stop/disable services"; fail=1; }
+
+: > "$CALLS"
+sh "$T/postrm" upgrade 0.2.0
+[ -f "$SD/xephyguard-mysql.service" ] && [ -d "$PD" ] || { echo "FAIL: postrm touched files on upgrade"; fail=1; }
+
+sh "$T/postrm" remove
+[ ! -e "$SD/xephyguard-mysql.service" ] && [ ! -d "$SD/xephyguard-.service.d" ] && [ ! -d "$RD" ] ||
+    { echo "FAIL: postrm remove left units or run dir"; fail=1; }
+[ -f "$SD/xephyguard-agent.service" ] || { echo "FAIL: postrm removed unrelated agent unit"; fail=1; }
+[ -f "$PD/.env" ] && [ -f "$PD/ca/ca.key" ] || { echo "FAIL: postrm remove deleted data directory"; fail=1; }
+grep -q '^daemon-reload$' "$CALLS" && ! grep -q '^deluser ' "$CALLS" ||
+    { echo "FAIL: postrm remove reloaded wrong or deleted service user"; fail=1; }
+
+: > "$CALLS"
+sh "$T/postrm" purge
+[ ! -e "$PD" ] || { echo "FAIL: postrm purge did not delete data directory"; fail=1; }
+grep -q '^deluser .* xephyguard$' "$CALLS" && grep -q '^delgroup .* xephyguard$' "$CALLS" ||
+    { echo "FAIL: postrm purge did not remove xephyguard service user/group"; fail=1; }
+
 [ "$fail" = 0 ] && echo "linux-ccc tests passed"
 exit "$fail"

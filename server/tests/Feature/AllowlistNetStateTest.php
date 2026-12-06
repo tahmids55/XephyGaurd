@@ -24,9 +24,9 @@ class AllowlistNetStateTest extends TestCase
     use BuildsLab, RefreshDatabase;
 
     /** The top-level keys of the state document before Step 4; a lab without an allowlist PC still gets exactly these. */
-    private const KEYS_WITHOUT_ALLOWLIST = ['version', 'generated_at', 'network_mode', 'ccc_ip', 'lab_subnet', 'lan_if', 'wan_if',
-        'proxy_port', 'agent_port', 'groups', 'categories', 'path_rules', 'group_categories', 'always_block', 'doh_ips', 'google',
-        'inspect_hosts', 'vpn_ports', 'session_clients', 'log_urls', 'retention_days_raw', 'events_url'];
+    private const KEYS_WITHOUT_ALLOWLIST = ['version', 'generated_at', 'network_mode', 'ccc_ip', 'lab_subnet',
+        'proxy_port', 'agent_port', 'groups', 'categories', 'path_rules', 'group_categories', 'always_block', 'google',
+        'inspect_hosts', 'session_clients', 'log_urls', 'retention_days_raw', 'events_url'];
 
     protected function setUp(): void
     {

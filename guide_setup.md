@@ -8,8 +8,8 @@ Every step that differs between operating systems has a **Linux** and a **Window
 > * Tested end to end: Linux server with Docker, Linux server without Docker, Linux lab PCs (`.deb`).
 > * Written but **not yet run on real Windows**: Windows server (WSL2 or native), Windows lab PCs.
 >   Before you rely on Windows lab PCs, run `docs/WINDOWS_TEST_CHECKLIST.md` on one machine.
-> * Not yet run on a real two-network-card gateway with lab PCs behind it: `install.sh` gateway mode.
->   Plan a test day before the first real class (Part 6).
+> * Not yet run in a real lab with lab PCs behind it: `install.sh` (proxy-only). Gateway mode was removed
+>   (DECISIONS #42; kept on branch `with-gateway`). Plan a test day before the first real class (Part 6).
 
 ---
 
@@ -40,18 +40,16 @@ Every step that differs between operating systems has a **Linux** and a **Window
 ```
                  Internet / campus network
                            │
-                    (WAN network card)
-                ┌──────────┴───────────┐
-                │      CCC server      │  dashboard, agent API, database, reports
-                │  + DNS sinkhole      │  (Unbound)
-                │  + firewall/gateway  │  (nftables)        ← "network layer", Linux only
-                │  + web filter        │  (mitmproxy)
-                └──────────┬───────────┘
-                    (LAN network card)   e.g. 192.168.10.2
+                      lab router            default gateway, e.g. 192.168.10.1
                            │
-                     ── lab switch ──
-               │        │        │        │
-             PC 01    PC 02    PC 03 ...  PC n      each runs the XephyGuard agent
+                     ── lab switch ─────────────────┐
+               │        │        │        │         │  (one network card) e.g. 192.168.10.2
+             PC 01    PC 02    PC 03 ...  PC n   ┌──┴───────────────────┐
+     each runs the XephyGuard agent;             │      CCC server      │  dashboard, agent API, database
+     browsers use the CCC's proxy (PAC)          │  + DNS sinkhole      │  (Unbound)
+     and DNS                                     │  + web filter        │  (mitmproxy)  ← "network layer",
+                                                 │  + input filter      │  (nftables)      Linux only
+                                                 └──────────────────────┘
 ```
 
 There are two kinds of protection:
@@ -59,7 +57,7 @@ There are two kinds of protection:
 | Layer | What it does | Needs |
 |---|---|---|
 | **Agent** (on every lab PC) | detects AI apps, local LLM servers, AI browser extensions, local model files, VMs, hotspots/VPNs, USB devices, unusual paste/typing patterns; can close programs; shows a "Monitored" indicator | Linux or Windows PCs |
-| **Network layer** (on the CCC) | blocks AI websites and tricks to bypass DNS (DoH, DoT, QUIC), removes Google's AI Overview, isolates single PCs | a **Linux** CCC that the lab's traffic passes through |
+| **Network layer** (on the CCC) | blocks AI websites and tricks to bypass DNS (DoH, DoT, QUIC), removes Google's AI Overview, isolates single PCs | a **Linux** CCC; lab browsers use its proxy (PAC) and DNS |
 
 The agents work on their own. The network layer adds website blocking, which students cannot
 switch off on their PC.
@@ -89,17 +87,19 @@ screenshots, no file contents, no passwords. See `docs/ETHICS.md`.
 |---|---|---|
 | CPU / RAM | 4 cores / 8 GB | 8 cores / 16 GB (more than 60 PCs) |
 | Disk | 100 GB SSD | 250 GB SSD |
-| Network | 1 card (proxy-only mode) | **2 cards** (gateway mode) |
+| Network | 1 card on the lab LAN | same |
 | OS | Ubuntu Server 22.04 / 24.04 LTS | same |
 
-A Windows PC can be the CCC (2-W), but gateway mode, the strongest option, needs Linux.
+A Windows PC can be the CCC (2-W, untested).
 
-### 1.3 Choose the network mode
+### 1.3 Network mode
 | Mode | How lab traffic reaches the CCC | Strength | CCC OS |
 |---|---|---|---|
-| **Gateway** (recommended) | the CCC *is* the lab's router: PCs get it as default gateway and DNS | students cannot bypass it with proxy settings | Linux, 2 network cards |
-| **Proxy-only** | the existing lab router forwards web (TCP 80/443) and DNS to the CCC | weaker: depends on the router's rules | Linux (or Windows + WSL2, untested) |
+| **Proxy-only** (the only mode) | browsers use the CCC's proxy through the PAC file the agent sets; DHCP hands out the CCC as DNS; during a session the agent's network lock keeps the PC on the CCC | a PC without a working agent can bypass it; the lab router's rules help | Linux (or Windows + WSL2, untested) |
 | **Agent-only** | no network layer; only the agents | no website blocking | Linux or Windows |
+
+Gateway mode (the CCC as the lab's two-card router) was removed (DECISIONS #42); it is kept on branch
+`with-gateway`.
 
 ### 1.4 IP plan (example used throughout this guide)
 | Item | Value |
@@ -107,7 +107,8 @@ A Windows PC can be the CCC (2-W), but gateway mode, the strongest option, needs
 | Lab subnet | `192.168.10.0/24` |
 | CCC (LAN side) | `192.168.10.2` (fixed) |
 | Lab PCs | `192.168.10.21` – `192.168.10.200`, one **DHCP reservation per PC** (a PC must keep its IP) |
-| Gateway + DNS handed to PCs | gateway mode: `192.168.10.2`; proxy-only mode: the router, which forwards DNS to `192.168.10.2` |
+| Lab router (default gateway handed to PCs) | `192.168.10.1` |
+| DNS handed to PCs | `192.168.10.2` (the CCC) |
 
 Replace these values with your own everywhere below.
 
@@ -123,15 +124,17 @@ Pick **one** of 2-L or 2-W.
 
 #### 2-L.1 Install Ubuntu Server
 1. Install Ubuntu Server 22.04 or 24.04 LTS (minimal install, OpenSSH server on).
-2. Note the names of the network cards: `ip -br link` (for example `enp1s0` and `enp2s0`).
-   Plug the **WAN** card into the campus network/Internet and the **LAN** card into the lab switch.
-3. Give the LAN card the fixed CCC address. Create `/etc/netplan/60-xephyguard.yaml`:
+2. Note the name of the network card: `ip -br link` (for example `enp2s0`) and plug it into the lab
+   switch.
+3. Give it the fixed CCC address. Create `/etc/netplan/60-xephyguard.yaml`:
    ```yaml
    network:
      version: 2
      ethernets:
-       enp2s0:                          # LAN card
+       enp2s0:                          # lab card
          addresses: [192.168.10.2/24]
+         routes: [{to: default, via: 192.168.10.1}]   # the lab router
+         nameservers: {addresses: [192.168.10.1]}
          dhcp4: false
    ```
    Then `sudo chmod 600 /etc/netplan/60-xephyguard.yaml && sudo netplan apply`.
@@ -145,23 +148,19 @@ sudo git clone https://github.com/tahmids55/XephyGaurd.git /opt/xephyguard
 cd /opt/xephyguard
 sudo ./ccc-deploy/install.sh
 ```
-The installer asks for the WAN card, the network mode, the LAN card, the CCC IP, the subnet and the
-lab name. You can also pass everything at once:
+The installer asks for the lab network card, the CCC IP, the subnet and the lab name. You can also
+pass everything at once:
 ```bash
-# gateway mode (2 cards)
-sudo ./ccc-deploy/install.sh --wan-if enp1s0 --lan-if enp2s0 --ccc-ip 192.168.10.2 \
-     --subnet 192.168.10.0/24 --lab-name "Lab 3" --mode gateway --yes
-
-# proxy-only mode (1 card)
-sudo ./ccc-deploy/install.sh --wan-if enp1s0 --lan-if enp1s0 --ccc-ip 192.168.10.2 \
-     --subnet 192.168.10.0/24 --lab-name "Lab 3" --mode proxy_only --yes
+sudo ./ccc-deploy/install.sh --lan-if enp2s0 --ccc-ip 192.168.10.2 \
+     --subnet 192.168.10.0/24 --lab-name "Lab 3" --yes
 ```
 What it does:
 * installs Docker, nftables and chrony;
-* turns on IP forwarding and frees port 53;
+* frees port 53 (it does not turn on IP forwarding);
 * writes the secrets to `ccc-deploy/.env` (mode 0600);
 * creates the lab certificate authority (CA);
-* writes the firewall rules (gateway mode) and starts all containers.
+* loads the input filter (proxy and DNS answer only the lab subnet) and starts all containers;
+* on a CCC installed earlier in gateway mode, removes the old gateway rules.
 
 At the end it prints the **dashboard URL** and the **CA fingerprint**. Write the fingerprint down;
 you need it for the lab PCs.
@@ -170,12 +169,13 @@ The installer is safe to re-run; it keeps existing secrets, the CA and data.
 
 #### 2-L.3 Make lab traffic go through the CCC
 
-**Gateway mode.** Lab PCs must get `192.168.10.2` as **default gateway** and **DNS server**
-(DHCP options 3 and 6), and no other way out (no second router on the lab switch, Wi-Fi off or
-monitored).
+Lab PCs keep the lab router as **default gateway** and must get `192.168.10.2` as **DNS server**
+(DHCP option 6). Browsers reach the web through the CCC's proxy using the PAC file
+`https://192.168.10.2/proxy.pac`, which the agent writes into the OS and browser policies; during a
+session the agent's network lock keeps the PC on the CCC (`strict`: only the CCC and its proxy).
 
-* *If an existing DHCP server serves the lab*, change its router and DNS options to `192.168.10.2`
-  for the lab subnet and add a reservation for every PC.
+* *If an existing DHCP server serves the lab*, change its DNS option to `192.168.10.2` for the lab
+  subnet and add a reservation for every PC.
 * *If the CCC should be the lab's DHCP server*, this **example** uses dnsmasq in DHCP-only mode, so
   it does not clash with XephyGuard's DNS on port 53. It is not part of `install.sh`, so test it first:
   ```bash
@@ -185,7 +185,7 @@ monitored).
   interface=enp2s0
   bind-interfaces
   dhcp-range=192.168.10.21,192.168.10.200,255.255.255.0,12h
-  dhcp-option=option:router,192.168.10.2
+  dhcp-option=option:router,192.168.10.1   # the lab router
   dhcp-option=option:dns-server,192.168.10.2
   # one line per PC (MAC address, fixed IP, name)
   dhcp-host=aa:bb:cc:dd:ee:01,192.168.10.21,lab-pc-01
@@ -193,9 +193,8 @@ monitored).
   sudo systemctl restart dnsmasq
   ```
 
-**Proxy-only mode.** On the lab router:
+**On the lab router**, where it can:
 * forward TCP 80 and 443 from the lab subnet to `192.168.10.2:8080`;
-* hand out `192.168.10.2` as the DNS server;
 * block UDP 443 (QUIC) and TCP/UDP 853 (DNS-over-TLS) from the lab subnet.
 
 #### 2-L.4 Check the server
@@ -203,7 +202,7 @@ monitored).
 sudo xephyguard-ccc doctor
 ```
 Every line is either OK or tells you in plain words what is wrong and how to fix it. Checks include
-IP forwarding, firewall, DNS, proxy, time sync, disk, containers, CA expiry, signatures, the analysis
+the input filter, leftover gateway rules, DNS, proxy, time sync, disk, containers, CA expiry, signatures, the analysis
 service and silent PCs.
 
 Continue with **[Part 3](#3-first-run-wizard-and-dashboard-basics)**.
@@ -288,12 +287,12 @@ kernel). There are two options:
    sudo git clone https://github.com/tahmids55/XephyGaurd.git /opt/xephyguard   # inside Linux, not /mnt/c
    cd /opt/xephyguard
    ip -br addr                     # mirrored mode shows the Windows adapters, e.g. eth0
-   sudo ./ccc-deploy/install.sh --mode proxy_only --wan-if eth0 --lan-if eth0 \
+   sudo ./ccc-deploy/install.sh --lan-if eth0 \
         --ccc-ip 192.168.10.2 --subnet 192.168.10.0/24 --lab-name "Lab 3"
    sudo xephyguard-ccc doctor
    ```
 
-5. **Lab router**: set up proxy-only forwarding as in 2-L.3.
+5. **Lab network**: DHCP and the lab router as in 2-L.3.
 
 6. **Start automatically after reboots.** Task Scheduler → Create Task:
    * "Run whether user is logged on or not";
@@ -395,7 +394,6 @@ More detail: `docs/RUNNING_THE_SERVER.md`, setups C and D.
 2. Open `https://192.168.10.2/`. The **setup wizard** asks for:
    * the admin account;
    * the lab name;
-   * the network mode (gateway / proxy only);
    * the lab subnet and the CCC's fixed IP;
    * how long to keep raw events (default ~1 semester);
    * the notice text shown to students.
@@ -608,7 +606,7 @@ Supported: Windows 10 and 11, x64. **Run `docs/WINDOWS_TEST_CHECKLIST.md` on one
 * Removable storage: according to lab policy (for exams: *All Removable Storage classes: Deny all access*).
 * VS Code: machine-wide install with a read-only extensions folder
   (`--extensions-dir C:\ProgramData\XephyGuard\vscode-extensions`).
-* **Do not** set a proxy on the PCs. In gateway mode, interception is transparent.
+* **Do not** set a proxy by hand on the PCs: the agent applies the CCC's PAC file.
 
 #### 5-W.4 What gets installed
 * Service **XephyGuardAgent**: LocalSystem, starts automatically, restarts on failure, and only
@@ -640,7 +638,7 @@ Do this with at least one Linux and one Windows PC (if you have both), logged in
 | 2 | Dashboard → **Live lab** | every PC tile is **green** |
 | 3 | Live lab → **Edit seat map** → place the tiles → **Save** | tiles match the room |
 | 4 | Start a session with *Test: AI blocked* | PCs show "mode: Test" in the tray within seconds |
-| 5 | On a PC, open `https://chatgpt.com` | blocked page (gateway/proxy-only only) |
+| 5 | On a PC, open `https://chatgpt.com` | blocked page (not in agent-only setups) |
 | 6 | Search Google for "what is recursion" | no AI Overview (needs the lab CA on the PC) |
 | 7 | On a PC, start a fake local LLM: Linux `python3 -m http.server 11434`, Windows `copy C:\Windows\System32\timeout.exe $env:TEMP\ollama.exe; & $env:TEMP\ollama.exe 60` | alert on the dashboard within seconds |
 | 8 | Plug in a phone with USB tethering | network-adapter alert |
@@ -710,7 +708,7 @@ included in the backup, so store backups encrypted and offline.
 | Browser certificate warning | install the lab CA on the admin machine (Part 3, step 1) |
 | Dashboard does not update live | `xephyguard-ccc logs reverb`; reload the page. Native: is `reverb:start` running on 8081? |
 | `doctor`: port 53 in use | `install.sh` disables the systemd-resolved stub; check for another DNS server (`sudo ss -lunp 'sport = :53'`) |
-| `doctor`: IP forwarding off (gateway) | `sudo sysctl -w net.ipv4.ip_forward=1`; re-run `install.sh` |
+| `doctor`: gateway nftables rules from a removed mode | re-run `sudo ./ccc-deploy/install.sh` (switches to proxy-only), or stay on branch `with-gateway` |
 | Report has no score / "scoring failed" | `xephyguard-ccc logs analysis`; then click **Re-score** on the report |
 | WSL2: lab PCs cannot connect | mirrored mode not active (`wsl --shutdown` after editing `.wslconfig`), Hyper-V firewall rule missing, or the Windows IP changed |
 | Native Windows: `could not find driver` | enable `pdo_sqlite` / `pdo_mysql` in `php.ini` |
@@ -721,7 +719,7 @@ included in the backup, so store backups encrypted and offline.
 | PC never appears as Pending | wrong key or CCC address; port 80/8443 blocked; CA fingerprint mismatch (the error message says which). Check with `xephyguard-agent status` |
 | `cannot download the CA certificate` | the PC cannot reach `http://<CCC>/ca.crt` (firewall, wrong IP) |
 | Tile is grey | PC off, agent stopped or network cut; during a session a *Machine silent* alert is raised as well |
-| Websites not blocked in Test | the PC uses another gateway or DNS (check DHCP options 3/6), or the PC is not in the session; run `doctor` |
+| Websites not blocked in Test | the PC ignores the PAC or uses another DNS (check its proxy settings and DHCP option 6), or the PC is not in the session; run `doctor` |
 | Certificate warnings on websites | the lab CA is missing in that browser; reinstall the agent package or installer |
 | Google still shows AI Overview | the lab CA is not trusted on the PC, or Google changed its page; update the fallback selectors in **Settings** |
 | Too many "large paste" alerts | assignment templates pasted at the start; early pastes are already discounted; raise the threshold in **Settings** |
@@ -765,7 +763,7 @@ Internal only (127.0.0.1): 3306 MySQL, 8000 internal API, 8081 Reverb, 8090 anal
 | `/var/lib/xephyguard/mysql/` | database |
 | `/var/lib/xephyguard/storage/public/downloads/` | agent installers served to PCs |
 | `/var/log/xephyguard/` | logs |
-| `/etc/nftables.d/xephyguard.nft` | gateway firewall rules |
+| `/etc/nftables.d/xephyguard-proxy-only.nft` | input filter (proxy and DNS for the lab subnet only) |
 
 ### Commands
 | Where | Command |

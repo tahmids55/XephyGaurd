@@ -433,7 +433,7 @@
         </section>
 
         <section x-show="tab === 'dns'" x-cloak style="padding:0">
-          <div style="padding:16px 20px 8px" class="h3">Gateway DNS &amp; proxy log</div>
+          <div style="padding:16px 20px 8px" class="h3">DNS &amp; proxy log</div>
           <div class="empty-state" x-show="!(det && det.netEvents && det.netEvents.length)" style="padding:16px"><b>No entries</b></div>
           <template x-if="det && det.netEvents && det.netEvents.length">
             <div>

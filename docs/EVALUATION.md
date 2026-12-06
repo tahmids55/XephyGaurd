@@ -42,8 +42,9 @@ detected in < 1 s; the network scenarios were reported as bypasses, as expected 
 `eval/scenarios/allowlist.yaml` holds the bypass cases for a PC on an allowlist (other domains, IP literals,
 DoH / DoT, QUIC, an allowed name pointed elsewhere, CDN hosts, blocklisted subdomains, domain fronting). It needs a
 session whose profile picks the template `redteam` (`docs.python.org`, `google.com`) and blocks AI; the preflight
-checks that the CCC reports the PC on an allowlist. Cases differ per network mode (`--net-mode`, default the CCC's);
-in proxy_only `--proxy <ccc>:8080` is the browser's PAC path. `eval/harness/allowlist_tally.py fetch` / `report`
+checks that the CCC reports the PC on an allowlist. The harness applies each case's `modes.proxy_only` (the only
+network mode, DECISIONS #42; `--net-mode` was removed) and refuses the file when the CCC reports another mode;
+`--proxy <ccc>:8080` is the browser's PAC path. `eval/harness/allowlist_tally.py fetch` / `report`
 counts a live session's refusals per PC and hour, the minutes at the 30/min cap and the refused hosts each template
 still needs. Procedures and results: `docs/plan/allowlist-redteam.md`.
 

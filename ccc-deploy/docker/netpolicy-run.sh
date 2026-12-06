@@ -1,5 +1,5 @@
 #!/bin/bash
-# Starts Unbound and keeps DNS + nftables in sync with /var/lib/xephyguard/net/state.json.
+# Starts Unbound and keeps its per-PC views in sync with /var/lib/xephyguard/net/state.json.
 set -e
 OUT=/var/lib/xephyguard/net
 mkdir -p "$OUT"

@@ -1,31 +1,22 @@
-"""Generate DNS (Unbound), gateway (nftables) and proxy configuration from the CCC policy state.
+"""Generate DNS (Unbound) and proxy configuration from the CCC policy state (proxy_only, DECISIONS #42).
 
     python -m xg_netpolicy.generate --state /var/lib/xephyguard/policy/state.json --out /var/lib/xephyguard/net
     python -m xg_netpolicy.generate --state ... --out ... --watch --apply     # sidecar mode
 
 Without --state the path is $XG_NET_STATE, else /var/lib/xephyguard/net/state.json; without --out
-the files go beside the state file. --native (native CCC install, proxy_only) never runs nft,
-unbound-control or conntrack, and writes proxy.json owner-only.
+the files go beside the state file. --native (native CCC install) never runs unbound-control and
+writes proxy.json owner-only.
 
---apply runs `nft -f <out>/sets.nft` (group and VPN-port sets), then `nft -f <out>/resolver-sets.nft` (DoH
-resolver sets, a separate transaction so a failing resolver list cannot keep the group sets old), and
-`unbound-control -c $XG_UNBOUND_CONF reload` after every change, and
-`conntrack -D -s <ip>` for PCs that newly joined test/isolated/allowlist or moved between them (all of
-them on start). sets.nft is always applied on the first pass, and again whenever the live table's sets
-differ from it (checked every --resync seconds, e.g. after a reboot or an nftables reload emptied
-them). With --apply in gateway mode the live table is read before sets.nft is written: allowlist PCs
-go into its allowlist_clients set, or into test_clients when the table predates that set. Files are written
-atomically; a broken state document never replaces a working configuration, and a new
-unbound-xephyguard.conf replaces the old one only after `unbound-checkconf` accepted it. The
-result of the last `nft -f` is kept in <out>/health.json (nft_ok, nft_error, nft_failed_since). In --watch mode an
-error in one iteration (bad document, OSError, failed tool, bug) is logged and counted and the
-loop keeps running with the previous configuration.
+--apply runs `unbound-control -c $XG_UNBOUND_CONF reload` after every change of the Unbound views.
+Files are written atomically; a broken state document never replaces a working configuration, and a
+new unbound-xephyguard.conf replaces the old one only after `unbound-checkconf` accepted it. In
+--watch mode an error in one iteration (bad document, OSError, failed tool, bug) is logged and
+counted and the loop keeps running with the previous configuration.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
-import ipaddress
 import json
 import logging
 import os
@@ -34,21 +25,10 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Iterable
-from typing import Any, Union
 
 from .domains import DomainSet
-from .state import BASE_GROUPS, State
+from .state import State
 
-# Allowlist PCs (F135 Step 8) have their own set in the static table (proxy/nftables/xephyguard.nft),
-# with the egress of test_clients: no forwarded traffic, DNS DNAT to the CCC, 80/443 to the proxy.
-# A table installed before Step 8 lacks it, and flushing a set the live table lacks fails the whole
-# sets.nft, so on such a table they go into test_clients (same rules, as in Steps 5-7) until
-# `xephyguard-ccc update` reloads the ruleset (see _nft_members).
-ALLOWLIST_SET = "allowlist_clients"
-ALLOWLIST_FALLBACK = "test"
-# PCs whose forwarded traffic the gateway drops; their conntrack entries are flushed when they join
-RESTRICTED_GROUPS = ("test", "isolated", "allowlist")
 
 log = logging.getLogger("xg-netpolicy")
 
@@ -58,11 +38,6 @@ DEFAULT_STATE = "/var/lib/xephyguard/net/state.json"
 def default_state_path() -> pathlib.Path:
     """The file the CCC writes: XG_NET_STATE (native installs point it into their data dir)."""
     return pathlib.Path(os.environ.get("XG_NET_STATE", "").strip() or DEFAULT_STATE)
-
-# an nft set element as a collapsed network
-Net = Union[ipaddress.IPv4Network, ipaddress.IPv6Network]
-# a set's elements: collapsed networks (address sets) or sorted port numbers (vpn_*_ports)
-Elems = Union[list[Net], list[int]]
 
 
 def unbound_conf(s: State) -> str:
@@ -152,82 +127,6 @@ def _set_elements(ips: list[str]) -> str:
     return ", ".join(sorted(set(ips))) if ips else ""
 
 
-def _nft_elem(n: Net) -> str:
-    """A single host as a plain address, anything wider as a prefix."""
-    return str(n.network_address) if n.prefixlen == n.max_prefixlen else str(n)
-
-
-RESOLVER_SETS_FILE = "resolver-sets.nft"
-
-
-def nft_sets(s: State, live: dict[str, Elems] | None = None) -> str:
-    """Element updates for the static table installed by ccc-deploy (proxy/nftables/xephyguard.nft):
-    the client group sets and the VPN port sets. The DoH resolver sets are in nft_resolver_sets.
-
-    live: the running table's sets (live_sets), None when unknown. allowlist_clients is written only
-    while an allowlist PC exists or the live set still has members to remove, so a lab without one
-    gets the same file as before allowlist mode; on a table without the set (live given, set missing)
-    allowlist PCs go into test_clients."""
-    lines = [f"# Generated by XephyGuard, state version {s.version}"]
-    members = _nft_members(s, live)
-    if s.groups.get("allowlist") and "allowlist" not in members:
-        log.warning("table inet xephyguard has no %s set (ruleset from before allowlist Step 8): %d allowlist "
-                    "PC(s) go into %s_clients; reload it with `xephyguard-ccc update`", ALLOWLIST_SET,
-                    len(s.groups["allowlist"]), ALLOWLIST_FALLBACK)
-    groups = list(BASE_GROUPS)
-    if "allowlist" in members and (members["allowlist"] or (live or {}).get(ALLOWLIST_SET)):
-        groups.append("allowlist")
-    for g in groups:
-        name = f"{g}_clients"
-        lines.append(f"flush set inet xephyguard {name}")
-        el = _set_elements(members[g])
-        if el:
-            lines.append(f"add element inet xephyguard {name} {{ {el} }}")
-    for proto in ("tcp", "udp"):
-        # VPN/tunnel ports dropped for block_ai PCs in forward (I-PROXY-18)
-        name = f"vpn_{proto}_ports"
-        lines.append(f"flush set inet xephyguard {name}")
-        ports = s.vpn_port_numbers(proto)
-        if ports:
-            lines.append(f"add element inet xephyguard {name} {{ {', '.join(map(str, ports))} }}")
-    return "\n".join(lines) + "\n"
-
-
-def has_allowlist_set(live: dict[str, Elems] | None) -> bool:
-    """Whether allowlist PCs get their own set: yes unless the live table is known and lacks it."""
-    return live is None or ALLOWLIST_SET in live
-
-
-def _nft_members(s: State, live: dict[str, Elems] | None = None) -> dict[str, list[str]]:
-    """{group whose <group>_clients set is in the static table: IPs}. Has an "allowlist" key only
-    when the table has that set (has_allowlist_set); otherwise allowlist PCs join test_clients."""
-    out = {g: list(s.groups.get(g, [])) for g in BASE_GROUPS}
-    allow = list(s.groups.get("allowlist", []))
-    if has_allowlist_set(live):
-        out["allowlist"] = allow
-    else:
-        out[ALLOWLIST_FALLBACK] += allow
-    return out
-
-
-def nft_resolver_sets(s: State) -> str:
-    """resolver_ips / resolver_ips6, loaded in their own `nft -f` after sets.nft (I-PROXY-14): a
-    resolver list nft rejects then leaves only these two sets old, never the group sets."""
-    lines = [f"# Generated by XephyGuard, state version {s.version}"]
-    # collapsed (I-PROXY-14): overlapping entries such as 45.90.28.0/24 plus 45.90.28.1 make the
-    # interval set reject the element list, and that nft -f then fails as a whole
-    nets = _collapse(s.doh_ips)
-    v4 = [_nft_elem(n) for n in nets if n.version == 4]
-    v6 = [_nft_elem(n) for n in nets if n.version == 6]
-    lines.append("flush set inet xephyguard resolver_ips")
-    if v4:
-        lines.append(f"add element inet xephyguard resolver_ips {{ {', '.join(v4)} }}")
-    lines.append("flush set inet xephyguard resolver_ips6")
-    if v6:
-        lines.append(f"add element inet xephyguard resolver_ips6 {{ {', '.join(v6)} }}")
-    return "\n".join(lines) + "\n"
-
-
 def proxy_json(s: State) -> str:
     """The proxy's policy. Never holds `events_token`: the proxy gets that secret from env
     XG_INTERNAL_TOKEN (I-PROXY-13), so this file, written 0644, holds nothing secret."""
@@ -269,16 +168,12 @@ def generate(state_path: pathlib.Path, out: pathlib.Path, private_proxy: bool = 
     return generate_state(State.load(state_path), out, private_proxy)
 
 
-def generate_state(s: State, out: pathlib.Path, private_proxy: bool = False,
-                   live: dict[str, Elems] | None = None) -> dict[str, bool]:
+def generate_state(s: State, out: pathlib.Path, private_proxy: bool = False) -> dict[str, bool]:
     """private_proxy: proxy.json (it holds events_token) owner-only, for a native install where the
-    proxy runs as the writer. live: the running table's sets, for sets.nft (nft_sets)."""
+    proxy runs as the writer."""
     out.mkdir(parents=True, exist_ok=True)
     return {
         "unbound": _write_unbound(out / "unbound-xephyguard.conf", unbound_conf(s)),
-        # both files written every time (no short-circuit); either change reloads both
-        "nft": any([_write(out / "sets.nft", nft_sets(s, live)),
-                    _write(out / RESOLVER_SETS_FILE, nft_resolver_sets(s))]),
         "proxy": _write(out / "proxy.json", proxy_json(s), 0o600) if private_proxy
         else _write(out / "proxy.json", proxy_json(s)),
     }
@@ -334,181 +229,11 @@ def _write_unbound(path: pathlib.Path, text: str) -> bool:
         check.unlink(missing_ok=True)
 
 
-def _nft_table_present() -> bool:
-    try:
-        r = subprocess.run(["nft", "list", "table", "inet", "xephyguard"], capture_output=True, text=True)
-        return r.returncode == 0
-    except FileNotFoundError:
-        return False
-
-
 UNBOUND_CONF = "/etc/unbound/unbound.conf"
 
 
-def restricted_groups(s: State) -> dict[str, str]:
-    """{ip: group} for the PCs whose forwarded traffic is dropped (RESTRICTED_GROUPS), whichever nft
-    set they are in. The watcher flushes the conntrack entries of an IP that is new here or whose
-    group changed (e.g. a Test PC whose session switches to an allowlist profile)."""
-    return {ip: g for g in RESTRICTED_GROUPS for ip in s.groups.get(g, [])}
-
-
-def restricted_ips(s: State) -> set[str]:
-    """IPs in the nft sets whose forwarded traffic is dropped (test, isolated, allowlist)."""
-    return set(restricted_groups(s))
-
-
-def desired_sets(s: State, live: dict[str, Elems] | None = None) -> dict[str, Elems]:
-    """The elements sets.nft and resolver-sets.nft put into each set, as collapsed networks or sorted ports
-    (comparable with live_sets, which is passed as `live` so the allowlist layout matches)."""
-    want: dict[str, list[Any]] = {f"{g}_clients": ips for g, ips in _nft_members(s, live).items()}
-    nets = [ipaddress.ip_network(x, strict=False) for x in s.doh_ips]
-    want["resolver_ips"] = [n for n in nets if n.version == 4]
-    want["resolver_ips6"] = [n for n in nets if n.version == 6]
-    sets: dict[str, Elems] = {k: _collapse(v) for k, v in want.items()}
-    for proto in ("tcp", "udp"):
-        sets[f"vpn_{proto}_ports"] = s.vpn_port_numbers(proto)
-    return sets
-
-
-def _collapse(items: Iterable[Any]) -> list[Net]:
-    """str/network elements, or nft JSON {"range": [lo, hi]} / {"prefix": {...}}, as collapsed networks."""
-    nets: list[Net] = []
-    for x in items:
-        if isinstance(x, dict) and "range" in x:
-            lo, hi = (ipaddress.ip_address(a) for a in x["range"])
-            nets += ipaddress.summarize_address_range(lo, hi)
-        elif isinstance(x, dict) and "prefix" in x:
-            nets.append(ipaddress.ip_network(f'{x["prefix"]["addr"]}/{x["prefix"]["len"]}', strict=False))
-        else:
-            nets.append(ipaddress.ip_network(x, strict=False))
-    out: list[Net] = []
-    for v in (4, 6):
-        out += ipaddress.collapse_addresses(n for n in nets if n.version == v)
-    return out
-
-
-def _ports(items: Iterable[Any]) -> list[int]:
-    """inet_service elements (ints, or {"range": [lo, hi]}) as sorted port numbers."""
-    ports: set[int] = set()
-    for x in items:
-        if isinstance(x, dict) and "range" in x:
-            lo, hi = (int(a) for a in x["range"])
-            ports.update(range(lo, hi + 1))
-        else:
-            ports.add(int(x))
-    return sorted(ports)
-
-
-def live_sets() -> dict[str, Elems] | None:
-    """Elements of the sets in the running `table inet xephyguard`, or None when it can't be read
-    (no nft, no table). Ranges/prefixes that nft merged are collapsed like desired_sets."""
-    try:
-        r = subprocess.run(["nft", "-j", "list", "table", "inet", "xephyguard"], capture_output=True, text=True)
-        if r.returncode:
-            return None
-        doc = json.loads(r.stdout)
-        sets: dict[str, Elems] = {}
-        for obj in doc.get("nftables", []):
-            st = obj.get("set") if isinstance(obj, dict) else None
-            if st:
-                # elements with counters/timeouts come wrapped as {"elem": {"val": ...}}
-                el = [e["elem"]["val"] if isinstance(e, dict) and "elem" in e else e for e in st.get("elem", [])]
-                sets[st["name"]] = _ports(el) if st.get("type") == "inet_service" else _collapse(el)
-        return sets
-    except FileNotFoundError:
-        # no nft binary (dev host, proxy_only image): nothing to compare with, and apply() says why
-        return None
-    except (ValueError, KeyError, TypeError) as e:
-        log.warning("could not read live nft sets: %s", e)
-        return None
-
-
-def sets_out_of_sync(s: State) -> bool:
-    """True when the live table exists but its sets differ from sets.nft (I-PROXY-5)."""
-    live = live_sets()
-    if live is None:
-        return False
-    want = desired_sets(s, live)
-    return any(live.get(k, []) != v for k, v in want.items())
-
-
-def flush_conntrack(ips: set[str] | frozenset[str]) -> None:
-    """Delete tracked flows of PCs that just became test/isolated (I-PROXY-4), so a tunnel or a
-    redirected flow opened before the change is not carried on by its conntrack/NAT entry."""
-    for ip in sorted(ips):
-        try:
-            r = subprocess.run(["conntrack", "-D", "-s", ip], capture_output=True, text=True)
-        except FileNotFoundError:
-            log.warning("conntrack not installed; open flows of %d new restricted PC(s) not flushed", len(ips))
-            return
-        msg = (r.stderr or r.stdout or "").strip()
-        # exit 1 with "0 flow entries have been deleted" only means the PC had nothing open
-        if r.returncode and "0 flow entries" not in msg:
-            log.error("conntrack -D -s %s failed: %s", ip, msg)
-        else:
-            log.info("conntrack flushed for %s", ip)
-
-
-HEALTH_FILE = "health.json"
-
-
-def _now() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-
-
-def write_health(out: pathlib.Path, nft_ok: bool | None, error: str | None = None,
-                 skipped: str | None = None) -> None:
-    """<out>/health.json, the result of the last `nft -f sets.nft` (I-PROXY-14), so a failure is a
-    flag the CCC (or `docker exec`, or a healthcheck) can read and not only a log line:
-    nft_ok true/false, or null with nft_skipped when the sets were not loaded (proxy_only, no table);
-    nft_error is nft's message; nft_failed_since is when the current run of failures began."""
-    path = out / HEALTH_FILE
-    try:
-        prev = json.loads(path.read_text())
-        since = prev.get("nft_failed_since") if prev.get("nft_ok") is False else None
-    except (OSError, ValueError, AttributeError):
-        since = None
-    now = _now()
-    doc = {"nft_ok": nft_ok, "nft_error": error or None, "nft_skipped": skipped,
-           "nft_failed_since": (since or now) if nft_ok is False else None, "nft_checked_at": now}
-    try:
-        _write(path, json.dumps(doc, indent=1, sort_keys=True) + "\n")
-    except OSError as e:
-        log.warning("could not write %s: %s", path, e)
-
-
-def apply(out: pathlib.Path, changed: dict[str, bool], network_mode: str | None = None,
-          flush_ips: set[str] | frozenset[str] = frozenset()) -> None:
-    """flush_ips: IPs newly in test/isolated; their conntrack entries are deleted once the sets
-    are in place (never before, or the next packet would recreate them unrestricted)."""
-    if changed.get("nft") or flush_ips:
-        mode = (network_mode or os.environ.get("XG_NETWORK_MODE", "")).strip()
-        if mode == "proxy_only" or not _nft_table_present():
-            reason = "proxy_only mode" if mode == "proxy_only" else "table inet xephyguard unavailable"
-            log.info("skipping nft sets reload (%s)", reason)
-            if changed.get("nft"):
-                write_health(out, None, skipped=reason)
-        else:
-            ok = True
-            if changed.get("nft"):
-                # group sets first, resolver sets in their own transaction (I-PROXY-14): a resolver
-                # list nft rejects no longer keeps test/isolated/block_ai at their old members
-                errors = []
-                for name in ("sets.nft", RESOLVER_SETS_FILE):
-                    f = out / name
-                    if not f.exists():
-                        continue
-                    r = subprocess.run(["nft", "-f", str(f)], capture_output=True, text=True)
-                    if r.returncode:
-                        msg = (r.stderr or r.stdout or "").strip()
-                        log.error("nft failed: %s (%s)", msg, name)
-                        errors.append(f"{name}: {msg}")
-                        ok = ok and name != "sets.nft"   # the conntrack flush needs only the group sets
-                    else:
-                        log.info("nftables %s loaded", name)
-                write_health(out, not errors, error="; ".join(errors) or None)
-            if ok and flush_ips:
-                flush_conntrack(flush_ips)
+def apply(changed: dict[str, bool]) -> None:
+    """Reload Unbound when its views changed."""
     if changed.get("unbound"):
         # -c: the running config names the control socket (unix socket, I-PROXY-2)
         conf = os.environ.get("XG_UNBOUND_CONF") or UNBOUND_CONF
@@ -519,18 +244,13 @@ def apply(out: pathlib.Path, changed: dict[str, bool], network_mode: str | None 
             log.info("unbound reloaded")
 
 
-def _gateway(s: State) -> bool:
-    """The applied mode is not proxy_only (state document first, then env XG_NETWORK_MODE, as apply)."""
-    return (s.network_mode or os.environ.get("XG_NETWORK_MODE", "")).strip() != "proxy_only"
-
-
 class InvalidState(Exception):
     """The state document can't be used (bad JSON, wrong types, failed validation)."""
 
 
 def _load(data: bytes) -> State:
-    """Parse the state document from the bytes that were hashed, so the files and the applied
-    network_mode come from one read of the file (I-PROXY-29). Any parse/validation error becomes
+    """Parse the state document from the bytes that were hashed, so the files come from one read
+    of the file (I-PROXY-29). Any parse/validation error becomes
     InvalidState."""
     try:
         return State.from_dict(json.loads(data))
@@ -559,13 +279,12 @@ def sync(state: pathlib.Path, out: pathlib.Path, last: str | None, apply_changes
         return last
     try:
         changed = generate(state, out, private_proxy=native)
-        mode = _load(data).network_mode if apply_changes and not native else None
     except (InvalidState, ValueError, KeyError, TypeError, AttributeError) as e:
         log.error("invalid state document, keeping previous configuration: %s", e)
         return digest
     log.info("state %s -> %s", digest[:12], {k: v for k, v in changed.items() if v} or "no changes")
-    if apply_changes and not native:  # no gateway on a native install: leave the host's nft / Unbound alone
-        apply(out, changed, network_mode=mode)
+    if apply_changes and not native:  # a native install leaves the host's Unbound alone
+        apply(changed)
     return digest
 
 
@@ -575,18 +294,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=pathlib.Path, help="default: the state file's folder")
     ap.add_argument("--watch", action="store_true")
     ap.add_argument("--apply", action="store_true")
-    ap.add_argument("--native", action="store_true", help="native install: never call nft, unbound or conntrack")
+    ap.add_argument("--native", action="store_true", help="native install: never call unbound-control")
     ap.add_argument("--interval", type=float, default=1.0)
-    ap.add_argument("--resync", type=float, default=10.0,
-                    help="seconds between checks that the live nft sets still match sets.nft")
     a = ap.parse_args(argv)
     a.state = a.state or default_state_path()
     a.out = a.out or a.state.parent
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     last = None
-    restricted: dict[str, str] | None = None  # {ip: group}; None until the first apply: then all are flushed
-    applied: State | None = None  # last applied state
-    next_check = 0.0
     redo = False  # an earlier attempt for this digest failed half-way: rewrite/re-apply everything
     failures = consecutive = 0
     while True:
@@ -596,40 +310,17 @@ def main(argv: list[str] | None = None) -> int:
             digest = hashlib.sha256(data).hexdigest() if data is not None else None
             if data is not None and digest != last:
                 s = _load(data)
-                # the running table decides where allowlist PCs go (has_allowlist_set)
-                live = live_sets() if a.apply and not a.native and _gateway(s) else None
-                changed = generate_state(s, a.out, private_proxy=a.native, live=live)
+                changed = generate_state(s, a.out, private_proxy=a.native)
                 log.info("state %s -> %s", digest[:12], {k: v for k, v in changed.items() if v} or "no changes")
                 if redo:
                     # files written before the failure compare equal now, but were never applied
                     changed = dict.fromkeys(changed, True)
                 if a.apply and a.native:
-                    log.info("native install: skipping nft and unbound")
+                    log.info("native install: skipping unbound")
                 elif a.apply:
-                    now = restricted_groups(s)
-                    if restricted is None:
-                        # first pass: the files may predate this process (netpolicy-run.sh pre-generates
-                        # them, or a reboot emptied the sets), so unchanged content proves nothing
-                        changed["nft"] = True
-                    # new restricted PCs, and those that moved between test / isolated / allowlist
-                    apply(a.out, changed, network_mode=s.network_mode,
-                          flush_ips=set(now) if restricted is None
-                          else {ip for ip, g in now.items() if restricted.get(ip) != g})
-                    restricted = now
-                    applied = s
-                    next_check = time.monotonic() + a.resync
+                    apply(changed)
                 last = digest
                 redo = False
-            elif applied and time.monotonic() >= next_check:
-                next_check = time.monotonic() + a.resync
-                s = applied
-                if _gateway(s) and sets_out_of_sync(s):
-                    # table reloaded (xephyguard.nft deletes it) or sets edited by hand: flows opened
-                    # meanwhile were unrestricted, so flush them all once the sets are back. sets.nft is
-                    # rewritten first: a reloaded ruleset may now have (or lack) allowlist_clients.
-                    log.warning("live nft sets differ from sets.nft, re-applying")
-                    generate_state(s, a.out, private_proxy=a.native, live=live_sets())
-                    apply(a.out, {"nft": True}, network_mode=s.network_mode, flush_ips=restricted_ips(s))
         except InvalidState as e:
             failures += 1
             consecutive += 1

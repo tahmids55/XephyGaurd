@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Models\Alert;
 use App\Models\NetEvent;
 use App\Models\Pc;
-use App\Models\Setting;
 use App\Services\PolicyService;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -40,7 +39,7 @@ class EvalController extends Controller
             'session' => $session ? ['id' => $session->id, 'title' => $session->title, 'mode' => $effective['profile']->mode,
                 'started_at' => $session->started_at?->toIso8601String()] : null,
             'allowlist' => $allowlist,
-            'network_mode' => (string) Setting::get('network_mode', config('xephyguard.network_mode', 'gateway')),
+            'network_mode' => 'proxy_only',
             'alerts' => $pc ? Alert::query()->where('pc_id', $pc->id)->where('created_at', '>=', $since)->orderBy('id')
                 ->get(['rule_id', 'severity', 'category', 'title', 'occurred_at', 'created_at']) : [],
             'net_events' => $events->orderBy('id')->limit(($d['category'] ?? null) !== null ? 20000 : 500)
