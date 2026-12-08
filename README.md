@@ -3,7 +3,7 @@
 Controls and observes AI use on university lab computers while leaving students free to browse and
 learn. One central computer (the **CCC**) manages every lab PC over the lab network: it blocks AI
 services during tests, detects what cannot be blocked, and produces explainable, privacy-preserving
-reports and research data.
+reports and research data. Specification: [project spec](misc/docs/XephyGUARD_PROJECT_SPEC.md).
 
 ```
  lab PCs (Windows / Linux)                         CCC (Ubuntu, Docker Compose, host network)
