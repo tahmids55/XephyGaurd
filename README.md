@@ -3,7 +3,7 @@
 Controls and observes AI use on university lab computers while leaving students free to browse and
 learn. One central computer (the **CCC**) manages every lab PC over the lab network: it blocks AI
 services during tests, detects what cannot be blocked, and produces explainable, privacy-preserving
-reports and research data. Specification: [`XephyGUARD_PROJECT_SPEC.md`](XephyGUARD_PROJECT_SPEC.md).
+reports and research data.
 
 ```
  lab PCs (Windows / Linux)                         CCC (Ubuntu, Docker Compose, host network)
@@ -18,37 +18,50 @@ reports and research data. Specification: [`XephyGUARD_PROJECT_SPEC.md`](XephyGU
  └──────────────────────────┘                          ▲ instructor / assistant browser (HTTPS)
 ```
 
+## Run and build
+| What | Command |
+|---|---|
+| Run the server (Linux, Docker) | `./run-server.sh`, then `stop`, `restart` or `status` |
+| Build the Linux agent `.deb` | `./build-linux.sh` |
+| Build the server `.deb` / Windows `.exe` | `./build-linux.sh server <version>` / `./build-linux.sh server-windows <version>` |
+| Build the Windows agent installer (on Windows) | `powershell -ExecutionPolicy Bypass -File build-windows.ps1` |
+
+Finished installers are in `dist/` (not in git).
+
 ## Repository
 | Path | What |
 |---|---|
-| `agent/` | C++20 agent + session helper: platform-independent core, Linux and Windows adapters, tests, CPack |
 | `server/` | Laravel 13 CCC: agent API, dashboard, Reverb channels, scheduler, reports |
+| `agent/` | C++20 agent + session helper: platform-independent core, Linux and Windows adapters, tests, CPack |
+| `xephyguard-screen/` | live screen view: C++ capture (built into the agent), Go gateway, browser viewer |
 | `proxy/` | mitmproxy addon, DNS policy generator (`xg_netpolicy`), Unbound template, proxy_only nftables input filter |
 | `analysis/` | Python scoring service (v1 explainable rules, v2 Isolation Forest) |
 | `runner/` | Go native Windows code runner (`xephyguard-runner`, LPAC AppContainer + Job Object sandbox for LMS exams) |
+| `data/` | seed signatures (YAML) and blocklists — never hard-coded in the agent |
 | `ccc-deploy/` | Docker Compose stack, native systemd/WinSW/nginx/MySQL templates, `install.sh`, `xephyguard-ccc` admin CLI |
 | `installers/` | agent + native CCC `.deb` and Windows NSIS `.exe` installers, Ansible role, GPO notes, browser policies |
-| `eval/` | red-team scenarios + harness, load simulator, metrics/paper tables, live checks |
-| `data/` | seed signatures (YAML) and blocklists — never hard-coded in the agent |
-| `docs/` | setup guides, protocol, threat model, ethics/consent, lab-assistant guide, decisions |
+| `scripts/` | helpers behind the commands above (`scripts/server/`), signature compiler, release and signing |
+| `misc/` | not needed to run or build: `docs/`, `eval/` (red-team harness, load simulator), branding, other setup scripts |
 
-## Quick start
+Comments in the code that mention `docs/...` or `eval/...` mean `misc/docs/...` and `misc/eval/...`.
+
+## Lab setup
 **Complete lab setup (server, installers, Linux and Windows PCs, acceptance test):
-[guide_setup.md](guide_setup.md).**
+[guide_setup.md](misc/guide_setup.md).**
 
 1. **CCC:** `sudo ./ccc-deploy/install.sh` on Ubuntu Server with one NIC on the lab LAN (proxy_only) → open `https://<ccc>/` →
-   setup wizard → `sudo xephyguard-ccc doctor`. ([guide](docs/SETUP_CCC.md))
-   Running natively without Docker (`.deb` / `.exe` Setup E, or Windows via WSL2): [RUNNING_THE_SERVER.md](docs/RUNNING_THE_SERVER.md).
+   setup wizard → `sudo xephyguard-ccc doctor`. ([guide](misc/docs/SETUP_CCC.md))
+   Running natively without Docker (`.deb` / `.exe` Setup E, or Windows via WSL2): [RUNNING_THE_SERVER.md](misc/docs/RUNNING_THE_SERVER.md).
 2. **Lab PCs:** dashboard → *Add a PC* → run the one-liner (Linux) or the installer (Windows) → click
-   **Approve**. ([Linux](docs/SETUP_LINUX_PC.md), [Windows](docs/SETUP_WINDOWS_PC.md))
+   **Approve**. ([Linux](misc/docs/SETUP_LINUX_PC.md), [Windows](misc/docs/SETUP_WINDOWS_PC.md))
 3. **Sessions:** start one from the live view or let the timetable do it.
-   ([lab-assistant guide](docs/LAB_ASSISTANT_GUIDE.md))
+   ([lab-assistant guide](misc/docs/LAB_ASSISTANT_GUIDE.md))
 
 ## Status
 | Component | State |
 |---|---|
 | Agent core + Linux adapters | implemented; 24 unit-test cases; live end-to-end tested against the CCC (native and containerized) |
-| Windows adapters, service, helper, installer | implemented; compile-checked only — **run [the checklist](docs/WINDOWS_TEST_CHECKLIST.md) on real Windows** |
+| Windows adapters, service, helper, installer | implemented; compile-checked only — **run [the checklist](misc/docs/WINDOWS_TEST_CHECKLIST.md) on real Windows** |
 | CCC server + dashboard | implemented; 496 PHPUnit tests pass on SQLite (incl. LMS exams, setup, backup/restore); MySQL live backup/restore not run |
 | Native CCC installers (`.deb` / `.exe`, Setup E) | Ubuntu `.deb` built and VM-tested (install, `doctor`, agent enrollment, `proxy_only` AI blocking); Windows `.exe` NSIS compiles and `runner/` passed unit + Windows LPAC tests (14/14 non-admin live check on Win 11), full `.exe` install/uninstall and Session 0 `NT SERVICE\xephyguard-runner` not yet run on Windows 10/11 |
 | Network layers (DNS, proxy, nftables input filter) | implemented; 15 tests incl. mitmproxy addon; configs validated in containers |
@@ -57,10 +70,10 @@ reports and research data. Specification: [`XephyGUARD_PROJECT_SPEC.md`](XephyGU
 | `install.sh` (proxy_only) | written and syntax-checked; **not yet run on a real lab host with lab PCs behind it**. Gateway mode was removed (DECISIONS #42; kept on branch `with-gateway`) |
 | Red-team harness, simulator, metrics | implemented; harness smoke-tested against a live local CCC |
 
-See [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md) for building and testing,
-[`docs/PROTOCOL.md`](docs/PROTOCOL.md), [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md),
-[`docs/ETHICS.md`](docs/ETHICS.md), [`docs/EVALUATION.md`](docs/EVALUATION.md) and
-[`docs/DECISIONS.md`](docs/DECISIONS.md).
+See [`misc/docs/DEVELOPMENT.md`](misc/docs/DEVELOPMENT.md) for building and testing,
+[`misc/docs/PROTOCOL.md`](misc/docs/PROTOCOL.md), [`misc/docs/THREAT_MODEL.md`](misc/docs/THREAT_MODEL.md),
+[`misc/docs/ETHICS.md`](misc/docs/ETHICS.md), [`misc/docs/EVALUATION.md`](misc/docs/EVALUATION.md) and
+[`misc/docs/DECISIONS.md`](misc/docs/DECISIONS.md).
 
 **Privacy:** never stored — typed characters, clipboard text, screen content, passwords, messages.
 Every score is a *flag for human review* with traceable reasons.

@@ -161,7 +161,7 @@ def test_spill_rotates_at_size_cap_and_drops_the_oldest_file(shipper, monkeypatc
 def test_retention_default_is_ethics_raw_events_and_env_overrides(monkeypatch):
     monkeypatch.delenv("XG_RETENTION_RAW_DAYS", raising=False)
     assert proxy_logic.retention_days() == 140
-    ethics = (pathlib.Path(__file__).resolve().parents[2] / "docs" / "ETHICS.md").read_text(encoding="utf-8")
+    ethics = (pathlib.Path(__file__).resolve().parents[2] / "misc" / "docs" / "ETHICS.md").read_text(encoding="utf-8")
     assert re.search(r"Raw events.*default 140 days", ethics)
     server_cfg = (pathlib.Path(__file__).resolve().parents[2] / "server" / "config" / "xephyguard.php").read_text()
     assert "env('XG_RETENTION_RAW_DAYS', 140)" in server_cfg

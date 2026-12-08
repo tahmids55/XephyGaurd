@@ -4,7 +4,7 @@
 **/.pytest_cache
 agent/build*
 dist
-eval/results
+misc
 ccc-deploy/.env
 ccc-deploy/.env.local
 server/.env

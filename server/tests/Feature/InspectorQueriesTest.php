@@ -98,4 +98,23 @@ class InspectorQueriesTest extends TestCase
         Setting::put('timezone', 'Not/AZone');   // a bad value falls back to app.timezone (UTC) instead of throwing
         $this->assertSame($at->format('H:i:s'), LabTime::fmt($at));
     }
+
+    /** A mode switch makes the agent re-send every adapter: the Network tab lists each adapter once, newest state. */
+    public function test_adapters_are_listed_once_with_their_newest_state(): void
+    {
+        $this->bootLab();
+        [$pc] = $this->enrolledPc();
+        $seq = 0;
+        foreach ([now()->subMinute(), now()] as $i => $at) {
+            foreach (['wlo1', 'tailscale0'] as $name) {
+                Event::create(['pc_id' => $pc->id, 'agent_id' => $pc->agent->id, 'received_at' => $at, 'occurred_at' => $at, 'seq' => ++$seq,
+                    'type' => 'net_adapter', 'data' => ['change' => 'present', 'name' => $name, 'addresses' => ["10.0.0.$i"]]]);
+            }
+        }
+
+        $adapters = app(InspectorQueries::class)->forPc($pc, null, false)['adapters'];
+
+        $this->assertEqualsCanonicalizing(['wlo1', 'tailscale0'], $adapters->pluck('name')->all());
+        $this->assertSame([['10.0.0.1'], ['10.0.0.1']], $adapters->pluck('addresses')->all());
+    }
 }

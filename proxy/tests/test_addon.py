@@ -329,7 +329,7 @@ def _emitted_pairs():
 def test_protocol_lists_every_emitted_action_and_layer():
     import re
 
-    proto = (ROOT / "docs/PROTOCOL.md").read_text(encoding="utf-8")
+    proto = (ROOT / "misc/docs/PROTOCOL.md").read_text(encoding="utf-8")
     section = proto.split("## Proxy → CCC (internal)", 1)[1].split("\n## ", 1)[0]
     head = re.search(r"layer: ([\w|-]+), action: ([\w|]+)", section)
     doc_layers, doc_actions = set(head[1].split("|")), set(head[2].split("|"))

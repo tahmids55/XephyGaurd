@@ -16,7 +16,7 @@ __pycache__/
 /installers/windows/*.exe
 *.pfx
 # eval outputs
-/eval/results/
+/misc/eval/results/
 live_ai_meter.obj
 test_dns.obj
 
@@ -28,4 +28,10 @@ test_dns.obj
 /xephyguard-screen/gateway/gateway.exe
 
 # local Windows dev tools (nginx binary, its logs and pid): not part of the project
-/tools/
+/misc/tools/
+
+# old builds, stray files and university papers: kept on disk, not in git
+/misc/old-builds/
+/misc/stray/
+/misc/university/
+/xephyguard-screen/build-rel/

@@ -12,7 +12,7 @@ Import-Module Microsoft.PowerShell.Security -ErrorAction SilentlyContinue
 Import-Module Microsoft.PowerShell.Utility -ErrorAction SilentlyContinue
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$brandingDir = Join-Path $repoRoot "branding"
+$brandingDir = Join-Path $repoRoot "misc\branding"
 $installersDir = Join-Path $repoRoot "installers\windows"
 $releaseDir = Join-Path $repoRoot "agent\build-windows\Release"
 

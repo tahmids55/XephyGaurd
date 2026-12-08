@@ -46,7 +46,7 @@ dumpbin /dependents agent\build-windows\Release\xephyguard-helper.exe
 |---|---|
 | GPO | Computer Configuration → Policies → Windows Settings → Scripts → Startup: `\\server\share\XephyGuard-Setup.exe /S /ENROLLKEY="XG-..." /CCC="192.168.10.2" /CAFP="<sha256>"` (see `../gpo/README.md`) |
 | Intune | Win32 app (`IntuneWinAppUtil`), install command as above, detection: service `XephyGuardAgent` exists |
-| WinRM | `.\new_setup_scripts\windows\deploy-agents.ps1` (requires WinRM enabled on lab PCs via `Enable-PSRemoting -Force` or GPO; downloads over lab-CA HTTPS without browser MOTW) |
+| WinRM | `.\misc\new_setup_scripts\windows\deploy-agents.ps1` (requires WinRM enabled on lab PCs via `Enable-PSRemoting -Force` or GPO; downloads over lab-CA HTTPS without browser MOTW) |
 | PDQ Deploy | Install step with the silent command line, run as Deploy User (admin) |
 | Imaging | Run the silent install in the task sequence; the agent enrolls on first boot (pending until approved, or pass `/ENROLLTOKEN="<token>"` for one-time auto-approval) |
 
