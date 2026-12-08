@@ -80,7 +80,7 @@ def test_requirements_mitmproxy_range_matches_image_pin():
     `FROM mitmproxy/mitmproxy:<major>`, so a local install can't pull a major the addon (tls,
     server_hooks APIs) was never run against; the installed mitmproxy is in that range."""
     import mitmproxy.version
-    pin = re.search(r"^FROM mitmproxy/mitmproxy:(\d+)\b", (ROOT / "ccc-deploy/docker/proxy.Dockerfile").read_text(), re.M)
+    pin = re.search(r"^FROM mitmproxy/mitmproxy:(\d+)\b", (ROOT / "misc/ccc-deploy/docker/proxy.Dockerfile").read_text(), re.M)
     assert pin, "proxy.Dockerfile no longer pins a mitmproxy major"
     major = int(pin.group(1))
     req = [ln.strip() for ln in (ROOT / "proxy/requirements.txt").read_text().splitlines() if ln.strip().startswith("mitmproxy")]

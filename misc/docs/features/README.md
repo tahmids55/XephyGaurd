@@ -10,8 +10,8 @@ FEATURES.md stays the source of truth for status legend, env vars, config, integ
 | server | 66 | [server/README.md](server/README.md) |
 | proxy | 7 | [proxy/README.md](proxy/README.md) |
 | analysis | 2 | [analysis/README.md](analysis/README.md) |
-| ccc-deploy | 4 | [ccc-deploy/README.md](ccc-deploy/README.md) |
-| installers | 3 | [installers/README.md](installers/README.md) |
+| ccc-deploy | 4 | [misc/ccc-deploy/README.md](ccc-deploy/README.md) |
+| installers | 3 | [misc/installers/README.md](installers/README.md) |
 | screen | 3 | [screen/README.md](screen/README.md) |
 | scripts | 2 | [scripts/README.md](scripts/README.md) |
 | eval | 4 | [eval/README.md](eval/README.md) |

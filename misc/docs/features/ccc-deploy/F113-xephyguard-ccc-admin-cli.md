@@ -34,6 +34,6 @@
   if it fails (ccc-deploy Step 29, I-CCC-25).
   `backup` also archives `/var/lib/xephyguard/storage` (evidence, downloads) and `/var/lib/xephyguard/mitmproxy`
   (interception CA bundle); the restore steps are in docs/SETUP_CCC.md, "Restore" (ccc-deploy Step 30, I-CCC-26).
-- **Code:** `ccc-deploy/bin/xephyguard-ccc`.
+- **Code:** `misc/ccc-deploy/bin/xephyguard-ccc`.
 - **Status:** unclear (only syntax-checked).
 - **Test:** 1. `xephyguard-ccc status`. 2. `xephyguard-ccc backup /tmp/xg-backup` and check the files.

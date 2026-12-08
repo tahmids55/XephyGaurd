@@ -19,7 +19,7 @@ while [ $# -gt 0 ]; do case "$1" in
   *) echo "unknown $1"; exit 2;;
 esac; done
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-OUT="$ROOT/dist/$VER"
+OUT="$ROOT/misc/dist/$VER"
 rm -rf "$OUT" && mkdir -p "$OUT"
 
 echo "==> Linux agent"
@@ -34,9 +34,9 @@ cp "$OUT/xephyguard-agent_${VER}_${arch}.deb" "$OUT/xephyguard-agent_latest_${ar
 echo "==> Windows installer"
 WIN_BUILD="$ROOT/agent/build-windows/Release"
 if [ -f "$WIN_BUILD/xephyguard-agent.exe" ] && command -v makensis >/dev/null; then
-  python3 "$ROOT/scripts/compile_signatures.py" --out "$ROOT/installers/windows/signatures.json"
-  (cd "$ROOT/installers/windows" && makensis -V2 -DVERSION="$VER" -DBUILD_DIR="$WIN_BUILD" xephyguard.nsi)
-  mv "$ROOT/installers/windows/XephyGuard-Setup-$VER.exe" "$OUT/"
+  python3 "$ROOT/scripts/compile_signatures.py" --out "$ROOT/misc/installers/windows/signatures.json"
+  (cd "$ROOT/misc/installers/windows" && makensis -V2 -DVERSION="$VER" -DBUILD_DIR="$WIN_BUILD" xephyguard.nsi)
+  mv "$ROOT/misc/installers/windows/XephyGuard-Setup-$VER.exe" "$OUT/"
   if [ -n "$WIN_SIGN_PFX" ]; then
     command -v osslsigncode >/dev/null || { echo "ERROR: --win-sign-pfx requires osslsigncode"; exit 2; }
     [ -n "${XG_PFX_PASSWORD:-}" ] || { echo "ERROR: set XG_PFX_PASSWORD in environment for --win-sign-pfx"; exit 2; }
@@ -56,8 +56,8 @@ fi
 
 echo "==> CCC bundle"
 tar -C "$ROOT" --exclude='server/vendor' --exclude='server/node_modules' --exclude='server/.env' \
-    --exclude='server/storage/app/*' --exclude='server/database/*.sqlite' --exclude='ccc-deploy/.env' \
-    -czf "$OUT/xephyguard-ccc-$VER.tar.gz" server ccc-deploy proxy analysis data scripts misc/eval misc/docs
+    --exclude='server/storage/app/*' --exclude='server/database/*.sqlite' --exclude='misc/ccc-deploy/.env*' \
+    -czf "$OUT/xephyguard-ccc-$VER.tar.gz" server misc/ccc-deploy proxy analysis data scripts misc/eval misc/docs
 
 echo "==> Checksums and manifest"
 (cd "$OUT" && sha256sum ./* > SHA256SUMS)

@@ -77,7 +77,7 @@ set(_xg_sanitize "${XG_SANITIZE}")
 if(XG_SANITIZE STREQUAL "thread")
     set(XG_SANITIZE OFF)
 endif()
-add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../xephyguard-screen ${CMAKE_CURRENT_BINARY_DIR}/xephyguard-screen EXCLUDE_FROM_ALL)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../screen ${CMAKE_CURRENT_BINARY_DIR}/xephyguard-screen EXCLUDE_FROM_ALL)
 set(XG_SANITIZE "${_xg_sanitize}")
 
 # ----------------------------------------------------------------- executables

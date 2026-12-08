@@ -1,4 +1,4 @@
-# Builds the student PC agent installer on Windows: dist\XephyGuard-Setup-<version>.exe (unsigned).
+# Builds the student PC agent installer on Windows: misc\dist\XephyGuard-Setup-<version>.exe (unsigned).
 #
 #   powershell -ExecutionPolicy Bypass -File build-windows.ps1
 #
@@ -8,8 +8,8 @@ $ErrorActionPreference = 'Stop'
 $env:PYTHONUTF8 = '1'
 $Root   = $PSScriptRoot
 $Build  = Join-Path $Root 'agent\build-windows'
-$Dist   = Join-Path $Root 'dist'
-$Nsis   = Join-Path $Root 'installers\windows'
+$Dist   = Join-Path $Root 'misc\dist'
+$Nsis   = Join-Path $Root 'misc\installers\windows'
 $Vcpkg  = if ($env:VCPKG_ROOT) { $env:VCPKG_ROOT } else { 'C:\vcpkg' }
 
 function Invoke-Step([string]$Name, [scriptblock]$Step) {
@@ -40,4 +40,4 @@ finally { Pop-Location }
 
 New-Item -ItemType Directory -Force $Dist | Out-Null
 Move-Item "$Nsis\XephyGuard-Setup-$ver.exe" $Dist -Force
-Write-Host "Done: $Dist\XephyGuard-Setup-$ver.exe (unsigned; to sign it see installers\windows\README.md)" -ForegroundColor Green
+Write-Host "Done: $Dist\XephyGuard-Setup-$ver.exe (unsigned; to sign it see misc\installers\windows\README.md)" -ForegroundColor Green

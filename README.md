@@ -26,30 +26,37 @@ reports and research data.
 | Build the server `.deb` / Windows `.exe` | `./build-linux.sh server <version>` / `./build-linux.sh server-windows <version>` |
 | Build the Windows agent installer (on Windows) | `powershell -ExecutionPolicy Bypass -File build-windows.ps1` |
 
-Finished installers are in `dist/` (not in git).
+Finished installers are in `misc/dist/` (not in git).
 
 ## Repository
 | Path | What |
 |---|---|
 | `server/` | Laravel 13 CCC: agent API, dashboard, Reverb channels, scheduler, reports |
 | `agent/` | C++20 agent + session helper: platform-independent core, Linux and Windows adapters, tests, CPack |
-| `xephyguard-screen/` | live screen view: C++ capture (built into the agent), Go gateway, browser viewer |
+| `screen/` | live screen view: C++ screen capture (built into the agent), Go gateway, browser viewer |
+| `data/` | seed signatures (YAML) and blocklists — never hard-coded in the agent |
 | `proxy/` | mitmproxy addon, DNS policy generator (`xg_netpolicy`), Unbound template, proxy_only nftables input filter |
 | `analysis/` | Python scoring service (v1 explainable rules, v2 Isolation Forest) |
-| `runner/` | Go native Windows code runner (`xephyguard-runner`, LPAC AppContainer + Job Object sandbox for LMS exams) |
-| `data/` | seed signatures (YAML) and blocklists — never hard-coded in the agent |
-| `ccc-deploy/` | Docker Compose stack, native systemd/WinSW/nginx/MySQL templates, `install.sh`, `xephyguard-ccc` admin CLI |
-| `installers/` | agent + native CCC `.deb` and Windows NSIS `.exe` installers, Ansible role, GPO notes, browser policies |
 | `scripts/` | helpers behind the commands above (`scripts/server/`), signature compiler, release and signing |
-| `misc/` | not needed to run or build: `docs/`, `eval/` (red-team harness, load simulator), branding, other setup scripts |
+| `misc/` | everything else, see below |
 
-Comments in the code that mention `docs/...` or `eval/...` mean `misc/docs/...` and `misc/eval/...`.
+Inside `misc/`, **needed to run or build** (do not delete):
+
+| Path | What |
+|---|---|
+| `misc/ccc-deploy/` | Docker Compose stack, native systemd/WinSW/nginx/MySQL templates, `install.sh`, `xephyguard-ccc` admin CLI |
+| `misc/installers/` | agent + native CCC `.deb` and Windows NSIS `.exe` installers, Ansible role, GPO notes, browser policies |
+| `misc/runner/` | Go native Windows code runner (`xephyguard-runner`, LPAC AppContainer + Job Object sandbox for LMS exams) |
+
+Not needed to run or build: `misc/docs/`, `misc/eval/` (red-team harness, load simulator), `misc/branding/`, other setup scripts.
+
+Comments in the code that mention `docs/...`, `eval/...`, `ccc-deploy/...` or `installers/...` mean the folder in `misc/`; `xephyguard-screen` is the old name of `screen/`.
 
 ## Lab setup
 **Complete lab setup (server, installers, Linux and Windows PCs, acceptance test):
 [guide_setup.md](misc/guide_setup.md).**
 
-1. **CCC:** `sudo ./ccc-deploy/install.sh` on Ubuntu Server with one NIC on the lab LAN (proxy_only) → open `https://<ccc>/` →
+1. **CCC:** `sudo ./misc/ccc-deploy/install.sh` on Ubuntu Server with one NIC on the lab LAN (proxy_only) → open `https://<ccc>/` →
    setup wizard → `sudo xephyguard-ccc doctor`. ([guide](misc/docs/SETUP_CCC.md))
    Running natively without Docker (`.deb` / `.exe` Setup E, or Windows via WSL2): [RUNNING_THE_SERVER.md](misc/docs/RUNNING_THE_SERVER.md).
 2. **Lab PCs:** dashboard → *Add a PC* → run the one-liner (Linux) or the installer (Windows) → click
@@ -63,7 +70,7 @@ Comments in the code that mention `docs/...` or `eval/...` mean `misc/docs/...` 
 | Agent core + Linux adapters | implemented; 24 unit-test cases; live end-to-end tested against the CCC (native and containerized) |
 | Windows adapters, service, helper, installer | implemented; compile-checked only — **run [the checklist](misc/docs/WINDOWS_TEST_CHECKLIST.md) on real Windows** |
 | CCC server + dashboard | implemented; 496 PHPUnit tests pass on SQLite (incl. LMS exams, setup, backup/restore); MySQL live backup/restore not run |
-| Native CCC installers (`.deb` / `.exe`, Setup E) | Ubuntu `.deb` built and VM-tested (install, `doctor`, agent enrollment, `proxy_only` AI blocking); Windows `.exe` NSIS compiles and `runner/` passed unit + Windows LPAC tests (14/14 non-admin live check on Win 11), full `.exe` install/uninstall and Session 0 `NT SERVICE\xephyguard-runner` not yet run on Windows 10/11 |
+| Native CCC installers (`.deb` / `.exe`, Setup E) | Ubuntu `.deb` built and VM-tested (install, `doctor`, agent enrollment, `proxy_only` AI blocking); Windows `.exe` NSIS compiles and `misc/runner/` passed unit + Windows LPAC tests (14/14 non-admin live check on Win 11), full `.exe` install/uninstall and Session 0 `NT SERVICE\xephyguard-runner` not yet run on Windows 10/11 |
 | Network layers (DNS, proxy, nftables input filter) | implemented; 15 tests incl. mitmproxy addon; configs validated in containers |
 | Analysis + research export | implemented; 7 tests on the real schema; verified against MySQL 8.4 |
 | Docker stack | all 5 images build; app (nginx + php-fpm + MySQL 8.4 + Reverb + worker), analysis, DNS/nftables and proxy containers smoke-tested on an isolated Docker network |

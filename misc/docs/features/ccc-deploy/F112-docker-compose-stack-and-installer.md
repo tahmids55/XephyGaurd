@@ -26,7 +26,7 @@
   mysql container's shell with `MYSQL_PWD` from its own `MYSQL_ROOT_PASSWORD`/`MYSQL_PASSWORD` (ccc-deploy Step 12, I-CCC-20).
   install.sh refuses an answer that is not a plain value (IPv4 address, IPv4/prefix subnet, interface name,
   a lab name without quotes, `$`, backticks, backslashes or control characters; non-ASCII is
-  fine), writes the lab name single-quoted, and reads `.env` with `xg_env_load` (`ccc-deploy/bin/xg-env.sh`), which
+  fine), writes the lab name single-quoted, and reads `.env` with `xg_env_load` (`misc/ccc-deploy/bin/xg-env.sh`), which
   parses KEY=VALUE instead of running the file as shell (ccc-deploy Step 13, I-CCC-21).
   The proxy always runs regular :8080 plus transparent :8085; `--mode` accepts only `proxy_only` and `--wan-if` is
   gone (DECISIONS #42). install.sh removes `/etc/sysctl.d/60-xephyguard.conf` left by a gateway install and leaves
@@ -34,7 +34,7 @@
   ruleset (`/etc/nftables.d/xephyguard.nft`, table `inet xephyguard`).
   The proxy resolves through Unbound (127.0.0.1) only; a fallback resolver is used only if `XG_DNS_FALLBACK` is
   set in `.env` (ccc-deploy Step 16, I-CCC-28).
-  `/etc/docker/daemon.json` is merged by `ccc-deploy/bin/xg-docker-daemon.py`: `iptables`/`ip6tables` false, log
+  `/etc/docker/daemon.json` is merged by `misc/ccc-deploy/bin/xg-docker-daemon.py`: `iptables`/`ip6tables` false, log
   rotation only if no `log-driver` is set, every other key kept; a backup `daemon.json.xephyguard-<time>.bak` first,
   Docker restarted only if the file changed, invalid JSON stops the install untouched (ccc-deploy Step 17, I-CCC-17).
   `discovery` and `screen-gateway` (both `nobody`) run with `cap_drop: [ALL]`, `no-new-privileges`, a read-only root
@@ -59,7 +59,7 @@
   `/var/lib/xephyguard/ca/interception-ca.crt` for the server to publish; it keeps a valid one and replaces a
   lab-root bundle from an older install, a non-CA, one near expiry or one with other excluded names
   (ccc-deploy Step 7, I-CCC-3, DECISIONS #33).
-- **Trigger:** `sudo ccc-deploy/install.sh`; `docker compose -f ccc-deploy/docker-compose.yml up -d`.
-- **Code:** `ccc-deploy/install.sh`, `docker-compose.yml`, `docker/*.Dockerfile`, `nginx/xephyguard.conf`.
+- **Trigger:** `sudo misc/ccc-deploy/install.sh`; `docker compose -f misc/ccc-deploy/docker-compose.yml up -d`.
+- **Code:** `misc/ccc-deploy/install.sh`, `docker-compose.yml`, `docker/*.Dockerfile`, `nginx/xephyguard.conf`.
 - **Status:** partly working (compose config valid; `install.sh` never run on a real lab host).
-- **Test:** 1. `docker compose -f ccc-deploy/docker-compose.yml config -q`. 2. On a spare VM, run `install.sh`.
+- **Test:** 1. `docker compose -f misc/ccc-deploy/docker-compose.yml config -q`. 2. On a spare VM, run `install.sh`.

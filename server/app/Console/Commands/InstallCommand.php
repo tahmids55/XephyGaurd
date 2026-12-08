@@ -203,7 +203,9 @@ class InstallCommand extends Command
         if ($this->native === null) {
             $p = (string) ($this->option('program-dir') ?: dirname(base_path()));
             $m = $this->services($p, $dataDir);
-            $this->native = [$m, $p.'/ccc-deploy/native', NativeTemplates::values($m->kind(), $p, $dataDir, $e)];
+            // Installed packages have ccc-deploy/ in the program folder; the source tree keeps it in misc/.
+            $templates = is_dir($p.'/ccc-deploy/native') ? $p.'/ccc-deploy/native' : $p.'/misc/ccc-deploy/native';
+            $this->native = [$m, $templates, NativeTemplates::values($m->kind(), $p, $dataDir, $e)];
         }
 
         return $this->native;

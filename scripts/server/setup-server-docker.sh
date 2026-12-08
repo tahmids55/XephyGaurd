@@ -118,7 +118,7 @@ if [[ "$MODE" == "proxy_only" ]]; then
   [[ -f "$INSTALL_SH" ]] || xg_die "Missing $INSTALL_SH"
   ARGS=(--mode "$MODE" --ccc-ip "$CCC_IP" --subnet "$SUBNET" --lan-if "$LAN_IF" --lab-name "$LAB_NAME")
   (( YES == 1 )) && ARGS+=(--yes)
-  xg_info "Delegating production host setup to ccc-deploy/install.sh..."
+  xg_info "Delegating production host setup to misc/ccc-deploy/install.sh..."
   if [[ $EUID -eq 0 ]]; then
     bash "$INSTALL_SH" "${ARGS[@]}"
   else
@@ -218,6 +218,10 @@ else
   [[ -z "$(xg_read_env "$ENV_FILE" XG_ANALYSIS_TOKEN "")" ]] && xg_set_env "$ENV_FILE" XG_ANALYSIS_TOKEN "$(xg_rand_hex 24)"
 fi
 
+# Where Reverb really listens in this stack (docker/entrypoint.sh); the health check reads these.
+xg_set_env "$ENV_FILE" REVERB_SERVER_HOST 127.0.0.1
+xg_set_env "$ENV_FILE" REVERB_SERVER_PORT 8081
+
 if (( REBUILD == 1 )) || ! docker image inspect xephyguard/ccc-app:local >/dev/null 2>&1 || ! docker image inspect xephyguard/ccc-screen-gateway:local >/dev/null 2>&1; then
   xg_info "Building Docker images (first run may take several minutes)..."
   "${XG_COMPOSE_CMD[@]}" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" build
@@ -261,22 +265,38 @@ else
   fi
 fi
 
-# Sync mitmproxy CA bundle from xg_local_ca -> xg_local_mitmproxy (uid 1500)
-TMP_CA_PEM="$(mktemp)"
-trap 'rm -f "$TMP_CA_PEM"' EXIT
-"${XG_COMPOSE_CMD[@]}" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" run --rm --no-deps -T --entrypoint sh web -c \
-  'cat /var/lib/xephyguard/ca/ca.key /var/lib/xephyguard/ca/ca.crt' > "$TMP_CA_PEM"
-
-"${XG_COMPOSE_CMD[@]}" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" run --rm --no-deps -T -u root --entrypoint sh proxy -c \
-  'mkdir -p /home/mitmproxy/.mitmproxy && cat > /home/mitmproxy/.mitmproxy/mitmproxy-ca.pem && openssl x509 -in /home/mitmproxy/.mitmproxy/mitmproxy-ca.pem -out /home/mitmproxy/.mitmproxy/mitmproxy-ca-cert.pem 2>/dev/null || cp /home/mitmproxy/.mitmproxy/mitmproxy-ca.pem /home/mitmproxy/.mitmproxy/mitmproxy-ca-cert.pem; chown -R 1500:1500 /home/mitmproxy/.mitmproxy && chmod 600 /home/mitmproxy/.mitmproxy/mitmproxy-ca.pem' < "$TMP_CA_PEM"
-
-# ---- Seed agent downloads if present on host ----
-if [[ -d "$SERVER_DIR/storage/app/public/downloads" ]] && [[ -n "$(ls -A "$SERVER_DIR/storage/app/public/downloads" 2>/dev/null)" ]]; then
-  xg_info "Copying agent installer binaries into storage volume..."
-  tar -C "$SERVER_DIR/storage/app/public/downloads" -cf - . | \
-    "${XG_COMPOSE_CMD[@]}" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" run --rm --no-deps -T --entrypoint sh web -c \
-    'mkdir -p /var/www/html/storage/app/public/downloads && tar -C /var/www/html/storage/app/public/downloads -xf -'
+# The server certificate must name this CCC's IP, or browsers and agents refuse it (e.g. a CA copied from another PC).
+# Without --force, ca:init keeps the lab CA and only issues a new server certificate.
+local_dc() { "${XG_COMPOSE_CMD[@]}" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"; }
+CERT_IP="$(xg_read_env "$ENV_FILE" XG_CCC_IP "$CCC_IP")"
+SEED_TMP="$(mktemp -d)"
+trap 'rm -rf "$SEED_TMP"' EXIT
+mkdir "$SEED_TMP/ca" "$SEED_TMP/mitm"
+local_dc run --rm --no-deps -T --entrypoint sh web -c 'cat /var/lib/xephyguard/ca/server.crt 2>/dev/null || true' > "$SEED_TMP/server.crt"
+if ! openssl x509 -in "$SEED_TMP/server.crt" -noout -checkip "$CERT_IP" 2>/dev/null | grep -q 'does match'; then
+  xg_info "Issuing the server certificate for $CERT_IP (the lab CA stays the same)..."
+  local_dc run --rm --no-deps -T --entrypoint php web /var/www/html/artisan xephyguard:ca:init \
+    --server-ip="$CERT_IP" --server-ip=127.0.0.1 --server-dns=xephyguard-ccc --server-dns=localhost
 fi
+
+# The proxy signs with its own interception CA; the lab ca.key never goes to the proxy (I-CCC-3, I-CCC-15).
+# The one already in the proxy volume is kept while it is valid for this IP.
+local_dc run --rm --no-deps -T --entrypoint sh web -c 'cat /var/lib/xephyguard/ca/ca.crt' > "$SEED_TMP/ca/ca.crt"
+local_dc run --rm --no-deps -T -u root --entrypoint sh proxy -c \
+  'cat /home/mitmproxy/.mitmproxy/mitmproxy-ca.pem 2>/dev/null || true' > "$SEED_TMP/mitm/mitmproxy-ca.pem"
+ICA_STATE="$(bash "$DEPLOY_DIR/bin/xg-interception-ca.sh" "$SEED_TMP/mitm" "$SEED_TMP/ca" \
+  IP:127.0.0.1 DNS:localhost DNS:xephyguard-ccc "IP:$CERT_IP")" || xg_die "Could not create the proxy's interception CA."
+xg_info "Proxy interception CA: $ICA_STATE"
+tar -C "$SEED_TMP/mitm" -cf - mitmproxy-ca.pem mitmproxy-ca-cert.pem | \
+  local_dc run --rm --no-deps -T -u root --entrypoint sh proxy -ec \
+  'cd /home/mitmproxy/.mitmproxy && rm -f mitmproxy-ca.p12 mitmproxy-ca-cert.p12 mitmproxy-ca-cert.cer && tar -xf - && chown -R 1500:1500 . && chmod 700 . && chmod 600 mitmproxy-ca.pem && chmod 644 mitmproxy-ca-cert.pem'
+# The web app (www-data, uid 33) signs agent certificates, so it must be able to read the keys.
+local_dc run --rm --no-deps -T --entrypoint sh web -ec \
+  'cd /var/lib/xephyguard/ca && cat > interception-ca.crt && rm -f mitmproxy-ca.pem interception-ca.key && chmod 711 . && chmod 644 ./*.crt && chown 33:33 ./*.key && chmod 600 ./*.key' < "$SEED_TMP/ca/interception-ca.crt"
+# Started again below, so they load the certificates written above.
+local_dc stop web proxy >/dev/null 2>&1 || true
+
+# Agent installers need no copy: docker-compose.local.yml mounts server/storage/app/public/downloads read-only.
 
 # ---- Migrations, SQLite import OR fresh bootstrap ----
 xg_info "Running database migrations..."
@@ -303,7 +323,7 @@ fi
 
 xg_info "Updating network state & file permissions..."
 "${XG_COMPOSE_CMD[@]}" -f "$COMPOSE_FILE" --env-file "$ENV_FILE" run --rm --no-deps --entrypoint sh web -c \
-  'mkdir -p /var/lib/xephyguard/net /var/www/html/storage/app/public/downloads && php /var/www/html/artisan xephyguard:net:write && chown -R 33:33 /var/lib/xephyguard/net /var/www/html/storage /var/www/html/storage/logs'
+  'mkdir -p /var/lib/xephyguard/net && php /var/www/html/artisan xephyguard:net:write && chown -R 33:33 /var/lib/xephyguard/net && { chown 33:33 /var/www/html/storage/logs/*.log 2>/dev/null || true; }'   # storage/ also holds read-only mounts
 
 if command -v ss >/dev/null 2>&1 && ss -lunH "sport = :53" 2>/dev/null | grep -qE "0\.0\.0\.0:53|${CCC_IP}:53"; then
   xg_warn "Another DNS service is already listening on port 53 (${CCC_IP}); unbound container may conflict unless disabled."

@@ -13,9 +13,9 @@ The PC appears as **Pending** on the dashboard → click **Approve** → name th
 `sudo xephyguard-agent enroll --key <KEY> --ca-fingerprint <sha256> [--ccc 192.168.10.2]` (fingerprint from the
 Add-a-PC page; without it enrollment stops unless you pass `--trust-on-first-use` on a network you trust).
 
-**Many PCs:** `installers/ansible` (one inventory file):
+**Many PCs:** `misc/installers/ansible` (one inventory file):
 ```bash
-ansible-playbook -i inventory.ini installers/ansible/site.yml \
+ansible-playbook -i inventory.ini misc/installers/ansible/site.yml \
   -e xephyguard_enroll_key=XG-... -e xephyguard_ca_fingerprint=<sha256>
 ```
 Tip: enable **auto-approve** for the lab's MAC addresses (Add a PC page) before a mass rollout.

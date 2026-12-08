@@ -165,7 +165,7 @@ def test_ccc_is_reached_by_address_so_needs_no_name(doc):
     view still leaves an allowlist PC its CCC. If one of these ever becomes a name, the allowlist
     views must answer it (and the state document must carry it): this test pins the assumption."""
     root = pathlib.Path(__file__).resolve().parents[2]
-    assert "APP_URL=https://$CCC_IP\n" in (root / "ccc-deploy/install.sh").read_text()
+    assert "APP_URL=https://$CCC_IP\n" in (root / "misc/ccc-deploy/install.sh").read_text()
     pac = (root / "server/app/Services/PolicyService.php").read_text()
     assert "'https://'.Setting::get('ccc_ip').'/proxy.pac'" in pac
     for js in ("server/resources/js/echo.js", "server/resources/js/lms/live.js"):

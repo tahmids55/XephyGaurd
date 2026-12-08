@@ -348,7 +348,7 @@ $caDirFwd   = (Join-Path $ServerDir "storage\app\private\ca") -replace '\\', '/'
 $publicFwd  = (Join-Path $ServerDir "public") -replace '\\', '/'
 $confTarget = Join-Path $NginxDir "conf\xephyguard.conf"
 
-$exampleConfPath = Join-Path $RepoRoot "ccc-deploy\nginx\dev-native.conf.example"
+$exampleConfPath = Join-Path $RepoRoot "misc\ccc-deploy\nginx\dev-native.conf.example"
 if (Test-Path $exampleConfPath) {
     $confText = Get-Content $exampleConfPath -Raw
     $confText = $confText.Replace("@PUBLIC@", $publicFwd).Replace("@CA_DIR@", $caDirFwd)

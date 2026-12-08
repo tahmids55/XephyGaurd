@@ -171,7 +171,7 @@ class HealthChecks
         if (! config('xephyguard.native') || $os === 'Windows') {
             $runnerFix = config('xephyguard.native')
                 ? 'Check the xephyguard-runner service and its log in the data folder'
-                : 'docker compose logs piston; install languages with sudo bash ccc-deploy/bin/xg-piston-packages.sh';
+                : 'docker compose logs piston; install languages with sudo bash misc/ccc-deploy/bin/xg-piston-packages.sh';
             $add('Code runner', $runnerFix, 'warning', function () {
                 $runtimes = app(PistonClient::class)->runtimes();
                 if ($runtimes === null) {

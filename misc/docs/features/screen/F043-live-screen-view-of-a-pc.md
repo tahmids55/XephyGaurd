@@ -8,8 +8,8 @@
 - **Trigger:** dashboard → `POST /api/screen/pc/{pc}/token` or `POST /api/screen/{student}/token`
   → browser opens `ws(s)://<ccc>:8082/view` (or `/screen-gw/view` via nginx) and sends the token as its first message.
 - **Code:** server `S/Http/Controllers/Api/ViewTokenController.php`; gateway
-  `xephyguard-screen/gateway/relay.go`, `auth.go`; viewer `xephyguard-screen/viewer/`;
-  agent side `A/apps/screen_streamer.cpp` (inside the helper), `xephyguard-screen/capture/`.
+  `screen/gateway/relay.go`, `auth.go`; viewer `screen/viewer/`;
+  agent side `A/apps/screen_streamer.cpp` (inside the helper), `screen/capture/`.
 - **In/out/side effects:** writes `screen_view_audits`; 30 s JWT leases; gateway keeps the last
   keyframe in RAM.
 - **Status:** partly working (`owning_instructor_gets_valid_jwt_and_audit`, `lease_renewal_and_stream_stop`,

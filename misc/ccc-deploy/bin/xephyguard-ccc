@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# xephyguard-ccc: day-to-day CCC administration.
+#   doctor        host + application checks with plain-language fixes
+#   status        container status
+#   logs [svc]    follow logs (web, worker, proxy, netpolicy, analysis, ...)
+#   enroll-key    show the lab enrollment key (--rotate to replace it)
+#   backup DIR    database dump + CA + settings into DIR
+#   update [DIR]  backup (default /var/backups/xephyguard), proxy CA check, then rebuild, migrate,
+#                 restart (refused on a CCC still set up as a gateway, DECISIONS #42)
+#   artisan ...   run a Laravel artisan command (as www-data)
+# The doctor checks are "test && ok || bad": ok is a printf that cannot fail, so bad runs only when the test fails.
+# shellcheck disable=SC2015
+set -uo pipefail
+XG_DEPLOY=/opt/xephyguard/misc/ccc-deploy
+cd "$XG_DEPLOY" || { echo "XephyGuard not installed in $XG_DEPLOY"; exit 1; }
+# Parsed, not sourced: a value is never run as shell (I-CCC-21).
+# shellcheck source=ccc-deploy/bin/xg-env.sh
+. "$XG_DEPLOY/bin/xg-env.sh" || { echo "missing $XG_DEPLOY/bin/xg-env.sh"; exit 1; }
+xg_env_load ./.env || exit 1
+dc() { docker compose "$@"; }
+ok()   { printf '  \033[32m✔\033[0m %s\n' "$*"; }
+bad()  { printf '  \033[31m✘\033[0m %s\n      → %s\n' "$1" "$2"; FAIL=1; }
+FAIL=0
+
+doctor() {
+  echo "Host (network mode: proxy_only)"
+  [ ! -f /etc/nftables.d/xephyguard.nft ] && ok "no gateway rules left" || bad "gateway nftables rules from a removed mode are installed" "sudo ./misc/ccc-deploy/install.sh (switches to proxy_only), or stay on branch with-gateway"
+  nft list table inet xephyguard_input >/dev/null 2>&1 && ok "nftables proxy_only input filter loaded" || bad "proxy_only input filter missing (proxy and DNS open beyond the lab)" "sudo nft -f /etc/nftables.d/xephyguard-proxy-only.nft"
+  timedatectl show -p NTPSynchronized --value | grep -q yes && ok "Clock synchronised (NTP)" || bad "Clock not synchronised" "sudo systemctl restart chrony; lab PCs use the CCC as time authority"
+  free=$(df -BG --output=avail /var/lib/xephyguard | tail -1 | tr -dc 0-9)
+  [ "${free:-0}" -gt 5 ] && ok "${free} GB free on /var/lib/xephyguard" || bad "Low disk space (${free} GB)" "shorten raw-event retention in Settings or add disk"
+  echo "Services"
+  for s in mysql web reverb worker scheduler netpolicy proxy analysis piston discovery; do
+    st=$(dc ps --format '{{.Service}} {{.State}}' 2>/dev/null | awk -v s=$s '$1==s{print $2}')
+    [ "$st" = running ] && ok "$s running" || bad "$s is ${st:-not running}" "sudo xephyguard-ccc logs $s"
+  done
+  dig +time=2 +tries=1 @127.0.0.1 example.com A +short >/dev/null && ok "DNS resolver answers" || bad "DNS resolver not answering" "sudo xephyguard-ccc logs netpolicy (is something else using port 53?)"
+  # NXDOMAIN is the sinkhole; no answer at all is a failure too, not a pass (I-CCC-23).
+  doh=$(dig +time=2 +tries=1 +noall +comments @127.0.0.1 dns.google A 2>/dev/null || true)
+  case $doh in
+    *"status: NXDOMAIN"*) ok "DoH resolvers are sinkholed" ;;
+    *"status: NOERROR"*)  bad "dns.google still resolves" "check /var/lib/xephyguard/net/unbound-xephyguard.conf" ;;
+    *)                    bad "DoH sinkhole not checked: no answer from the resolver" "sudo xephyguard-ccc logs netpolicy" ;;
+  esac
+  (exec 3<>"/dev/tcp/$XG_CCC_IP/8080") 2>/dev/null && ok "Proxy listening on $XG_CCC_IP:8080" || bad "Proxy not listening" "sudo xephyguard-ccc logs proxy"
+  # Verified against the lab CA under the certificate's name, never curl -k (I-CCC-22).
+  curl -sf --max-time 3 --cacert /var/lib/xephyguard/ca/ca.crt --resolve xephyguard-ccc:443:127.0.0.1 \
+    "https://xephyguard-ccc/up" >/dev/null && ok "Dashboard reachable (TLS verified with the lab CA)" \
+    || bad "Dashboard not reachable on 443 with a certificate from the lab CA" "sudo xephyguard-ccc logs web"
+  # The fingerprint operators compare with the one in the Linux install command and on the Downloads page (I-CCC-2).
+  if fp=$(openssl x509 -in /var/lib/xephyguard/ca/ca.crt -noout -fingerprint -sha256 2>/dev/null); then
+    ok "Lab CA fingerprint (SHA-256): $(printf '%s' "${fp#*=}" | tr -d ':' | tr 'A-F' 'a-f')"
+  else
+    bad "Lab CA certificate not readable" "sudo xephyguard-ccc logs web (the setup creates /var/lib/xephyguard/ca/ca.crt)"
+  fi
+  # The proxy must sign with its own interception CA, never with the lab root key (I-CCC-3).
+  pb=/var/lib/xephyguard/mitmproxy/mitmproxy-ca.pem
+  if ! kp=$(openssl pkey -in "$pb" -pubout 2>/dev/null); then
+    bad "Proxy interception CA missing" "sudo xephyguard-ccc update (creates it)"
+  elif [ "$kp" = "$(openssl x509 -in /var/lib/xephyguard/ca/ca.crt -noout -pubkey 2>/dev/null)" ]; then
+    bad "The proxy holds the lab root CA key" "sudo xephyguard-ccc update (gives the proxy its own interception CA)"
+  else
+    ok "Proxy signs with its own interception CA, not the lab root"
+  fi
+  # The LMS Run button needs C, C++, Python and Java in Piston (loopback only).
+  langs=$(curl -sf --max-time 3 http://127.0.0.1:2000/api/v2/runtimes | jq -r '[.[].language] | unique | join(" ")' 2>/dev/null || true)
+  case " $langs " in
+    *" c "*" c++ "*" java "*" python "*) ok "Code runner languages: $langs" ;;
+    *) bad "Code runner is missing languages (has: ${langs:-none})" "sudo bash $XG_DEPLOY/bin/xg-piston-packages.sh" ;;
+  esac
+  echo "Application"
+  dc exec -T -u www-data web php artisan xephyguard:doctor || FAIL=1
+  exit $FAIL
+}
+
+# A subshell, so set -e and umask stay inside. Every file holds student data or secrets: umask 077 before
+# anything is created (I-CCC-8), and "written" only after a complete dump (I-CCC-5). Each step also has its
+# own check, because bash ignores set -e when the caller tests the function (backup || ...).
+backup() (
+  set -e
+  umask 077
+  out=${1:?usage: xephyguard-ccc backup DIR}
+  ts=$(date +%Y%m%d-%H%M)
+  db="$out/xephyguard-db-$ts.sql.gz"
+  fail() { echo "Backup FAILED: $1; the files in $out are incomplete" >&2; exit 1; }
+  install -d -m 0700 "$out" || fail "cannot create $out"
+  dc exec -T mysql sh -c 'command -v mysqldump' >/dev/null 2>&1 \
+    || fail "mysqldump not available in the mysql container (is it running? sudo xephyguard-ccc status)"
+  # pipefail (top of the script) makes a mysqldump error fail the pipeline; the trailer catches a truncated dump.
+  # MYSQL_PWD from the mysql container's own env, inside its shell: no password in any argv (I-CCC-20).
+  # shellcheck disable=SC2016  # expanded by the container's sh, on purpose
+  if ! dc exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysqldump -uroot --single-transaction xephyguard' | gzip > "$db" \
+     || ! gzip -t "$db" || ! gzip -dc "$db" | tail -n 1 | grep -q '^-- Dump completed'; then
+    rm -f "$db"
+    fail "database dump failed (root password changed, or MySQL down? sudo xephyguard-ccc logs mysql)"
+  fi
+  tar -czf "$out/xephyguard-ca-$ts.tgz" -C /var/lib/xephyguard ca || fail "cannot archive /var/lib/xephyguard/ca"
+  # Evidence screenshots, downloads and the interception CA bundle the DB rows refer to (I-CCC-26).
+  tar -czf "$out/xephyguard-storage-$ts.tgz" -C /var/lib/xephyguard storage || fail "cannot archive /var/lib/xephyguard/storage"
+  tar -czf "$out/xephyguard-mitmproxy-$ts.tgz" -C /var/lib/xephyguard mitmproxy || fail "cannot archive /var/lib/xephyguard/mitmproxy"
+  cp .env "$out/xephyguard-env-$ts" || fail "cannot copy .env"
+  chmod 0600 "$db" "$out"/xephyguard-*-"$ts".tgz "$out/xephyguard-env-$ts" || fail "cannot chmod the backup files"
+  echo "Backup written to $out (contains the CA private keys, secrets and student evidence: store it safely;"
+  echo "restore: misc/docs/SETUP_CCC.md, Restore)"
+)
+
+# The proxy's own interception CA, with the names install.sh excludes; replaces the lab-root bundle of an
+# install made before it (I-CCC-3) and follows a new CCC IP. Sets ICA to created or unchanged.
+ica_update() {
+  local names=("DNS:xephyguard-ccc") hn
+  [ -n "${XG_CCC_IP:-}" ] && names+=("IP:$XG_CCC_IP")
+  hn=$(hostname)
+  [[ $hn =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] && names+=("DNS:$hn")
+  ICA=$(bash "$XG_DEPLOY/bin/xg-interception-ca.sh" /var/lib/xephyguard/mitmproxy /var/lib/xephyguard/ca "${names[@]}") \
+    || { echo "Update aborted: could not create the proxy's interception CA" >&2; return 1; }
+  chown 1500:1500 /var/lib/xephyguard/mitmproxy /var/lib/xephyguard/mitmproxy/mitmproxy-ca*.pem || return 1
+  echo "Proxy interception CA: $ICA"
+}
+
+# Gateway mode was removed (DECISIONS #42). A CCC still set up as a gateway would lose the lab's internet
+# (its NAT and redirect rules stay, nothing keeps their sets current), so update refuses it.
+gateway_check() {
+  [ -f /etc/nftables.d/xephyguard.nft ] || return 0
+  echo "Update aborted: this CCC is set up as a gateway, which this version no longer supports." >&2
+  echo "Re-run sudo ./misc/ccc-deploy/install.sh to switch to proxy_only, or update from branch with-gateway." >&2
+  return 1
+}
+
+case "${1:-}" in
+  doctor) doctor ;;
+  status) dc ps ;;
+  logs) shift; dc logs -f --tail=200 "$@" ;;
+  enroll-key) shift; dc exec -T -u www-data web php artisan xephyguard:enroll-key "$@" ;;
+  backup) backup "${2:-}" ;;
+  # A backup first, the rollback point for a failed migration; no backup, no update (I-CCC-25).
+  # up then runs the one-shot migrate service; the app roles start only if it succeeds (I-CCC-24).
+  update)
+    gateway_check || exit 1
+    dir=${2:-/var/backups/xephyguard}
+    echo "Backing up to $dir before the update"
+    backup "$dir" || { echo "Update aborted: the backup failed, nothing was changed" >&2; exit 1; }
+    ica_update || exit 1
+    # Only a mounted file changed when the CA is new, so up -d alone would keep the old one loaded.
+    dc build && dc up -d && { [ "$ICA" != created ] || dc restart proxy; } ;;
+  # As www-data, the owner of the app files: a root run would leave root-owned state.json, cache or logs (I-CCC-10).
+  artisan) shift; dc exec -u www-data web php artisan "$@" ;;
+  *) sed -n '2,10p' "$0" ;;
+esac

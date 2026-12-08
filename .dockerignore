@@ -3,10 +3,11 @@
 **/__pycache__
 **/.pytest_cache
 agent/build*
-dist
-misc
-ccc-deploy/.env
-ccc-deploy/.env.local
+misc/*
+!misc/ccc-deploy
+misc/ccc-deploy/.env
+misc/ccc-deploy/.env.local
+screen/build*
 server/.env
 server/vendor
 server/node_modules

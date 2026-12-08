@@ -130,7 +130,7 @@ if (-not $pReverb) {
 Write-Host "`n[4/5] Checking Screen View Gateway (Port $GatewayPort)..." -ForegroundColor Yellow
 $pGateway = Get-NetTCPConnection -LocalPort $GatewayPort -State Listen -ErrorAction SilentlyContinue
 if (-not $pGateway) {
-    $gatewayDir = Join-Path $RepoRoot "xephyguard-screen\gateway"
+    $gatewayDir = Join-Path $RepoRoot "screen\gateway"
     $gatewayExe = Join-Path $gatewayDir "gateway.exe"
     $env:SCREEN_GATEWAY_ADDR         = ":$GatewayPort"
     $env:SCREEN_GATEWAY_SECRET       = $gwSecret

@@ -37,7 +37,7 @@ chmod +x misc/new_setup_scripts/linux/*.sh scripts/server/*.sh
 
 What `--mode local` (the default) does automatically on any fresh Linux workstation:
 1. Detects the primary LAN IP, subnet CIDR, network interface, and system IANA timezone + SQL offset.
-2. Creates `ccc-deploy/.env.local` with freshly generated `APP_KEY`, database passwords, Reverb credentials, `XG_INTERNAL_TOKEN`, and Screen Gateway secrets (or adapts IPs cleanly if copied to another PC).
+2. Creates `misc/ccc-deploy/.env.local` with freshly generated `APP_KEY`, database passwords, Reverb credentials, `XG_INTERNAL_TOKEN`, and Screen Gateway secrets (or adapts IPs cleanly if copied to another PC).
 3. Builds Docker images if not already present, starts MySQL, initializes or seeds the Lab CA and `mitmproxy` CA, runs migrations, imports `server/database/database.sqlite` if present (or runs `php artisan xephyguard:bootstrap` on a fresh clone), writes network state, and launches the full stack via `scripts/server/start-server.sh --mode docker`.
 
 **Dedicated Ubuntu Lab Server (Production `proxy_only`):**
@@ -70,7 +70,7 @@ Requires **PHP >= 8.2** (`pdo_sqlite`, `openssl`, `mbstring`, `curl`, `xml`), **
 ```
 
 **Common Flags (`setup-server-native.sh`):**
-- `--with-nginx` (configures `/etc/nginx/sites-available/xephyguard.conf` or `/etc/nginx/conf.d/xephyguard.conf` using `ccc-deploy/nginx/dev-native.conf.example`)
+- `--with-nginx` (configures `/etc/nginx/sites-available/xephyguard.conf` or `/etc/nginx/conf.d/xephyguard.conf` using `misc/ccc-deploy/nginx/dev-native.conf.example`)
 - `--ip <IP>`, `--subnet <CIDR>`, `--tz <IANA_TZ>`, `--lab-name "<NAME>"`
 - `--app-port <N>` (default `8000`), `--reverb-port <N>` (default `8080`), `--gateway-port <N>` (default `8082`)
 - `--force-ca`, `--skip-start`

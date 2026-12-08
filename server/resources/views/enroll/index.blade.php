@@ -88,7 +88,7 @@
           <div class="seg" style="margin-bottom:10px"><button :aria-pressed="os === 'win'" @click="os = 'win'">Windows</button><button :aria-pressed="os === 'linux'" @click="os = 'linux'">Ubuntu / Debian</button></div>
           <div class="cmd"><pre x-text="cmd"></pre><button class="btn btn-sm copy" @click="xgCopy(cmd, 'Command copied')"><svg class="i i-sm" aria-hidden="true"><use href="#i-copy"/></svg></button></div>
           <p class="help" x-show="os === 'win'">Run as administrator. Works from Group Policy or a disk image.</p>
-          <p class="help" x-show="os === 'linux'" x-cloak>For a whole lab, use the Ansible role in <code>installers/ansible</code>.</p>
+          <p class="help" x-show="os === 'linux'" x-cloak>For a whole lab, use the Ansible role in <code>misc/installers/ansible</code>.</p>
         </div>
       </div>
     </section>

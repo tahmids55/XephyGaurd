@@ -106,7 +106,7 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y "$TARGET_DEB"
 
 # Install CA into system trust store & Firefox/Chrome NSS profiles if repo script is nearby
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-REPO_BROWSER_CA="$SCRIPT_DIR/../../../installers/linux/install-browser-ca.sh"
+REPO_BROWSER_CA="$SCRIPT_DIR/../../installers/linux/install-browser-ca.sh"
 if (( SKIP_BROWSER_CA == 0 )); then
   if [[ -f "$REPO_BROWSER_CA" ]]; then
     echo "[*] Installing Lab CA into system & browser trust stores..."

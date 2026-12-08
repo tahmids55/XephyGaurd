@@ -39,7 +39,7 @@ class NativeServicesTest extends TestCase
 
     private function root(): string
     {
-        return dirname(base_path()).'/ccc-deploy/native';
+        return dirname(base_path()).'/misc/ccc-deploy/native';
     }
 
     public function test_render_refuses_unknown_names_and_unsafe_values(): void
@@ -208,7 +208,7 @@ class NativeServicesTest extends TestCase
     /** Every header the Docker nginx sets on a mTLS agent location, the native template sets too (Reverb needs Origin). */
     public function test_native_agent_locations_set_every_docker_proxy_header(): void
     {
-        $docker = (string) file_get_contents(dirname(base_path()).'/ccc-deploy/nginx/xephyguard.conf');
+        $docker = (string) file_get_contents(dirname(base_path()).'/misc/ccc-deploy/nginx/xephyguard.conf');
         $native = (string) file_get_contents($this->root().'/nginx/nginx.conf.in');
         $agentBlock = function (string $conf, string $loc): string {
             preg_match_all('/location '.preg_quote($loc, '/').' \{(.*?)\n\s*\}/s', $conf, $m);

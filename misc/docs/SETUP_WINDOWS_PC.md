@@ -5,7 +5,7 @@
    ```
    XephyGuard-Setup.exe /S /KEY=XG-XXXXXX-XXXXXX-XXXXXX /CCC=192.168.10.2 /CAFP=<sha256>
    ```
-   For GPO / Intune / PDQ / imaging see `installers/windows/README.md` and `installers/gpo/README.md`.
+   For GPO / Intune / PDQ / imaging see `misc/installers/windows/README.md` and `misc/installers/gpo/README.md`.
 3. The PC appears as **Pending** → **Approve** on the dashboard.
 
 ## What gets installed

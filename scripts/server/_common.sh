@@ -10,8 +10,8 @@ _XG_COMMON_SH_LOADED=1
 _xg_common_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="${REPO_ROOT:-$(cd -- "$_xg_common_dir/../.." && pwd -P)}"
 SERVER_DIR="$REPO_ROOT/server"
-DEPLOY_DIR="$REPO_ROOT/ccc-deploy"
-SCREEN_GW_DIR="$REPO_ROOT/xephyguard-screen/gateway"
+DEPLOY_DIR="$REPO_ROOT/misc/ccc-deploy"
+SCREEN_GW_DIR="$REPO_ROOT/screen/gateway"
 PID_DIR="$SERVER_DIR/storage/app/pids"
 LOG_DIR="$SERVER_DIR/storage/logs"
 
@@ -301,7 +301,7 @@ xg_detect_mode() {
     printf 'docker'
     return 0
   fi
-  if [[ -f "/opt/xephyguard/ccc-deploy/.env" || -f "$DEPLOY_DIR/.env" ]] && command -v docker >/dev/null 2>&1; then
+  if [[ -f "/opt/xephyguard/misc/ccc-deploy/.env" || -f "/opt/xephyguard/ccc-deploy/.env" || -f "$DEPLOY_DIR/.env" ]] && command -v docker >/dev/null 2>&1; then
     printf 'prod'
     return 0
   fi
@@ -313,7 +313,9 @@ xg_detect_mode() {
 }
 
 xg_prod_deploy_dir() {
-  if [[ -f "/opt/xephyguard/ccc-deploy/.env" ]]; then
+  if [[ -f "/opt/xephyguard/misc/ccc-deploy/.env" ]]; then
+    printf '/opt/xephyguard/misc/ccc-deploy'
+  elif [[ -f "/opt/xephyguard/ccc-deploy/.env" ]]; then   # installed before ccc-deploy/ moved into misc/
     printf '/opt/xephyguard/ccc-deploy'
   elif [[ -f "$DEPLOY_DIR/.env" ]]; then
     printf '%s' "$DEPLOY_DIR"
