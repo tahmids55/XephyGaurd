@@ -3,7 +3,13 @@ set -e
 cd /var/www/html
 mkdir -p storage/app/private/evidence storage/app/public/downloads storage/framework/cache storage/framework/sessions storage/framework/views storage/logs /var/lib/xephyguard/net
 chown www-data:www-data storage storage/app storage/app/public
-chown -R www-data:www-data storage/app/private storage/framework storage/logs /var/lib/xephyguard/net
+chown -R www-data:www-data storage/app/private storage/framework /var/lib/xephyguard/net
+# The local stack mounts storage/logs/proxy read-only (docker-compose.local.yml): skip it there, or web never starts.
+if [ -d storage/logs/proxy ] && [ ! -w storage/logs/proxy ]; then
+  find storage/logs -path storage/logs/proxy -prune -o -exec chown www-data:www-data {} +
+else
+  chown -R www-data:www-data storage/logs
+fi
 if [ -w storage/app/public/downloads ]; then
   chown -R www-data:www-data storage/app/public/downloads 2>/dev/null || true
 fi
