@@ -57,7 +57,7 @@ fi
 echo "==> CCC bundle"
 tar -C "$ROOT" --exclude='server/vendor' --exclude='server/node_modules' --exclude='server/.env' \
     --exclude='server/storage/app/*' --exclude='server/database/*.sqlite' --exclude='ccc-deploy/.env' \
-    -czf "$OUT/xephyguard-ccc-$VER.tar.gz" server ccc-deploy proxy analysis data scripts eval docs
+    -czf "$OUT/xephyguard-ccc-$VER.tar.gz" server ccc-deploy proxy analysis data scripts misc/eval misc/docs
 
 echo "==> Checksums and manifest"
 (cd "$OUT" && sha256sum ./* > SHA256SUMS)

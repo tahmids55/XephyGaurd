@@ -21,7 +21,7 @@ from xg_netpolicy.proxy_logic import ALLOWLIST_REFUSED, PolicyCache
 from xg_netpolicy.state import State
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-CASES = {s["id"]: s for s in yaml.safe_load((ROOT / "eval/scenarios/allowlist.yaml").read_text())["scenarios"]}
+CASES = {s["id"]: s for s in yaml.safe_load((ROOT / "misc/eval/scenarios/allowlist.yaml").read_text())["scenarios"]}
 MODES = ("gateway", "proxy_only")
 PC, TEST_PC, CCC = "192.168.10.21", "192.168.10.24", "192.168.10.2"
 REDTEAM = ["docs.python.org", "google.com"]

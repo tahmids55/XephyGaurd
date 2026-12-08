@@ -127,8 +127,8 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
       - run: pip install -r proxy/requirements.txt -r analysis/requirements.txt pytest pyyaml ruff
-      - run: ruff check proxy analysis eval --select E,F,W --ignore E501,E731
-      - run: python -m pytest -q proxy/tests analysis/tests eval/tests
+      - run: ruff check proxy analysis misc/eval --select E,F,W --ignore E501,E731
+      - run: python -m pytest -q proxy/tests analysis/tests misc/eval/tests
       - run: python scripts/compile_signatures.py --out /tmp/signatures.json
 
   deploy-config:
@@ -136,7 +136,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          for f in ccc-deploy/*.sh ccc-deploy/docker/*.sh ccc-deploy/bin/*.sh ccc-deploy/bin/xephyguard-ccc eval/harness/agent_overhead.sh; do
+          for f in ccc-deploy/*.sh ccc-deploy/docker/*.sh ccc-deploy/bin/*.sh ccc-deploy/bin/xephyguard-ccc misc/eval/harness/agent_overhead.sh; do
             bash -n "$f" || exit 1
           done
       - name: shellcheck (ccc-deploy)
