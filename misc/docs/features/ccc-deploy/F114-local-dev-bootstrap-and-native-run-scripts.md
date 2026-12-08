@@ -28,7 +28,9 @@
   `bootstrap-local.sh` creates the proxy's interception CA on the host with `bin/xg-interception-ca.sh` (into
   `server/storage/app/private/mitmproxy`, `interception-ca.crt` next to the lab `ca.crt`) and mounts only that
   folder into the proxy seed container; without openssl or the lab `ca.crt` it stops, with no fallback to the lab
-  `ca.key` (ccc-deploy Step 7, I-CCC-15). `setup-server-docker.sh` still builds its own bundle (follow-up).
+  `ca.key` (ccc-deploy Step 7, I-CCC-15). `setup-server-docker.sh` uses the same script and keeps the
+  interception CA in the proxy volume; it also issues a new server certificate (same lab CA) when the current one does
+  not name the CCC IP.
 - **Code:** `run-server.sh` (root entry point), `scripts/server/` (Linux `setup-server-docker.sh`,
   `setup-server-native.sh`, `start-server`, `stop-server`, `status-server`), `misc/new_setup_scripts/`
   (`install-agent.sh`, `setup-server.ps1/.bat`, `deploy-agents.ps1`), `misc/start_server/windows/`, `misc/ccc-deploy/bootstrap-local.sh`,
