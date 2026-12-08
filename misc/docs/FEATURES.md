@@ -549,8 +549,8 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 - **Trigger:** dashboard → `POST /api/screen/pc/{pc}/token` or `POST /api/screen/{student}/token`
   → browser opens `ws(s)://<ccc>:8082/view` (or `/screen-gw/view` via nginx) and sends the token as its first message.
 - **Code:** server `S/Http/Controllers/Api/ViewTokenController.php`; gateway
-  `misc/xephyguard-screen/gateway/viewer_handler.go`, `auth.go`; viewer `misc/xephyguard-screen/viewer/`;
-  agent side `A/apps/screen_streamer.cpp` (inside the helper), `misc/xephyguard-screen/capture/`.
+  `screen/gateway/viewer_handler.go`, `auth.go`; viewer `screen/viewer/`;
+  agent side `A/apps/screen_streamer.cpp` (inside the helper), `screen/capture/`.
 - **In/out/side effects:** writes `screen_view_audits`; 30 s JWT leases; gateway keeps the last
   keyframe in RAM.
 - **Status:** partly working (`owning_instructor_gets_valid_jwt_and_audit`, `lease_renewal_and_stream_stop`,
@@ -566,14 +566,14 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 
 ### F45. Screen gateway (relay)
 - **What:** Go WebSocket relay between agent streams and browser viewers.
-- **Trigger:** `misc/xephyguard-screen/gateway` binary (`-addr`, `-secret`, `-issuer`, `-audience`,
+- **Trigger:** `screen/gateway` binary (`-addr`, `-secret`, `-issuer`, `-audience`,
   `-trusted-proxy`, `-server-url`, `-allowed-origins`, `-dev-insecure`; env `SCREEN_GATEWAY_INTERNAL_TOKEN` required outside
   dev); endpoints `/agent`, `/view`, `/health` (also under `/screen-gw/`), loopback `POST /internal/revoke`.
-- **Code:** `misc/xephyguard-screen/gateway/main.go`, `stream.go`, `agent_handler.go`, `viewer_handler.go`, `auth.go`.
+- **Code:** `screen/gateway/main.go`, `stream.go`, `agent_handler.go`, `viewer_handler.go`, `auth.go`.
 - **Status:** partly working (Go vet and `go test -race` pass locally, not in CI yet; no binary in git,
   build it from source). Browser Origin checked (request host or `-allowed-origins`); agents authenticate only by the nginx-verified mTLS cert
   and stream only as the PC that cert belongs to (looked up on the server).
-- **Test:** 1. `cd misc/xephyguard-screen/gateway && SCREEN_GATEWAY_INTERNAL_TOKEN=x go run . -secret x`. 2. `curl localhost:8082/health`.
+- **Test:** 1. `cd screen/gateway && SCREEN_GATEWAY_INTERNAL_TOKEN=x go run . -secret x`. 2. `curl localhost:8082/health`.
 
 ### F46. Screenshot evidence ⚠PRIV
 - **What:** staff save a still image of a PC's screen as evidence with a note.
@@ -592,7 +592,7 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 
 ### F47. Standalone screen agent (xgagent)
 - **What:** retired (DECISIONS #25). It was a separate screen-only agent from the WP0–WP6 work.
-- **Code:** program and CMake target removed (docs/plan/screen.md Step 43). `misc/xephyguard-screen/capture/`
+- **Code:** program and CMake target removed (docs/plan/screen.md Step 43). `screen/capture/`
   and `core/` stay as the shared capture/encode library used by the helper-embedded streamer (F95, F43)
   and `xgbench`.
 - **Status:** retired. Screen streaming is only through the helper-embedded streamer (F43).
@@ -1160,7 +1160,7 @@ left by an earlier login`; the restart itself seen once by hand, the auto-exit n
 
 ### F95. Embedded screen streamer ⚠PRIV
 - **What:** captures the desktop and streams to the gateway when a viewer asks.
-- **Code:** `A/apps/screen_streamer.cpp`, `misc/xephyguard-screen/capture/x11_capture.cpp`; config
+- **Code:** `A/apps/screen_streamer.cpp`, `screen/capture/x11_capture.cpp`; config
   `[screen]` / `XG_SCREEN_*`.
 - **Status:** partly working (see F43). ⚠SEC X11 shared-memory buffer mode `0777`.
 - **Test:** see F43.

@@ -114,7 +114,7 @@ grep -qF "'mingw64/x86_64-w64-mingw32/lib/default-manifest.o'" "$HERE/build-exe.
     grep -qF '[ ! -e "$P/runner/mingw/x86_64-w64-mingw32/lib/default-manifest.o" ]' "$HERE/build-exe.sh" ||
     { echo "FAIL: build-exe.sh must leave default-manifest.o out of the runner MinGW"; fail=1; }
 # The Go pin for the screen gateway and code runner matches both go.mod files and the Docker builder image.
-gomod=$(sed -n 's/^go //p' "$HERE/../../xephyguard-screen/gateway/go.mod")
+gomod=$(sed -n 's/^go //p' "$HERE/../../../screen/gateway/go.mod")
 runner_go=$(sed -n 's/^go //p' "$HERE/../../runner/go.mod")
 docker_go=$(sed -n 's/^FROM golang:\([0-9.]*\)-.*/\1/p' "$HERE/../../ccc-deploy/docker/screen-gateway.Dockerfile")
 [ "$GO_VERSION" = "$gomod" ] && [ "$GO_VERSION" = "$runner_go" ] && [ "$GO_VERSION" = "$docker_go" ] ||

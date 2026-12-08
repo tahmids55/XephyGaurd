@@ -88,7 +88,7 @@ You can always pass `--mode docker`, `--mode prod`, or `--mode native` explicitl
 
 - **Ports already in use:** Run `status-server.sh` / `status-server.ps1` first; pass `-Restart` (Windows) or `--restart` (Linux) to recycle processes cleanly.
 - **Screen viewer relay fails (`screen-gateway` down):**
-  - On **Windows**, install Go or keep `misc\xephyguard-screen\gateway\gateway.exe` built (`start-server.ps1` auto-rebuilds when `go` is installed and `.go` sources change).
+  - On **Windows**, install Go or keep `screen\gateway\gateway.exe` built (`start-server.ps1` auto-rebuilds when `go` is installed and `.go` sources change).
   - On **Linux native**, ensure `server/storage/app/bin/xephyguard-screen-gateway` was built during `setup-server-native.sh` (or use Docker mode where `screen-gateway` runs in its own container).
 - **IP changed after moving PCs or DHCP lease renewal:**
   - Re-run `scripts/server/setup-server-docker.sh` or `misc/new_setup_scripts/windows/setup-server.ps1` to regenerate certificates/config for the new LAN IP without wiping your database.

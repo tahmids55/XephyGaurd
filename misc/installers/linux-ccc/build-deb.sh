@@ -69,9 +69,9 @@ python3.12 -I -m compileall -q -s "$ROOT" -p / "$SITE" "$P/analysis" "$P/proxy" 
 
 echo "== screen gateway (Go $GO_VERSION, tracked sources only; DECISIONS #37)"
 mkdir -p "$WORK/gw" "$P/screen"
-git -C "$REPO" ls-files -z -- misc/xephyguard-screen/gateway | tar -C "$REPO" --null --no-recursion -T - -cf - | tar -C "$WORK/gw" -xf -
+git -C "$REPO" ls-files -z -- screen/gateway | tar -C "$REPO" --null --no-recursion -T - -cf - | tar -C "$WORK/gw" -xf -
 GOTOOLCHAIN=go$GO_VERSION GOFLAGS=-mod=readonly CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-    go -C "$WORK/gw/misc/xephyguard-screen/gateway" build -trimpath -ldflags="-s -w" -o "$P/screen/xephyguard-screen-gateway" .
+    go -C "$WORK/gw/screen/gateway" build -trimpath -ldflags="-s -w" -o "$P/screen/xephyguard-screen-gateway" .
 chmod 0755 "$P/screen/xephyguard-screen-gateway"
 
 echo "== package"

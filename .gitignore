@@ -25,7 +25,7 @@ test_dns.obj
 /xephyguard-html-ui/
 
 # screen gateway binary
-/misc/xephyguard-screen/gateway/gateway.exe
+/screen/gateway/gateway.exe
 
 # local Windows dev tools (nginx binary, its logs and pid): not part of the project
 /misc/tools/
@@ -34,6 +34,6 @@ test_dns.obj
 /misc/old-builds/
 /misc/stray/
 /misc/university/
-/misc/xephyguard-screen/build-rel/
+/screen/build-rel/
 misc/docs/LMS_PROPOSAL.md
 misc/docs/LEARNING_PLAN.md

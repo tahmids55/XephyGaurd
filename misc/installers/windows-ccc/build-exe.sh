@@ -87,9 +87,9 @@ rm -rf "${SITE:?}/bin" "${SITE:?}/Scripts"   # console scripts; services use "py
 
 echo "== screen gateway (Go $GO_VERSION, tracked sources only; DECISIONS #37)"
 mkdir -p "$WORK/gw" "$P/screen"
-git -C "$REPO" ls-files -z -- misc/xephyguard-screen/gateway | tar -C "$REPO" --null --no-recursion -T - -cf - | tar -C "$WORK/gw" -xf -
+git -C "$REPO" ls-files -z -- screen/gateway | tar -C "$REPO" --null --no-recursion -T - -cf - | tar -C "$WORK/gw" -xf -
 GOTOOLCHAIN=go$GO_VERSION GOFLAGS=-mod=readonly CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
-    go -C "$WORK/gw/misc/xephyguard-screen/gateway" build -trimpath -ldflags="-s -w" -o "$P/screen/xephyguard-screen-gateway.exe" .
+    go -C "$WORK/gw/screen/gateway" build -trimpath -ldflags="-s -w" -o "$P/screen/xephyguard-screen-gateway.exe" .
 chmod 0755 "$P/screen/xephyguard-screen-gateway.exe"
 
 echo "== native code runner (Go $GO_VERSION, tracked sources only; DECISIONS #41)"

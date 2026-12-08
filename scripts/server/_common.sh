@@ -11,7 +11,7 @@ _xg_common_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="${REPO_ROOT:-$(cd -- "$_xg_common_dir/../.." && pwd -P)}"
 SERVER_DIR="$REPO_ROOT/server"
 DEPLOY_DIR="$REPO_ROOT/misc/ccc-deploy"
-SCREEN_GW_DIR="$REPO_ROOT/misc/xephyguard-screen/gateway"
+SCREEN_GW_DIR="$REPO_ROOT/screen/gateway"
 PID_DIR="$SERVER_DIR/storage/app/pids"
 LOG_DIR="$SERVER_DIR/storage/logs"
 

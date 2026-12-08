@@ -13,7 +13,7 @@
 **Feature:**
 
 - **What:** captures the desktop and streams to the gateway when a viewer asks.
-- **Code:** `A/apps/screen_streamer.cpp`, `misc/xephyguard-screen/capture/x11_capture.cpp`; config
+- **Code:** `A/apps/screen_streamer.cpp`, `screen/capture/x11_capture.cpp`; config
   `[screen]` / `XG_SCREEN_*`.
 - **Status:** partly working (see [F43](../screen/F043-live-screen-view-of-a-pc.md)). ⚠SEC X11 shared-memory buffer mode `0777`.
 - **Test:** see [F43](../screen/F043-live-screen-view-of-a-pc.md).

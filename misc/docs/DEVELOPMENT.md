@@ -24,11 +24,11 @@ time); run both the build and the tests under `setarch -R`. Last run (2026-11-17
 
 ## Screen streaming (xephyguard-screen)
 Run each from the repo root:
-* Gateway (Go): `(cd misc/xephyguard-screen/gateway && go mod tidy && go vet ./... && go test -race ./...)`
-* Core/capture (C++): `cmake -S xephyguard-screen -B misc/xephyguard-screen/build && systemd-run --user --scope -q -p MemoryMax=5G -p MemorySwapMax=0 nice cmake --build misc/xephyguard-screen/build -j6 && ctest --test-dir misc/xephyguard-screen/build --output-on-failure`
+* Gateway (Go): `(cd screen/gateway && go mod tidy && go vet ./... && go test -race ./...)`
+* Core/capture (C++): `cmake -S screen -B screen/build && systemd-run --user --scope -q -p MemoryMax=5G -p MemorySwapMax=0 nice cmake --build screen/build -j6 && ctest --test-dir screen/build --output-on-failure`
 * Viewer (JS): `(cd xephyguard-screen && node --test viewer)`
 
-Bench (part a, no gateway): `misc/xephyguard-screen/build/xgstreambench [--seconds N] [--workload idle|static|typing|scrolling|drag|video]... [--json]`
+Bench (part a, no gateway): `screen/build/xgstreambench [--seconds N] [--workload idle|static|typing|scrolling|drag|video]... [--json]`
 runs the real streamer loop, tile diff, encoder and flow control on synthetic 1080p workloads and prints fps, bytes/s, ms from capture to sent
 (p50/p95), keyframes, CPU per second / frame / capture and thread wake-ups per second. Worst case: `taskset -c 0 xgstreambench`. The capture is synthetic
 (full copy per call like the X11 capture) and the ACK is immediate. `--capture x11` uses the real X11 capture on `$DISPLAY` (a forked painter draws the workload).
@@ -39,7 +39,7 @@ runs each workload and writes `misc/eval/results/screen/screen_bench_*.json`. `x
 Debug: gateway `GET http://127.0.0.1:8082/metrics` (loopback only, Prometheus text, aggregate counters, not under `/screen-gw/`);
 viewer page `index.html?debug=1&...` shows fps, kbit/s and paint lag (receipt to painted; end-to-end latency comes from the bench).
 
-Notes: the build dir must sit inside `misc/xephyguard-screen/`: the fixture test writes `../tests/fixtures/*.bin`
+Notes: the build dir must sit inside `screen/`: the fixture test writes `../tests/fixtures/*.bin`
 relative to the ctest working dir. `xgtests` takes ~2.5 min. `go.mod` asks for Go 1.27.4; an older `go`
 downloads it once (`GOTOOLCHAIN=auto`).
 

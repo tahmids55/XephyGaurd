@@ -33,6 +33,7 @@ Finished installers are in `misc/dist/` (not in git).
 |---|---|
 | `server/` | Laravel 13 CCC: agent API, dashboard, Reverb channels, scheduler, reports |
 | `agent/` | C++20 agent + session helper: platform-independent core, Linux and Windows adapters, tests, CPack |
+| `screen/` | live screen view: C++ screen capture (built into the agent), Go gateway, browser viewer |
 | `data/` | seed signatures (YAML) and blocklists — never hard-coded in the agent |
 | `proxy/` | mitmproxy addon, DNS policy generator (`xg_netpolicy`), Unbound template, proxy_only nftables input filter |
 | `analysis/` | Python scoring service (v1 explainable rules, v2 Isolation Forest) |
@@ -44,13 +45,12 @@ Inside `misc/`, **needed to run or build** (do not delete):
 | Path | What |
 |---|---|
 | `misc/ccc-deploy/` | Docker Compose stack, native systemd/WinSW/nginx/MySQL templates, `install.sh`, `xephyguard-ccc` admin CLI |
-| `misc/xephyguard-screen/` | live screen view: C++ screen capture (built into the agent), Go gateway, browser viewer |
 | `misc/installers/` | agent + native CCC `.deb` and Windows NSIS `.exe` installers, Ansible role, GPO notes, browser policies |
 | `misc/runner/` | Go native Windows code runner (`xephyguard-runner`, LPAC AppContainer + Job Object sandbox for LMS exams) |
 
 Not needed to run or build: `misc/docs/`, `misc/eval/` (red-team harness, load simulator), `misc/branding/`, other setup scripts.
 
-Comments in the code that mention `docs/...`, `eval/...`, `ccc-deploy/...`, `installers/...` or `xephyguard-screen/...` mean the folder in `misc/`.
+Comments in the code that mention `docs/...`, `eval/...`, `ccc-deploy/...` or `installers/...` mean the folder in `misc/`; `xephyguard-screen` is the old name of `screen/`.
 
 ## Lab setup
 **Complete lab setup (server, installers, Linux and Windows PCs, acceptance test):

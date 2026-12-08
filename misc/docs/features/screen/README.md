@@ -1,6 +1,6 @@
 # Features: screen
 
-misc/xephyguard-screen/ — screen gateway, viewer, capture, standalone screen agent
+screen/ — screen gateway, viewer, capture, standalone screen agent
 
 | ID | Feature | Area | Status |
 |---|---|---|---|

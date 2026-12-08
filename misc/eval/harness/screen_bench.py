@@ -3,7 +3,7 @@
 
 Builds the gateway and the screenbench bridge, starts the real gateway (-dev-insecure, loopback only, free port),
 optionally an Xvfb display, runs `xgstreambench` through the gateway and a headless viewer for each workload and
-stores one JSON file in eval/results/screen/. Needs `xephyguard-screen/build/xgstreambench` already built
+stores one JSON file in eval/results/screen/. Needs `screen/build/xgstreambench` already built
 (see docs/DEVELOPMENT.md) and `go`; the xvfb profile also needs `Xvfb`.
 
     screen_bench.py --seconds 10                       # synthetic capture, streamer pinned to CPU 0
@@ -24,7 +24,7 @@ import time
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
-SCREEN = ROOT / "misc" / "xephyguard-screen"
+SCREEN = ROOT / "screen"
 WORKLOADS = ["idle", "static", "typing", "scrolling", "drag", "video"]
 
 
@@ -123,7 +123,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--workload", action="append", choices=WORKLOADS, help="repeatable; default all")
     ap.add_argument("--seconds", type=int, default=10)
     ap.add_argument("--cpu", default="0", help="CPU list for taskset on the streamer; empty = unpinned")
-    ap.add_argument("--bench", help="path of xgstreambench (default xephyguard-screen/build/xgstreambench)")
+    ap.add_argument("--bench", help="path of xgstreambench (default screen/build/xgstreambench)")
     ap.add_argument("--out", default=str(ROOT / "misc" / "eval" / "results" / "screen"))
     return run(ap.parse_args(argv))
 
