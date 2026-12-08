@@ -1,5 +1,5 @@
 # Browser AI site detection and network hints for the agent. Compiled into the signed bundle ("web").
-# Never hard-code these in the agent (CLAUDE.md invariant).
+# Never hard-code these in the agent.
 #
 # ai_sites: window-title patterns of browser tabs. A title is a corroborating signal only: in proxy mode the
 # proxy's domain decision is the authority. All comparisons are lowercase, on the page title after one of
