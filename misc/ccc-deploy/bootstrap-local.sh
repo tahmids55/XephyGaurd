@@ -2,7 +2,7 @@
 set -euo pipefail
 
 DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$DEPLOY_DIR/.." && pwd)"
+REPO_ROOT="$(cd "$DEPLOY_DIR/../.." && pwd)"
 ENV_FILE="$DEPLOY_DIR/.env.local"
 COMPOSE_FILE="$DEPLOY_DIR/docker-compose.local.yml"
 
@@ -12,7 +12,7 @@ if [ ! -f "$ENV_FILE" ]; then
 fi
 
 # Parsed, not sourced: a value is never run as shell (I-CCC-21).
-# shellcheck source=ccc-deploy/bin/xg-env.sh
+# shellcheck source=misc/ccc-deploy/bin/xg-env.sh
 . "$DEPLOY_DIR/bin/xg-env.sh"
 xg_env_load "$ENV_FILE"
 

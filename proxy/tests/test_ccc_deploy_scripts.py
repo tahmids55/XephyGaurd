@@ -16,8 +16,8 @@ def _load(name, rel):
     return mod
 
 
-daemon = _load("xg_docker_daemon", "ccc-deploy/bin/xg-docker-daemon.py")
-discovery = _load("xg_discovery", "ccc-deploy/services/discovery.py")
+daemon = _load("xg_docker_daemon", "misc/ccc-deploy/bin/xg-docker-daemon.py")
+discovery = _load("xg_discovery", "misc/ccc-deploy/services/discovery.py")
 
 
 # -- ccc-deploy Step 22 (I-CCC-12): the discovery responder ignores junk and never stops --
@@ -228,9 +228,9 @@ PINNED = re.compile(r"^[\w./-]+:[\w.-]*\d[\w.-]*@sha256:[0-9a-f]{64}$")
 
 def test_every_base_image_is_pinned_by_tag_and_digest():
     images = []
-    for f in sorted((ROOT / "ccc-deploy/docker").glob("*.Dockerfile")):
+    for f in sorted((ROOT / "misc/ccc-deploy/docker").glob("*.Dockerfile")):
         images += [(f.name, ln.split()[1]) for ln in f.read_text().splitlines() if ln.startswith("FROM ")]
-    for f in sorted((ROOT / "ccc-deploy").glob("docker-compose*.yml")):
+    for f in sorted((ROOT / "misc/ccc-deploy").glob("docker-compose*.yml")):
         images += [(f.name, ln.split("image:", 1)[1].strip()) for ln in f.read_text().splitlines()
                    if ln.strip().startswith("image:") and "xephyguard/" not in ln]
     assert len(images) >= 11
@@ -238,7 +238,7 @@ def test_every_base_image_is_pinned_by_tag_and_digest():
 
 
 def test_go_builds_never_download_a_toolchain():
-    text = (ROOT / "ccc-deploy/docker/screen-gateway.Dockerfile").read_text()
+    text = (ROOT / "misc/ccc-deploy/docker/screen-gateway.Dockerfile").read_text()
     assert "ENV GOTOOLCHAIN=local" in text and "GOTOOLCHAIN=auto" not in text
 
 

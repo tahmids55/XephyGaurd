@@ -1,6 +1,6 @@
 # Features: installers
 
-installers/ — .deb, NSIS, Ansible, GPO
+misc/installers/ — .deb, NSIS, Ansible, GPO
 
 | ID | Feature | Area | Status |
 |---|---|---|---|

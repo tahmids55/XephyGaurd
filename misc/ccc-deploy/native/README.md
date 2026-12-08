@@ -44,4 +44,4 @@ read/execute to the 8 slot SIDs (THREAT_MODEL #54). Laravel services get `XG_ENV
 step 3.4 makes `server/bootstrap/app.php` load `.env` from there. Only 80/443/8443/8080/UDP 47474 get firewall rules
 (lab subnet); mysql, reverb and php-cgi bind 127.0.0.1, analysis binds 0.0.0.0:8090 and relies on the firewall.
 
-Shared unit hardening: `systemd/xephyguard-.service.d/hardening.conf`. Keep server settings in sync with `ccc-deploy/docker/`.
+Shared unit hardening: `systemd/xephyguard-.service.d/hardening.conf`. Keep server settings in sync with `misc/ccc-deploy/docker/`.

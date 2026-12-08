@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # XephyGuard CCC installer (Ubuntu Server 22.04 / 24.04 LTS).
 #
-#   sudo ./ccc-deploy/install.sh                      # interactive
-#   sudo ./ccc-deploy/install.sh --lan-if enp2s0 --ccc-ip 192.168.10.2 \
+#   sudo ./misc/ccc-deploy/install.sh                      # interactive
+#   sudo ./misc/ccc-deploy/install.sh --lan-if enp2s0 --ccc-ip 192.168.10.2 \
 #        --subnet 192.168.10.0/24 --lab-name "Lab 3" --yes
 #
 # Installs Docker, writes secrets, creates the internal CA, renders the proxy_only nftables input
@@ -10,8 +10,8 @@
 # secrets, CA and data). proxy_only is the only network mode (DECISIONS #42).
 set -euo pipefail
 
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
-DEPLOY="$ROOT/ccc-deploy"
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+DEPLOY="$ROOT/misc/ccc-deploy"
 STATE=/var/lib/xephyguard
 LAN_IF="" CCC_IP="" SUBNET="" LAB_NAME="Computer Lab" YES=0 TZ_NAME=""
 
@@ -158,7 +158,7 @@ else
   grep -q '^XG_ANALYSIS_TOKEN=.' "$ENV" || echo "XG_ANALYSIS_TOKEN=$(rand 24)" >> "$ENV"   # older .env: scoring token
 fi
 # Parsed, not sourced: a value is never run as shell (I-CCC-21).
-# shellcheck source=ccc-deploy/bin/xg-env.sh
+# shellcheck source=misc/ccc-deploy/bin/xg-env.sh
 . "$DEPLOY/bin/xg-env.sh"
 xg_env_load "$ENV"
 

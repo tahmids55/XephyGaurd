@@ -2,7 +2,7 @@
 
 You only need one file: `xephyguard-server_<version>_amd64.deb` (about 162 MB). It contains the server app,
 MySQL 8.4, the proxy and analysis Python environment, and the nginx and systemd configs. You don't need the
-source code on the CCC machine. The code is only needed to build new versions (`installers/linux-ccc/build-deb.sh`).
+source code on the CCC machine. The code is only needed to build new versions (`misc/installers/linux-ccc/build-deb.sh`).
 
 Status: tested on a clean Ubuntu 24.04 VM (see docs/EVALUATION.md). It has never been run on a real second PC.
 

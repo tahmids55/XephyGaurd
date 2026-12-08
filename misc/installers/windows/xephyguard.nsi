@@ -17,7 +17,7 @@ Unicode true
   !define VERSION "0.1.0"
 !endif
 !ifndef BUILD_DIR
-  !define BUILD_DIR "..\..\agent\build-windows\Release"
+  !define BUILD_DIR "..\..\..\agent\build-windows\Release"
 !endif
 !ifndef DEFAULT_CCC
   !define DEFAULT_CCC ""

@@ -72,7 +72,7 @@ ln -s "$N/sites-available/other" "$N/sites-enabled/other"; postinst no "extra si
 ln -sf "$N/sites-available/other" "$N/sites-enabled/default"; postinst no "default points elsewhere" configure
 
 # pyarrow is left out on purpose (wheels.lock header): only the research export's parquet output needs it.
-for req in $(sed -E '/^[[:space:]]*(#|$)/d; s/[<>=!~ ;[].*//' "$HERE/../../analysis/requirements.txt" "$HERE/../../proxy/requirements.txt"); do
+for req in $(sed -E '/^[[:space:]]*(#|$)/d; s/[<>=!~ ;[].*//' "$HERE/../../../analysis/requirements.txt" "$HERE/../../../proxy/requirements.txt"); do
     [ "$req" = pyarrow ] && continue
     grep -qi "^$req==" "$HERE/wheels.lock" || { echo "FAIL: $req is not in wheels.lock"; fail=1; }
 done

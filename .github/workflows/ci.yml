@@ -27,10 +27,10 @@ jobs:
           mkdir -p hdr && cp -r /usr/include/openssl hdr/ && cp /usr/include/x86_64-linux-gnu/openssl/* hdr/openssl/ && cp /usr/include/sqlite3*.h hdr/
           curl -sL https://github.com/nlohmann/json/releases/download/v3.11.3/include.zip -o j.zip && unzip -q j.zip -d nl
           git clone -q --depth 1 -b v3.4.0 https://github.com/marzer/tomlplusplus.git toml
-          for f in agent/platform/windows/*.cpp agent/apps/*.cpp agent/core/src/*.cpp xephyguard-screen/capture/win_*.cpp; do
+          for f in agent/platform/windows/*.cpp agent/apps/*.cpp agent/core/src/*.cpp misc/xephyguard-screen/capture/win_*.cpp; do
             x86_64-w64-mingw32-g++-posix -std=c++20 -fsyntax-only -Wall -Wextra -DWIN32_LEAN_AND_MEAN -DNOMINMAX \
               -D_WIN32_WINNT=0x0A00 -DXG_VERSION='"ci"' -Iagent/core/include -Iagent/platform/windows \
-              -Ixephyguard-screen/agent -Ixephyguard-screen/capture -Ixephyguard-screen/core -Ixephyguard-screen/third_party \
+              -Imisc/xephyguard-screen/agent -Imisc/xephyguard-screen/capture -Imisc/xephyguard-screen/core -Imisc/xephyguard-screen/third_party \
               -Ihdr -Inl/include -Itoml/include "$f"
           done
 
@@ -50,7 +50,7 @@ jobs:
         run: |
           python -m pip install --quiet pyyaml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python scripts/compile_signatures.py --out installers/windows/signatures.json
+          python scripts/compile_signatures.py --out misc/installers/windows/signatures.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build NSIS installer (.exe)
         shell: pwsh
@@ -65,22 +65,22 @@ jobs:
           $ver = if ((Get-Content agent/CMakeLists.txt -Raw) -match 'project\(xephyguard_agent\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)') { $matches[1] } else { '0.1.0' }
           Write-Host "Packaging XephyGuard-Setup-$ver.exe"
           $buildDir = (Resolve-Path build/Release).Path
-          Push-Location installers/windows
+          Push-Location misc/installers/windows
           & $makensis -V2 "-DVERSION=$ver" "-DBUILD_DIR=$buildDir" xephyguard.nsi
           $rc = $LASTEXITCODE
           Pop-Location
           if ($rc -ne 0) { exit $rc }
-          Get-ChildItem installers/windows/XephyGuard-Setup-*.exe | Format-Table Name, Length
+          Get-ChildItem misc/installers/windows/XephyGuard-Setup-*.exe | Format-Table Name, Length
       - uses: actions/upload-artifact@v4
-        with: { name: agent-windows, path: installers/windows/XephyGuard-Setup-*.exe }
+        with: { name: agent-windows, path: misc/installers/windows/XephyGuard-Setup-*.exe }
 
   screen-gateway:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
-        with: { go-version-file: xephyguard-screen/gateway/go.mod, cache-dependency-path: xephyguard-screen/gateway/go.sum }
-      - run: cd xephyguard-screen/gateway && go vet ./... && go test -race ./...
+        with: { go-version-file: misc/xephyguard-screen/gateway/go.mod, cache-dependency-path: misc/xephyguard-screen/gateway/go.sum }
+      - run: cd misc/xephyguard-screen/gateway && go vet ./... && go test -race ./...
 
   screen-viewer:
     runs-on: ubuntu-24.04
@@ -88,17 +88,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: '20' }
-      - run: cd xephyguard-screen && node --test viewer
+      - run: cd misc/xephyguard-screen && node --test viewer
 
   screen-core:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y libx11-dev libxfixes-dev libxext-dev libxdamage-dev libxrandr-dev
-      # The build dir must sit inside xephyguard-screen/ (the fixture test writes ../tests/fixtures/*.bin).
-      - run: cmake -S xephyguard-screen -B xephyguard-screen/build -DCMAKE_BUILD_TYPE=Release
-      - run: cmake --build xephyguard-screen/build -j4
-      - run: ctest --test-dir xephyguard-screen/build --output-on-failure
+      # The build dir must sit inside misc/xephyguard-screen/ (the fixture test writes ../tests/fixtures/*.bin).
+      - run: cmake -S misc/xephyguard-screen -B misc/xephyguard-screen/build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build misc/xephyguard-screen/build -j4
+      - run: ctest --test-dir misc/xephyguard-screen/build --output-on-failure
 
   server:
     runs-on: ubuntu-24.04
@@ -136,14 +136,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          for f in ccc-deploy/*.sh ccc-deploy/docker/*.sh ccc-deploy/bin/*.sh ccc-deploy/bin/xephyguard-ccc misc/eval/harness/agent_overhead.sh; do
+          for f in misc/ccc-deploy/*.sh misc/ccc-deploy/docker/*.sh misc/ccc-deploy/bin/*.sh misc/ccc-deploy/bin/xephyguard-ccc misc/eval/harness/agent_overhead.sh; do
             bash -n "$f" || exit 1
           done
       - name: shellcheck (ccc-deploy)
         run: |
           shellcheck --version
-          shellcheck -x ccc-deploy/*.sh ccc-deploy/docker/*.sh ccc-deploy/bin/*.sh ccc-deploy/bin/xephyguard-ccc
-      - run: cp /dev/null ccc-deploy/.env && docker compose -f ccc-deploy/docker-compose.yml config -q
+          shellcheck -x misc/ccc-deploy/*.sh misc/ccc-deploy/docker/*.sh misc/ccc-deploy/bin/*.sh misc/ccc-deploy/bin/xephyguard-ccc
+      - run: cp /dev/null misc/ccc-deploy/.env && docker compose -f misc/ccc-deploy/docker-compose.yml config -q
       - name: nftables ruleset loads
         run: |
           sed -e 's|@LAB_SUBNET@|192.168.10.0/24|g' proxy/nftables/xephyguard-proxy-only.nft > /tmp/p.nft

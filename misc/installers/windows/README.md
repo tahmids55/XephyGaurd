@@ -13,9 +13,9 @@ parameters would map 1:1 (`ENROLL_KEY`, `CCC_ADDR`).
      -DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-static
    cmake --build agent/build-windows --config Release
    ```
-2. Copy `signatures.json` (`scripts/compile_signatures.py --out installers/windows/signatures.json`)
+2. Copy `signatures.json` (`scripts/compile_signatures.py --out misc/installers/windows/signatures.json`)
    and the lab `ca.crt` (optional; enrollment can fetch and pin it) next to the `.nsi`.
-3. `makensis -DVERSION=0.1.0 -DBUILD_DIR=../../agent/build-windows/Release installers/windows/xephyguard.nsi`
+3. `makensis -DVERSION=0.1.0 -DBUILD_DIR=../../agent/build-windows/Release misc/installers/windows/xephyguard.nsi`
 4. Sign `xephyguard-agent.exe`, `xephyguard-helper.exe`, and `XephyGuard-Setup-<ver>.exe` with an RFC 3161 timestamp:
    ```powershell
    # Recommended: publicly trusted OV/EV or Microsoft Trusted Signing cert (by thumbprint or PFX):

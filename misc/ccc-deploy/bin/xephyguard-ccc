@@ -11,7 +11,7 @@
 # The doctor checks are "test && ok || bad": ok is a printf that cannot fail, so bad runs only when the test fails.
 # shellcheck disable=SC2015
 set -uo pipefail
-XG_DEPLOY=/opt/xephyguard/ccc-deploy
+XG_DEPLOY=/opt/xephyguard/misc/ccc-deploy
 cd "$XG_DEPLOY" || { echo "XephyGuard not installed in $XG_DEPLOY"; exit 1; }
 # Parsed, not sourced: a value is never run as shell (I-CCC-21).
 # shellcheck source=ccc-deploy/bin/xg-env.sh
@@ -24,7 +24,7 @@ FAIL=0
 
 doctor() {
   echo "Host (network mode: proxy_only)"
-  [ ! -f /etc/nftables.d/xephyguard.nft ] && ok "no gateway rules left" || bad "gateway nftables rules from a removed mode are installed" "sudo ./ccc-deploy/install.sh (switches to proxy_only), or stay on branch with-gateway"
+  [ ! -f /etc/nftables.d/xephyguard.nft ] && ok "no gateway rules left" || bad "gateway nftables rules from a removed mode are installed" "sudo ./misc/ccc-deploy/install.sh (switches to proxy_only), or stay on branch with-gateway"
   nft list table inet xephyguard_input >/dev/null 2>&1 && ok "nftables proxy_only input filter loaded" || bad "proxy_only input filter missing (proxy and DNS open beyond the lab)" "sudo nft -f /etc/nftables.d/xephyguard-proxy-only.nft"
   timedatectl show -p NTPSynchronized --value | grep -q yes && ok "Clock synchronised (NTP)" || bad "Clock not synchronised" "sudo systemctl restart chrony; lab PCs use the CCC as time authority"
   free=$(df -BG --output=avail /var/lib/xephyguard | tail -1 | tr -dc 0-9)
@@ -101,7 +101,7 @@ backup() (
   cp .env "$out/xephyguard-env-$ts" || fail "cannot copy .env"
   chmod 0600 "$db" "$out"/xephyguard-*-"$ts".tgz "$out/xephyguard-env-$ts" || fail "cannot chmod the backup files"
   echo "Backup written to $out (contains the CA private keys, secrets and student evidence: store it safely;"
-  echo "restore: docs/SETUP_CCC.md, Restore)"
+  echo "restore: misc/docs/SETUP_CCC.md, Restore)"
 )
 
 # The proxy's own interception CA, with the names install.sh excludes; replaces the lab-root bundle of an
@@ -122,7 +122,7 @@ ica_update() {
 gateway_check() {
   [ -f /etc/nftables.d/xephyguard.nft ] || return 0
   echo "Update aborted: this CCC is set up as a gateway, which this version no longer supports." >&2
-  echo "Re-run sudo ./ccc-deploy/install.sh to switch to proxy_only, or update from branch with-gateway." >&2
+  echo "Re-run sudo ./misc/ccc-deploy/install.sh to switch to proxy_only, or update from branch with-gateway." >&2
   return 1
 }
 

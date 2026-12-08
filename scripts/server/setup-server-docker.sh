@@ -118,7 +118,7 @@ if [[ "$MODE" == "proxy_only" ]]; then
   [[ -f "$INSTALL_SH" ]] || xg_die "Missing $INSTALL_SH"
   ARGS=(--mode "$MODE" --ccc-ip "$CCC_IP" --subnet "$SUBNET" --lan-if "$LAN_IF" --lab-name "$LAB_NAME")
   (( YES == 1 )) && ARGS+=(--yes)
-  xg_info "Delegating production host setup to ccc-deploy/install.sh..."
+  xg_info "Delegating production host setup to misc/ccc-deploy/install.sh..."
   if [[ $EUID -eq 0 ]]; then
     bash "$INSTALL_SH" "${ARGS[@]}"
   else

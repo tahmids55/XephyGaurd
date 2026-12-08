@@ -220,7 +220,7 @@ def test_run_loop_purges_on_start(tmp_path, monkeypatch):
 
 
 def test_compose_passes_retention_to_proxy():
-    compose = (pathlib.Path(__file__).resolve().parents[2] / "ccc-deploy" / "docker-compose.yml").read_text()
+    compose = (pathlib.Path(__file__).resolve().parents[2] / "misc/ccc-deploy" / "docker-compose.yml").read_text()
     proxy = re.search(r"\n  proxy:.*?(?=\n  \w)", compose, re.S).group(0)
     assert "XG_RETENTION_RAW_DAYS: ${XG_RETENTION_RAW_DAYS:-140}" in proxy
 

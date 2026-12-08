@@ -24,7 +24,7 @@ want=$( (grep -v '^#' "$HERE/../linux-ccc/wheels.lock" | cut -d' ' -f1 | grep -v
 [ "$want" = "$(grep -v '^#' "$lock" | cut -d' ' -f1 | sort)" ] ||
     { echo "FAIL: wheels-win.lock names/versions differ from linux-ccc/wheels.lock beyond the platform wheels"; fail=1; }
 # pyarrow is left out on purpose (linux-ccc/wheels.lock header).
-for req in $(sed -E '/^[[:space:]]*(#|$)/d; s/[<>=!~ ;[].*//' "$HERE/../../analysis/requirements.txt" "$HERE/../../proxy/requirements.txt"); do
+for req in $(sed -E '/^[[:space:]]*(#|$)/d; s/[<>=!~ ;[].*//' "$HERE/../../../analysis/requirements.txt" "$HERE/../../../proxy/requirements.txt"); do
     [ "$req" = pyarrow ] && continue
     grep -qi "^$req==" "$lock" || { echo "FAIL: $req is not in wheels-win.lock"; fail=1; }
 done

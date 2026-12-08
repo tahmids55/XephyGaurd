@@ -100,7 +100,7 @@ struct ViewerState {
 
 void save_fixture(const std::string& filename, const std::vector<uint8_t>& data) {
   std::vector<std::string> candidates = {
-    "xephyguard-screen/tests/fixtures/" + filename,
+    "misc/xephyguard-screen/tests/fixtures/" + filename,
     "tests/fixtures/" + filename,
     "../tests/fixtures/" + filename
   };

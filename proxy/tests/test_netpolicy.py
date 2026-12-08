@@ -360,7 +360,7 @@ def test_refused_destination():
         assert refused_destination(host, port, own) is None, (host, port)
 
 
-@pytest.mark.parametrize("rel", ["proxy/dns/unbound.conf", "ccc-deploy/docker/unbound-local.conf"])
+@pytest.mark.parametrize("rel", ["proxy/dns/unbound.conf", "misc/ccc-deploy/docker/unbound-local.conf"])
 def test_unbound_control_is_unix_socket_only(rel):
     import pathlib
 
@@ -371,7 +371,7 @@ def test_unbound_control_is_unix_socket_only(rel):
     assert "control-port" not in rc
 
 
-@pytest.mark.parametrize("rel", ["proxy/dns/unbound.conf", "ccc-deploy/docker/unbound-local.conf"])
+@pytest.mark.parametrize("rel", ["proxy/dns/unbound.conf", "misc/ccc-deploy/docker/unbound-local.conf"])
 def test_unbound_interfaces_come_from_the_ccc_ip_template(rel):
     # netpolicy-run renders XG_CCC_IP + 127.0.0.1 into the placeholder; no template binds every address (I-CCC-4).
     import pathlib
@@ -385,7 +385,7 @@ def test_unbound_interfaces_come_from_the_ccc_ip_template(rel):
 def test_proxy_entrypoint_binds_the_ccc_ip_with_block_global():
     import pathlib
 
-    sh = (pathlib.Path(__file__).resolve().parents[2] / "ccc-deploy/docker/proxy-entrypoint.sh").read_text()
+    sh = (pathlib.Path(__file__).resolve().parents[2] / "misc/ccc-deploy/docker/proxy-entrypoint.sh").read_text()
     assert "@0.0.0.0:" not in sh
     assert "--set block_global=true" in sh and "block_global=false" not in sh
     assert "--mode regular@${LISTEN}:8080 --mode transparent@${LISTEN}:8085" in sh   # proxy_only only (DECISIONS #42)
@@ -578,7 +578,7 @@ def test_compose_passes_internal_token_to_proxy():
     events_token): production by `environment`, local through the same env_file the Laravel app reads."""
     import re
 
-    deploy = pathlib.Path(__file__).resolve().parents[2] / "ccc-deploy"
+    deploy = pathlib.Path(__file__).resolve().parents[2] / "misc/ccc-deploy"
     files = sorted(deploy.glob("docker-compose*.yml"))
     assert {f.name for f in files} >= {"docker-compose.yml", "docker-compose.local.yml"}
     for f in files:
@@ -594,7 +594,7 @@ def test_compose_gives_secrets_only_to_the_services_that_use_them():
     """ccc-deploy Step 11 (I-CCC-13): only the Laravel app containers read the whole .env file, and they get
     DB_ROOT_PASSWORD blanked; every other service lists its variables, none sees APP_KEY or the root password."""
     yaml = pytest.importorskip("yaml")
-    deploy = pathlib.Path(__file__).resolve().parents[2] / "ccc-deploy"
+    deploy = pathlib.Path(__file__).resolve().parents[2] / "misc/ccc-deploy"
     app_services = {"migrate", "web", "reverb", "worker", "scheduler"}
     for f in sorted(deploy.glob("docker-compose*.yml")):
         services = yaml.safe_load(f.read_text())["services"]
@@ -615,7 +615,7 @@ def test_compose_gives_secrets_only_to_the_services_that_use_them():
 def test_compose_proxy_dns_has_no_public_fallback_by_default():
     """ccc-deploy Step 16 (I-CCC-28): the proxy resolves through Unbound only unless XG_DNS_FALLBACK is set."""
     yaml = pytest.importorskip("yaml")
-    deploy = pathlib.Path(__file__).resolve().parents[2] / "ccc-deploy"
+    deploy = pathlib.Path(__file__).resolve().parents[2] / "misc/ccc-deploy"
     for f in sorted(deploy.glob("docker-compose*.yml")):
         dns = yaml.safe_load(f.read_text())["services"]["proxy"]["dns"]
         assert dns == ["127.0.0.1", "${XG_DNS_FALLBACK:-127.0.0.1}"], f.name
@@ -625,7 +625,7 @@ def test_compose_hardens_proxy_discovery_and_gateway():
     """ccc-deploy Step 18 (I-CCC-30): no capabilities beyond what each needs, no privilege gain; the two
     services that run as nobody also get a read-only root filesystem."""
     yaml = pytest.importorskip("yaml")
-    deploy = pathlib.Path(__file__).resolve().parents[2] / "ccc-deploy"
+    deploy = pathlib.Path(__file__).resolve().parents[2] / "misc/ccc-deploy"
     for f in sorted(deploy.glob("docker-compose*.yml")):
         services = yaml.safe_load(f.read_text())["services"]
         for name in ("proxy", "discovery", "screen-gateway"):
@@ -640,7 +640,7 @@ def test_compose_hardens_proxy_discovery_and_gateway():
 def test_compose_runs_migrations_once_before_every_app_role():
     """ccc-deploy Step 21 (I-CCC-24): a one-shot migrate service; web, reverb, worker and scheduler wait for it."""
     yaml = pytest.importorskip("yaml")
-    deploy = pathlib.Path(__file__).resolve().parents[2] / "ccc-deploy"
+    deploy = pathlib.Path(__file__).resolve().parents[2] / "misc/ccc-deploy"
     for f in sorted(deploy.glob("docker-compose*.yml")):
         services = yaml.safe_load(f.read_text())["services"]
         migrate = services["migrate"]
@@ -656,7 +656,7 @@ def test_compose_runs_migrations_once_before_every_app_role():
 def test_compose_binds_analysis_to_loopback():
     """ccc-deploy Step 19 (I-CCC-18): analysis runs with host networking, so the bind must be loopback."""
     yaml = pytest.importorskip("yaml")
-    deploy = pathlib.Path(__file__).resolve().parents[2] / "ccc-deploy"
+    deploy = pathlib.Path(__file__).resolve().parents[2] / "misc/ccc-deploy"
     for f in sorted(deploy.glob("docker-compose*.yml")):
         assert yaml.safe_load(f.read_text())["services"]["analysis"]["environment"]["XG_ANALYSIS_BIND"] == "127.0.0.1", f.name
 

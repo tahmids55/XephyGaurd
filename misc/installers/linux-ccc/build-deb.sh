@@ -6,7 +6,7 @@ set -euo pipefail
 umask 022
 VERSION=${1:-0.1.0}
 HERE=$(cd "$(dirname "$0")" && pwd)
-REPO=$(cd "$HERE/../.." && pwd)
+REPO=$(cd "$HERE/../../.." && pwd)
 CACHE=${XG_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/xephyguard-deb}
 [[ $VERSION =~ ^[0-9][0-9A-Za-z.+~]*$ ]] || { echo "bad version: $VERSION" >&2; exit 2; }
 for t in git composer npm curl dpkg-deb sha256sum xz python3.12 go; do
@@ -24,9 +24,11 @@ mkdir -p "$P/services" "$SITE" "$P/venv/bin" "$P/mysql" "$ROOT/usr/bin" "$ROOT/D
 chmod 0755 "$ROOT"
 
 echo "== repo files (tracked only, so no .env, database or archive can slip in)"
-git -C "$REPO" ls-files -z -- server data analysis/xg_analysis proxy/xg_netpolicy proxy/addons ccc-deploy/native \
-        ccc-deploy/services/discovery.py ':!server/tests' |
+git -C "$REPO" ls-files -z -- server data analysis/xg_analysis proxy/xg_netpolicy proxy/addons misc/ccc-deploy/native \
+        misc/ccc-deploy/services/discovery.py ':!server/tests' |
     tar -C "$REPO" --null --no-recursion -T - -cf - | tar -C "$P" -xf -
+mv "$P/misc/ccc-deploy" "$P/ccc-deploy"   # the installed layout has no misc/
+rmdir "$P/misc"
 mv "$P/ccc-deploy/services/discovery.py" "$P/services/"
 rmdir "$P/ccc-deploy/services"
 # Modes from the checkout are not trusted (an NTFS drive reports 0777).
@@ -67,9 +69,9 @@ python3.12 -I -m compileall -q -s "$ROOT" -p / "$SITE" "$P/analysis" "$P/proxy" 
 
 echo "== screen gateway (Go $GO_VERSION, tracked sources only; DECISIONS #37)"
 mkdir -p "$WORK/gw" "$P/screen"
-git -C "$REPO" ls-files -z -- xephyguard-screen/gateway | tar -C "$REPO" --null --no-recursion -T - -cf - | tar -C "$WORK/gw" -xf -
+git -C "$REPO" ls-files -z -- misc/xephyguard-screen/gateway | tar -C "$REPO" --null --no-recursion -T - -cf - | tar -C "$WORK/gw" -xf -
 GOTOOLCHAIN=go$GO_VERSION GOFLAGS=-mod=readonly CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-    go -C "$WORK/gw/xephyguard-screen/gateway" build -trimpath -ldflags="-s -w" -o "$P/screen/xephyguard-screen-gateway" .
+    go -C "$WORK/gw/misc/xephyguard-screen/gateway" build -trimpath -ldflags="-s -w" -o "$P/screen/xephyguard-screen-gateway" .
 chmod 0755 "$P/screen/xephyguard-screen-gateway"
 
 echo "== package"
@@ -79,7 +81,7 @@ install -m 0755 "$HERE/debian/postinst" "$ROOT/DEBIAN/postinst"
 install -m 0755 "$HERE/debian/prerm" "$ROOT/DEBIAN/prerm"
 install -m 0755 "$HERE/debian/postrm" "$ROOT/DEBIAN/postrm"
 chmod -R go-w "$ROOT"
-mkdir -p "$REPO/dist"
-OUT=$REPO/dist/xephyguard-server_${VERSION}_amd64.deb
+mkdir -p "$REPO/misc/dist"
+OUT=$REPO/misc/dist/xephyguard-server_${VERSION}_amd64.deb
 dpkg-deb --root-owner-group --build "$ROOT" "$OUT"
 sha256sum "$OUT"

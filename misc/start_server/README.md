@@ -48,7 +48,7 @@ chmod +x scripts/server/*.sh
 ### Mode Auto-Detection Order (Linux)
 When `--mode auto` (the default) is used:
 1. Active running containers (`xephyguard-local-*` -> `docker`; `ccc-deploy-*` / `xephyguard-web` -> `prod`), or running native PIDs.
-2. Configured environment files (`ccc-deploy/.env.local` -> `docker`; `/opt/xephyguard/ccc-deploy/.env` or `ccc-deploy/.env` -> `prod`; `server/.env` -> `native`).
+2. Configured environment files (`misc/ccc-deploy/.env.local` -> `docker`; `/opt/xephyguard/misc/ccc-deploy/.env` or `misc/ccc-deploy/.env` -> `prod`; `server/.env` -> `native`).
 
 You can always pass `--mode docker`, `--mode prod`, or `--mode native` explicitly.
 
@@ -88,7 +88,7 @@ You can always pass `--mode docker`, `--mode prod`, or `--mode native` explicitl
 
 - **Ports already in use:** Run `status-server.sh` / `status-server.ps1` first; pass `-Restart` (Windows) or `--restart` (Linux) to recycle processes cleanly.
 - **Screen viewer relay fails (`screen-gateway` down):**
-  - On **Windows**, install Go or keep `xephyguard-screen\gateway\gateway.exe` built (`start-server.ps1` auto-rebuilds when `go` is installed and `.go` sources change).
+  - On **Windows**, install Go or keep `misc\xephyguard-screen\gateway\gateway.exe` built (`start-server.ps1` auto-rebuilds when `go` is installed and `.go` sources change).
   - On **Linux native**, ensure `server/storage/app/bin/xephyguard-screen-gateway` was built during `setup-server-native.sh` (or use Docker mode where `screen-gateway` runs in its own container).
 - **IP changed after moving PCs or DHCP lease renewal:**
   - Re-run `scripts/server/setup-server-docker.sh` or `misc/new_setup_scripts/windows/setup-server.ps1` to regenerate certificates/config for the new LAN IP without wiping your database.

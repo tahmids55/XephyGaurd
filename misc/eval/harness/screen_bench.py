@@ -24,7 +24,7 @@ import time
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
-SCREEN = ROOT / "xephyguard-screen"
+SCREEN = ROOT / "misc" / "xephyguard-screen"
 WORKLOADS = ["idle", "static", "typing", "scrolling", "drag", "video"]
 
 

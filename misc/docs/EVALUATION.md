@@ -16,7 +16,7 @@ All tools live in `misc/eval/` and write into `misc/eval/results/<run>/` (git-ig
 On the CCC, with a **Test** session active and SSH access to a prepared target PC (standard student
 account, agent installed):
 ```bash
-export XG_INTERNAL_TOKEN=$(grep XG_INTERNAL_TOKEN /opt/xephyguard/ccc-deploy/.env | cut -d= -f2)
+export XG_INTERNAL_TOKEN=$(grep XG_INTERNAL_TOKEN /opt/xephyguard/misc/ccc-deploy/.env | cut -d= -f2)
 python3 misc/eval/harness/redteam.py run --target student@192.168.10.21 --scenarios misc/eval/scenarios/linux.yaml --out misc/eval/results/run1
 python3 misc/eval/harness/redteam.py record --out misc/eval/results/run1 behavior.phone_hotspot detected   # manual scenarios
 python3 misc/eval/harness/redteam.py table --out misc/eval/results/run1

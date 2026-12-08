@@ -146,18 +146,18 @@ Pick **one** of 2-L or 2-W.
 sudo apt update && sudo apt install -y git
 sudo git clone https://github.com/tahmids55/XephyGaurd.git /opt/xephyguard
 cd /opt/xephyguard
-sudo ./ccc-deploy/install.sh
+sudo ./misc/ccc-deploy/install.sh
 ```
 The installer asks for the lab network card, the CCC IP, the subnet and the lab name. You can also
 pass everything at once:
 ```bash
-sudo ./ccc-deploy/install.sh --lan-if enp2s0 --ccc-ip 192.168.10.2 \
+sudo ./misc/ccc-deploy/install.sh --lan-if enp2s0 --ccc-ip 192.168.10.2 \
      --subnet 192.168.10.0/24 --lab-name "Lab 3" --yes
 ```
 What it does:
 * installs Docker, nftables and chrony;
 * frees port 53 (it does not turn on IP forwarding);
-* writes the secrets to `ccc-deploy/.env` (mode 0600);
+* writes the secrets to `misc/ccc-deploy/.env` (mode 0600);
 * creates the lab certificate authority (CA);
 * loads the input filter (proxy and DNS answer only the lab subnet) and starts all containers;
 * on a CCC installed earlier in gateway mode, removes the old gateway rules.
@@ -222,7 +222,7 @@ touch database/database.sqlite
 php artisan migrate
 php artisan xephyguard:ca:init --server-ip=192.168.10.2 --server-dns=localhost
 php artisan xephyguard:bootstrap
-# nginx front: ccc-deploy/nginx/dev-native.conf.example → /etc/nginx/conf.d/xephyguard.conf
+# nginx front: misc/ccc-deploy/nginx/dev-native.conf.example → /etc/nginx/conf.d/xephyguard.conf
 # then run: php artisan serve / reverb:start / queue:work / schedule:work, and the analysis service
 ```
 
@@ -287,7 +287,7 @@ kernel). There are two options:
    sudo git clone https://github.com/tahmids55/XephyGaurd.git /opt/xephyguard   # inside Linux, not /mnt/c
    cd /opt/xephyguard
    ip -br addr                     # mirrored mode shows the Windows adapters, e.g. eth0
-   sudo ./ccc-deploy/install.sh --lan-if eth0 \
+   sudo ./misc/ccc-deploy/install.sh --lan-if eth0 \
         --ccc-ip 192.168.10.2 --subnet 192.168.10.0/24 --lab-name "Lab 3"
    sudo xephyguard-ccc doctor
    ```
@@ -433,7 +433,7 @@ sudo scripts/release.sh 0.1.0 --publish-to /var/lib/xephyguard/storage/public/do
 ```
 This builds `xephyguard-agent_0.1.0_amd64.deb` plus the alias `xephyguard-agent_latest_amd64.deb`,
 which the one-line installer downloads, and copies them to the downloads folder. Everything is also
-kept in `dist/0.1.0/`.
+kept in `misc/dist/0.1.0/`.
 
 Build it on the oldest Ubuntu/Debian release used in the lab, so the package's library
 requirements are satisfied everywhere.
@@ -481,8 +481,8 @@ Windows 10/11 machine, not a lab PC.
      `XephyGuard-Setup-latest.exe` and publishes them.
    * **On Windows:** install NSIS, then run:
      ```powershell
-     python scripts\compile_signatures.py --out installers\windows\signatures.json
-     cd installers\windows
+     python scripts\compile_signatures.py --out misc\installers\windows\signatures.json
+     cd misc\installers\windows
      & "C:\Program Files (x86)\NSIS\makensis.exe" -DVERSION=0.1.0 -DBUILD_DIR=..\..\agent\build-windows\Release xephyguard.nsi
      ```
      Copy `XephyGuard-Setup-0.1.0.exe` into the CCC's downloads folder.
@@ -532,8 +532,8 @@ sudo xephyguard-agent enroll --key XG-... --ccc 192.168.10.2 --ca-fingerprint <s
 #### 5-L.3 Many PCs (Ansible)
 On an admin machine with Ansible:
 ```bash
-cp installers/ansible/inventory.example.ini inventory.ini     # list your lab PCs
-ansible-playbook -i inventory.ini installers/ansible/site.yml \
+cp misc/installers/ansible/inventory.example.ini inventory.ini     # list your lab PCs
+ansible-playbook -i inventory.ini misc/installers/ansible/site.yml \
   -e xephyguard_enroll_key=XG-... -e xephyguard_ca_fingerprint=<sha256>
 ```
 The role installs the agent, enrolls it and switches the login screen to X11 (`WaylandEnable=false`).
@@ -600,7 +600,7 @@ Supported: Windows 10 and 11, x64. **Run `docs/WINDOWS_TEST_CHECKLIST.md` on one
 * Administrative Templates → Windows Components → **Windows Copilot** → *Turn off*. The installer
   sets it too.
 * Import the Edge and Chrome ADMX templates and apply the AI and DNS-over-HTTPS policies from
-  `installers/browser-policies/README.md`. The installer also writes them to the registry.
+  `misc/installers/browser-policies/README.md`. The installer also writes them to the registry.
 * Disable the *Windows Subsystem for Linux* and *Virtual Machine Platform* features, or leave them and
   rely on the `vm.*` alerts.
 * Removable storage: according to lab policy (for exams: *All Removable Storage classes: Deny all access*).
@@ -649,7 +649,7 @@ Do this with at least one Linux and one Windows PC (if you have both), logged in
 
 For research-grade numbers, run the red-team harness from the CCC (`docs/EVALUATION.md`):
 ```bash
-export XG_INTERNAL_TOKEN=$(grep XG_INTERNAL_TOKEN /opt/xephyguard/ccc-deploy/.env | cut -d= -f2)
+export XG_INTERNAL_TOKEN=$(grep XG_INTERNAL_TOKEN /opt/xephyguard/misc/ccc-deploy/.env | cut -d= -f2)
 python3 eval/harness/redteam.py run --target student@192.168.10.21 \
         --scenarios eval/scenarios/linux.yaml --out eval/results/acceptance
 python3 eval/harness/redteam.py table --out eval/results/acceptance
@@ -685,14 +685,14 @@ short:
 | Update the server | `cd /opt/xephyguard && sudo git pull && sudo xephyguard-ccc update` | `git pull`, `composer install`, `npm ci && npm run build`, `php artisan migrate` |
 | Update agents | build a new release (Part 4) and publish it, then re-run the installer on the PCs (GPO/Ansible do this) | same |
 | New enrollment key (e.g. after it leaked) | `sudo xephyguard-ccc enroll-key --rotate` | `php artisan xephyguard:enroll-key --rotate` |
-| Large labs: partition the events table | `ccc-deploy/mysql/partition-events.sql` | – |
+| Large labs: partition the events table | `misc/ccc-deploy/mysql/partition-events.sql` | – |
 
 **Keep the CA safe.** `ca.key` signs every agent certificate and the detection bundles. It is
 included in the backup, so store backups encrypted and offline.
 
 **Every semester:**
 - [ ] Check the browser AI policy names against the vendors' current docs
-      (`installers/browser-policies/README.md`) and update them.
+      (`misc/installers/browser-policies/README.md`) and update them.
 - [ ] Update the AI site blocklists and signatures (**Blocklists & signatures** → **Publish**).
 - [ ] Run the acceptance test (Part 6) again.
 - [ ] Check retention settings and delete data that is no longer needed.
@@ -708,7 +708,7 @@ included in the backup, so store backups encrypted and offline.
 | Browser certificate warning | install the lab CA on the admin machine (Part 3, step 1) |
 | Dashboard does not update live | `xephyguard-ccc logs reverb`; reload the page. Native: is `reverb:start` running on 8081? |
 | `doctor`: port 53 in use | `install.sh` disables the systemd-resolved stub; check for another DNS server (`sudo ss -lunp 'sport = :53'`) |
-| `doctor`: gateway nftables rules from a removed mode | re-run `sudo ./ccc-deploy/install.sh` (switches to proxy-only), or stay on branch `with-gateway` |
+| `doctor`: gateway nftables rules from a removed mode | re-run `sudo ./misc/ccc-deploy/install.sh` (switches to proxy-only), or stay on branch `with-gateway` |
 | Report has no score / "scoring failed" | `xephyguard-ccc logs analysis`; then click **Re-score** on the report |
 | WSL2: lab PCs cannot connect | mirrored mode not active (`wsl --shutdown` after editing `.wslconfig`), Hyper-V firewall rule missing, or the Windows IP changed |
 | Native Windows: `could not find driver` | enable `pdo_sqlite` / `pdo_mysql` in `php.ini` |
@@ -758,7 +758,7 @@ Internal only (127.0.0.1): 3306 MySQL, 8000 internal API, 8081 Reverb, 8090 anal
 ### Important files on a Linux CCC
 | Path | What |
 |---|---|
-| `/opt/xephyguard/ccc-deploy/.env` | secrets and settings (0600) |
+| `/opt/xephyguard/misc/ccc-deploy/.env` | secrets and settings (0600) |
 | `/var/lib/xephyguard/ca/` | lab CA (`ca.key` is the most sensitive file in the system) |
 | `/var/lib/xephyguard/mysql/` | database |
 | `/var/lib/xephyguard/storage/public/downloads/` | agent installers served to PCs |

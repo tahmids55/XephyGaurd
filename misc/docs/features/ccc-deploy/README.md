@@ -1,6 +1,6 @@
 # Features: ccc-deploy
 
-ccc-deploy/ — Docker Compose stack, install.sh, xephyguard-ccc CLI, discovery
+misc/ccc-deploy/ — Docker Compose stack, install.sh, xephyguard-ccc CLI, discovery
 
 | ID | Feature | Area | Status |
 |---|---|---|---|

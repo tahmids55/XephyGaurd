@@ -8,7 +8,7 @@ name: xephyguard
 
 x-app: &app
   image: xephyguard/ccc-app:${XG_VERSION:-latest}
-  build: { context: .., dockerfile: ccc-deploy/docker/app.Dockerfile }
+  build: { context: ../.., dockerfile: misc/ccc-deploy/docker/app.Dockerfile }
   network_mode: host
   env_file: .env
   environment:
@@ -73,7 +73,7 @@ services:
 
   netpolicy:  # Unbound (DNS sinkhole with per-PC views), kept in step with state.json
     image: xephyguard/ccc-netpolicy:${XG_VERSION:-latest}
-    build: { context: .., dockerfile: ccc-deploy/docker/netpolicy.Dockerfile }
+    build: { context: ../.., dockerfile: misc/ccc-deploy/docker/netpolicy.Dockerfile }
     network_mode: host
     restart: unless-stopped
     environment:
@@ -82,7 +82,7 @@ services:
 
   proxy:      # mitmproxy with the XephyGuard addon (SNI filter + selective inspection; regular :8080, transparent :8085)
     image: xephyguard/ccc-proxy:${XG_VERSION:-latest}
-    build: { context: .., dockerfile: ccc-deploy/docker/proxy.Dockerfile }
+    build: { context: ../.., dockerfile: misc/ccc-deploy/docker/proxy.Dockerfile }
     network_mode: host
     # The entrypoints run as root only to chown, read the 0640 state.json and gosu to uid 1500: just those
     # capabilities (I-CCC-30). No read_only: the mitmproxy image's own entrypoint runs usermod on /etc/passwd.
@@ -104,7 +104,7 @@ services:
 
   analysis:   # behavioral scoring service, 127.0.0.1:8090 only (XG_ANALYSIS_BIND; host networking, I-CCC-18)
     image: xephyguard/ccc-analysis:${XG_VERSION:-latest}
-    build: { context: .., dockerfile: ccc-deploy/docker/analysis.Dockerfile }
+    build: { context: ../.., dockerfile: misc/ccc-deploy/docker/analysis.Dockerfile }
     network_mode: host
     restart: unless-stopped
     environment:
@@ -140,7 +140,7 @@ services:
 
   discovery:  # answers agent auto-discovery broadcasts (UDP 47474)
     image: xephyguard/ccc-discovery:${XG_VERSION:-latest}
-    build: { context: .., dockerfile: ccc-deploy/docker/discovery.Dockerfile }
+    build: { context: ../.., dockerfile: misc/ccc-deploy/docker/discovery.Dockerfile }
     network_mode: host
     # Runs as nobody and writes no files: no capabilities, no privilege gain, read-only root (I-CCC-30).
     cap_drop: [ALL]
@@ -157,7 +157,7 @@ services:
 
   screen-gateway:  # screen WebSocket relay (127.0.0.1:8082 only; LAN reaches it through nginx /screen-gw/)
     image: xephyguard/ccc-screen-gateway:${XG_VERSION:-latest}
-    build: { context: .., dockerfile: ccc-deploy/docker/screen-gateway.Dockerfile }
+    build: { context: ../.., dockerfile: misc/ccc-deploy/docker/screen-gateway.Dockerfile }
     network_mode: host
     # Runs as nobody and writes no files: no capabilities, no privilege gain, read-only root (I-CCC-30).
     cap_drop: [ALL]

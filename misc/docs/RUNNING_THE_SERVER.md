@@ -45,7 +45,7 @@ lab LAN. `proxy_only` is the only network mode (gateway mode was removed, DECISI
 ```bash
 sudo git clone <repo-url> /opt/xephyguard
 cd /opt/xephyguard
-sudo ./ccc-deploy/install.sh
+sudo ./misc/ccc-deploy/install.sh
 ```
 
 The installer asks for the lab network card, the CCC IP, the lab subnet and the lab name. It then
@@ -216,7 +216,7 @@ distro. `install.sh` installs Docker inside Ubuntu.
 sudo git clone <repo-url> /opt/xephyguard      # keep it inside Linux, not under /mnt/c (much faster)
 cd /opt/xephyguard
 ip -br addr                                    # mirrored mode shows the Windows adapters, e.g. eth0
-sudo ./ccc-deploy/install.sh --lan-if eth0 \
+sudo ./misc/ccc-deploy/install.sh --lan-if eth0 \
      --ccc-ip <Windows-PC-IP> --subnet 192.168.10.0/24 --lab-name "Lab 1"
 ```
 Open `https://<Windows-PC-IP>/` from another PC and finish the wizard. `sudo xephyguard-ccc doctor`
@@ -344,8 +344,8 @@ demo, prefer setup A or C.
 
 One self-contained package installs the CCC with bundled MySQL 8.4, Python environment, nginx config,
 mitmproxy web filter (`:8080`), screen gateway (`:8082`) and systemd / Windows services, in `proxy_only`
-mode (no lab DNS resolver). Build scripts live in `installers/linux-ccc/build-deb.sh` and
-`installers/windows-ccc/build-exe.sh`.
+mode (no lab DNS resolver). Build scripts live in `misc/installers/linux-ccc/build-deb.sh` and
+`misc/installers/windows-ccc/build-exe.sh`.
 
 ### Option E1: Ubuntu 24.04 `.deb` (tested in a clean VM)
 

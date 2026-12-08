@@ -150,7 +150,7 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 ### F8. Discovery service (UDP)
 - **What:** lets agents find the CCC on the LAN without a configured host.
 - **Trigger:** UDP broadcast to port `XG_DISCOVERY_PORT` (47474); Docker service `discovery`.
-- **Code:** `ccc-deploy/services/discovery.py`; agent side `A/core/src/discovery*` (reply parsing).
+- **Code:** `misc/ccc-deploy/services/discovery.py`; agent side `A/core/src/discovery*` (reply parsing).
 - **In/out/side effects:** replies with CCC address and CA fingerprint; no writes. `ca.crt` is read in a `with`
   block (no file handle left open per reply); ruff clean, CI rules and ruff's defaults (ccc-deploy Step 9).
   Only a JSON object with `"probe":"XEPHYGUARD_DISCOVER"` gets a reply (`reply_for`); `[]`, numbers, strings,
@@ -162,7 +162,7 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
   (token bucket, at most 4096 sources remembered). The reply (~200 bytes) is still larger than the probe
   (37 bytes): that amplification is accepted, limited to the lab subnet and the rate (ccc-deploy Step 23, I-CCC-19).
 - **Status:** partly working (agent reply parsing tested; the service's reply, fingerprint and loop are unit-tested in `proxy/tests/test_ccc_deploy_scripts.py`, never run on a lab LAN).
-- **Test:** 1. Start `python3 ccc-deploy/services/discovery.py`. 2. From a lab PC, run the agent
+- **Test:** 1. Start `python3 misc/ccc-deploy/services/discovery.py`. 2. From a lab PC, run the agent
   enroll without `--ccc` and check it finds the server.
 
 ### F9. Analysis scoring service (HTTP)
@@ -286,7 +286,7 @@ Paths are relative to the repo root. `S/` = `server/app/`, `A/` = `agent/`.
 - **What:** every agent API call must carry a valid client cert (checked by nginx, passed as
   headers) and the agent's bearer token.
 - **Trigger:** middleware `agent` on `/api/agent/v1/policy|events|broadcasting/auth`.
-- **Code:** `S/Http/Middleware/AuthenticateAgent.php`; nginx `ccc-deploy/nginx/xephyguard.conf` (:8443).
+- **Code:** `S/Http/Middleware/AuthenticateAgent.php`; nginx `misc/ccc-deploy/nginx/xephyguard.conf` (:8443).
 - **Status:** working (`mtls_and_token_are_both_required`). Always enforced; `XG_REQUIRE_MTLS` was removed (S-10).
 - **Test:** 1. `curl -k https://<ccc>:8443/api/agent/v1/policy` without a cert: expect 4xx.
 
@@ -549,8 +549,8 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 - **Trigger:** dashboard → `POST /api/screen/pc/{pc}/token` or `POST /api/screen/{student}/token`
   → browser opens `ws(s)://<ccc>:8082/view` (or `/screen-gw/view` via nginx) and sends the token as its first message.
 - **Code:** server `S/Http/Controllers/Api/ViewTokenController.php`; gateway
-  `xephyguard-screen/gateway/viewer_handler.go`, `auth.go`; viewer `xephyguard-screen/viewer/`;
-  agent side `A/apps/screen_streamer.cpp` (inside the helper), `xephyguard-screen/capture/`.
+  `misc/xephyguard-screen/gateway/viewer_handler.go`, `auth.go`; viewer `misc/xephyguard-screen/viewer/`;
+  agent side `A/apps/screen_streamer.cpp` (inside the helper), `misc/xephyguard-screen/capture/`.
 - **In/out/side effects:** writes `screen_view_audits`; 30 s JWT leases; gateway keeps the last
   keyframe in RAM.
 - **Status:** partly working (`owning_instructor_gets_valid_jwt_and_audit`, `lease_renewal_and_stream_stop`,
@@ -566,14 +566,14 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 
 ### F45. Screen gateway (relay)
 - **What:** Go WebSocket relay between agent streams and browser viewers.
-- **Trigger:** `xephyguard-screen/gateway` binary (`-addr`, `-secret`, `-issuer`, `-audience`,
+- **Trigger:** `misc/xephyguard-screen/gateway` binary (`-addr`, `-secret`, `-issuer`, `-audience`,
   `-trusted-proxy`, `-server-url`, `-allowed-origins`, `-dev-insecure`; env `SCREEN_GATEWAY_INTERNAL_TOKEN` required outside
   dev); endpoints `/agent`, `/view`, `/health` (also under `/screen-gw/`), loopback `POST /internal/revoke`.
-- **Code:** `xephyguard-screen/gateway/main.go`, `stream.go`, `agent_handler.go`, `viewer_handler.go`, `auth.go`.
+- **Code:** `misc/xephyguard-screen/gateway/main.go`, `stream.go`, `agent_handler.go`, `viewer_handler.go`, `auth.go`.
 - **Status:** partly working (Go vet and `go test -race` pass locally, not in CI yet; no binary in git,
   build it from source). Browser Origin checked (request host or `-allowed-origins`); agents authenticate only by the nginx-verified mTLS cert
   and stream only as the PC that cert belongs to (looked up on the server).
-- **Test:** 1. `cd xephyguard-screen/gateway && SCREEN_GATEWAY_INTERNAL_TOKEN=x go run . -secret x`. 2. `curl localhost:8082/health`.
+- **Test:** 1. `cd misc/xephyguard-screen/gateway && SCREEN_GATEWAY_INTERNAL_TOKEN=x go run . -secret x`. 2. `curl localhost:8082/health`.
 
 ### F46. Screenshot evidence ⚠PRIV
 - **What:** staff save a still image of a PC's screen as evidence with a note.
@@ -592,7 +592,7 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
 
 ### F47. Standalone screen agent (xgagent)
 - **What:** retired (DECISIONS #25). It was a separate screen-only agent from the WP0–WP6 work.
-- **Code:** program and CMake target removed (docs/plan/screen.md Step 43). `xephyguard-screen/capture/`
+- **Code:** program and CMake target removed (docs/plan/screen.md Step 43). `misc/xephyguard-screen/capture/`
   and `core/` stay as the shared capture/encode library used by the helper-embedded streamer (F95, F43)
   and `xgbench`.
 - **Status:** retired. Screen streaming is only through the helper-embedded streamer (F43).
@@ -830,7 +830,7 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
   `resources/views/profiles/index.blade.php`. State document: `NetworkPolicyWriter::allowlists()`. Proxy:
   `proxy/xg_netpolicy/state.py` (`allowlist_for`, `_allowlist_*`), `generate.py` (`allowlist_views`,
   `has_allowlist_set`, `restricted_groups`), `proxy/nftables/xephyguard.nft` (`allowlist_clients`),
-  `ccc-deploy/bin/xephyguard-ccc` (`nft_update`), `Profile::picksAllowlist`, `PolicyService::resolve`
+  `misc/ccc-deploy/bin/xephyguard-ccc` (`nft_update`), `Profile::picksAllowlist`, `PolicyService::resolve`
   (`network_lock`), `PublicController::proxyPac`,
   `proxy_logic.py` (`RESTRICTED`, `allowlist_refusal`, `decide_connect`, `allowlist_upstream`), addon hooks
   `http_connect` / `request` (`hooks_http.py`) and `server_connect` (`hooks_tls.py`). Step 9:
@@ -884,7 +884,7 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
   xg_netpolicy ignores `network_mode`, `lan_if`, `wan_if`, `doh_ips` and `vpn_ports` from an older server
   (`gateway_fields_from_an_older_server_are_ignored`).
 - **Trigger:** always on.
-- **Code:** `NetworkPolicyWriter`, `PolicyService`, `proxy/xg_netpolicy/generate.py`, `ccc-deploy/docker/proxy-entrypoint.sh`.
+- **Code:** `NetworkPolicyWriter`, `PolicyService`, `proxy/xg_netpolicy/generate.py`, `misc/ccc-deploy/docker/proxy-entrypoint.sh`.
 - **Status:** partly working (tests pass; proxy_only run on the VM and the Windows 11 trials (DECISIONS #42), not yet in a real lab).
 - **Test:** 1. `curl --cacert ca.crt https://<ccc>/proxy.pac` returns a PAC pointing at the CCC.
 
@@ -895,7 +895,7 @@ on `private-pc.<id>` (`S/Events/AgentCommand.php`) and acknowledged in the next 
   are NXDOMAIN.
 - **Trigger:** Docker service `netpolicy`; reads net state.
 - **Code:** `proxy/xg_netpolicy/` (`generate.py`, `domains.py`, `state.py`), `proxy/dns/unbound.conf`,
-  `ccc-deploy/docker/netpolicy-run.sh`.
+  `misc/ccc-deploy/docker/netpolicy-run.sh`.
 - **Status:** working (`generate_outputs`, `state_groups`, `domain_suffix_matching`). Allowlist views
   (`allowlist_views`): tested with generated files and a real Unbound 1.19.2 in WSL (queries from the PCs' addresses
   on loopback, `test_allowlist_unbound.py`), not yet on a lab CCC.
@@ -1122,7 +1122,7 @@ and queues events in a local SQLite queue (`A/core/src/event_queue*`), sent in b
 - **What:** writes Chromium/Edge/Firefox policies (CA trust, PAC, AI Overview suppression) and a
   systemd-resolved drop-in pointing DNS at the CCC; Windows changes HKLM browser/DNS policies.
 - **Code:** Linux helper/platform (`Linux browser policy writer…`, `Linux systemd-resolved drop-in…`),
-  `installers/linux/install-browser-ca.sh`, `installers/browser-policies/*.json`, Windows `system_win.cpp`.
+  `misc/installers/linux/install-browser-ca.sh`, `misc/installers/browser-policies/*.json`, Windows `system_win.cpp`.
 - **Status:** working on Linux (2 agent tests); Windows unclear.
 - **Test:** 1. On Linux, check `/etc/opt/chrome/policies/managed/`. 2. `resolvectl status` shows the CCC.
 
@@ -1130,7 +1130,7 @@ and queues events in a local SQLite queue (`A/core/src/event_queue*`), sent in b
 - **What:** `xephyguard-agent enroll|run [--foreground]|status|version`, `--config`; systemd unit
   (watchdog) or Windows service.
 - **Code:** `A/apps/agent_main.cpp`, `A/platform/linux/service_host.cpp`,
-  `installers/linux/xephyguard-agent.service`.
+  `misc/installers/linux/xephyguard-agent.service`.
 - **Status:** working on Linux (built and tests passed today); Windows service unclear.
 - **Test:** 1. `xephyguard-agent version`. 2. `systemctl status xephyguard-agent`.
 
@@ -1160,7 +1160,7 @@ left by an earlier login`; the restart itself seen once by hand, the auto-exit n
 
 ### F95. Embedded screen streamer ⚠PRIV
 - **What:** captures the desktop and streams to the gateway when a viewer asks.
-- **Code:** `A/apps/screen_streamer.cpp`, `xephyguard-screen/capture/x11_capture.cpp`; config
+- **Code:** `A/apps/screen_streamer.cpp`, `misc/xephyguard-screen/capture/x11_capture.cpp`; config
   `[screen]` / `XG_SCREEN_*`.
 - **Status:** partly working (see F43). ⚠SEC X11 shared-memory buffer mode `0777`.
 - **Test:** see F43.
@@ -1357,7 +1357,7 @@ Defined in `server/routes/console.php`.
   mysql container's shell with `MYSQL_PWD` from its own `MYSQL_ROOT_PASSWORD`/`MYSQL_PASSWORD` (ccc-deploy Step 12, I-CCC-20).
   install.sh refuses an answer that is not a plain value (IPv4 address, IPv4/prefix subnet, interface name,
   a lab name without quotes, `$`, backticks, backslashes or control characters; non-ASCII is
-  fine), writes the lab name single-quoted, and reads `.env` with `xg_env_load` (`ccc-deploy/bin/xg-env.sh`), which
+  fine), writes the lab name single-quoted, and reads `.env` with `xg_env_load` (`misc/ccc-deploy/bin/xg-env.sh`), which
   parses KEY=VALUE instead of running the file as shell (ccc-deploy Step 13, I-CCC-21).
   The proxy always runs regular :8080 plus transparent :8085; `--mode` accepts only `proxy_only` and `--wan-if` is
   gone (DECISIONS #42). install.sh removes `/etc/sysctl.d/60-xephyguard.conf` left by a gateway install and leaves
@@ -1365,7 +1365,7 @@ Defined in `server/routes/console.php`.
   ruleset (`/etc/nftables.d/xephyguard.nft`, table `inet xephyguard`).
   The proxy resolves through Unbound (127.0.0.1) only; a fallback resolver is used only if `XG_DNS_FALLBACK` is
   set in `.env` (ccc-deploy Step 16, I-CCC-28).
-  `/etc/docker/daemon.json` is merged by `ccc-deploy/bin/xg-docker-daemon.py`: `iptables`/`ip6tables` false, log
+  `/etc/docker/daemon.json` is merged by `misc/ccc-deploy/bin/xg-docker-daemon.py`: `iptables`/`ip6tables` false, log
   rotation only if no `log-driver` is set, every other key kept; a backup `daemon.json.xephyguard-<time>.bak` first,
   Docker restarted only if the file changed, invalid JSON stops the install untouched (ccc-deploy Step 17, I-CCC-17).
   `discovery` and `screen-gateway` (both `nobody`) run with `cap_drop: [ALL]`, `no-new-privileges`, a read-only root
@@ -1390,10 +1390,10 @@ Defined in `server/routes/console.php`.
   `/var/lib/xephyguard/ca/interception-ca.crt` for the server to publish; it keeps a valid one and replaces a
   lab-root bundle from an older install, a non-CA, one near expiry or one with other excluded names
   (ccc-deploy Step 7, I-CCC-3, DECISIONS #33).
-- **Trigger:** `sudo ccc-deploy/install.sh`; `docker compose -f ccc-deploy/docker-compose.yml up -d`.
-- **Code:** `ccc-deploy/install.sh`, `docker-compose.yml`, `docker/*.Dockerfile`, `nginx/xephyguard.conf`.
+- **Trigger:** `sudo misc/ccc-deploy/install.sh`; `docker compose -f misc/ccc-deploy/docker-compose.yml up -d`.
+- **Code:** `misc/ccc-deploy/install.sh`, `docker-compose.yml`, `docker/*.Dockerfile`, `nginx/xephyguard.conf`.
 - **Status:** partly working (compose config valid; `install.sh` never run on a real lab host).
-- **Test:** 1. `docker compose -f ccc-deploy/docker-compose.yml config -q`. 2. On a spare VM, run `install.sh`.
+- **Test:** 1. `docker compose -f misc/ccc-deploy/docker-compose.yml config -q`. 2. On a spare VM, run `install.sh`.
 
 ### F113. `xephyguard-ccc` admin CLI
 - **What:** `doctor`, `status`, `logs [svc]`, `enroll-key`, `backup DIR` (DB dump + CA + storage + interception CA + settings),
@@ -1426,7 +1426,7 @@ Defined in `server/routes/console.php`.
   if it fails (ccc-deploy Step 29, I-CCC-25).
   `backup` also archives `/var/lib/xephyguard/storage` (evidence, downloads) and `/var/lib/xephyguard/mitmproxy`
   (interception CA bundle); the restore steps are in docs/SETUP_CCC.md, "Restore" (ccc-deploy Step 30, I-CCC-26).
-- **Code:** `ccc-deploy/bin/xephyguard-ccc`.
+- **Code:** `misc/ccc-deploy/bin/xephyguard-ccc`.
 - **Status:** unclear (only syntax-checked).
 - **Test:** 1. `xephyguard-ccc status`. 2. `xephyguard-ccc backup /tmp/xg-backup` and check the files.
 
@@ -1458,15 +1458,15 @@ Defined in `server/routes/console.php`.
   `ca.key` (ccc-deploy Step 7, I-CCC-15). `setup-server-docker.sh` still builds its own bundle (follow-up).
 - **Code:** `run-server.sh` (root entry point), `scripts/server/` (Linux `setup-server-docker.sh`,
   `setup-server-native.sh`, `start-server`, `stop-server`, `status-server`), `misc/new_setup_scripts/`
-  (`install-agent.sh`, `setup-server.ps1/.bat`, `deploy-agents.ps1`), `misc/start_server/windows/`, `ccc-deploy/bootstrap-local.sh`,
-  `ccc-deploy/docker-compose.local.yml`, `ccc-deploy/import-sqlite-to-local.php`.
+  (`install-agent.sh`, `setup-server.ps1/.bat`, `deploy-agents.ps1`), `misc/start_server/windows/`, `misc/ccc-deploy/bootstrap-local.sh`,
+  `misc/ccc-deploy/docker-compose.local.yml`, `misc/ccc-deploy/import-sqlite-to-local.php`.
 - **Status:** unclear (no tests; syntax-checked only for the `.sh` files).
 - **Test:** 1. `scripts/server/status-server.sh`. 2. It reports which services run.
 
 ### F115. Linux agent package (.deb)
 - **What:** CPack `.deb` with the agent, helper, systemd units, default config, postinst/prerm/postrm.
 - **Trigger:** `cmake -S agent -B agent/build-rel -DCMAKE_BUILD_TYPE=Release -DXG_BUILD_TESTS=OFF && cmake --build agent/build-rel -j2 && (cd agent/build-rel && cpack)`.
-- **Code:** `agent/CMakeLists.txt`, `agent/packaging/`, `installers/linux/*`.
+- **Code:** `agent/CMakeLists.txt`, `agent/packaging/`, `misc/installers/linux/*`.
   Uninstall also drops the proxy's interception CA the agent installed (agent Step 41): `prerm` removes the
   "XephyGuard Interception CA" nickname from the NSS databases (`install-browser-ca.sh --remove`, which now also
   takes `CERT NICKNAME`), `postrm` deletes the system copy and runs `update-ca-certificates --fresh`; the Firefox
@@ -1477,7 +1477,7 @@ Defined in `server/routes/console.php`.
 ### F116. Windows installer (NSIS)
 - **What:** `XephyGuard-Setup-<ver>.exe`: installs agent + helper, service, CA and code-signing cert
   into Root, ACLs, tamper manifest; `/S /KEY=` silent install.
-- **Code:** `installers/windows/xephyguard.nsi`, CI job `agent-windows-msvc`, `scripts/sign_binaries.ps1`.
+- **Code:** `misc/installers/windows/xephyguard.nsi`, CI job `agent-windows-msvc`, `scripts/sign_binaries.ps1`.
   The uninstaller removes the proxy's interception CA from Root by the thumbprint of the copy the agent kept
   (`%ProgramData%\XephyGuard\interception-ca.crt`), then the copy (agent Step 42).
 - **Status:** unclear (never run on real Windows). ⚠SEC gives Users read access to the agent key;
@@ -1485,14 +1485,14 @@ Defined in `server/routes/console.php`.
 - **Test:** only on a Windows VM.
 
 ### F117. Fleet deployment (Ansible, GPO)
-- **Code:** `installers/ansible/site.yml` + roles, `installers/gpo/README.md`, `misc/new_setup_scripts/windows/deploy-agents.ps1`.
+- **Code:** `misc/installers/ansible/site.yml` + roles, `misc/installers/gpo/README.md`, `misc/new_setup_scripts/windows/deploy-agents.ps1`.
   `deploy-agents.ps1` reads the page and fetches the installer from `https://<ccc>[:-HttpsPort]/downloads`; the
   teacher PC and every student PC accept the CCC certificate only if it chains to the lab CA in
   `server/storage/app/private/ca/ca.crt` and its IP SAN matches (`Enable-XephyLabCaTls` in
   `misc/start_server/windows/_common.ps1`, compiled on the remote PC from the same source); a `-SetupUrl` that is not
   HTTPS gets a warning (server S-74 follow-up).
 - **Status:** unclear.
-- **Test:** 1. `ansible-playbook -i inventory.ini installers/ansible/site.yml --check`.
+- **Test:** 1. `ansible-playbook -i inventory.ini misc/installers/ansible/site.yml --check`.
 
 ### F118. Release script
 - **Code:** `scripts/release.sh`, `scripts/gen_analysis_schema.sh` (analysis test schema from migrations).
@@ -1505,21 +1505,21 @@ Defined in `server/routes/console.php`.
   User CLI `xephyguard-server setup|doctor|backup|restore`. Gateway mode is not offered (DECISIONS #34).
 - **Code:** `server/app/Console/Commands/PreflightCommand.php`, `server/app/Services/Setup/` (Preflight, Linux/Windows
   HostProbe, EnvWriter, InstallState, InstallLog, InstallFix, MysqlProvisioner), `server/app/Console/Commands/InstallCommand.php`,
-  `server/resources/setup/native.env`. `xephyguard:doctor` checks (F4). `ccc-deploy/native/`, `installers/linux-ccc/` (.deb build). `installers/windows-ccc/` (bundle + NSIS).
-- **Status:** in progress (docs/plan/ccc-installer.md). `installers/linux-ccc/build-deb.sh` builds
+  `server/resources/setup/native.env`. `xephyguard:doctor` checks (F4). `misc/ccc-deploy/native/`, `misc/installers/linux-ccc/` (.deb build). `misc/installers/windows-ccc/` (bundle + NSIS).
+- **Status:** in progress (docs/plan/ccc-installer.md). `misc/installers/linux-ccc/build-deb.sh` builds
   `xephyguard-server_<ver>_amd64.deb` (pinned MySQL 8.4.13 + 53 wheels, `composer --no-dev`, built web assets, wrapper
   `sudo xephyguard-server setup|doctor`; postinst only creates the `xephyguard` user). Built and its MySQL, Python and
-  artisan run from an extracted copy; never installed. `installers/windows-ccc/build-exe.sh` (plan step 5.1) stages
-  `dist/xephyguard-server-<ver>-win64/` on Linux: pinned PHP 8.3.37 NTS (+ `php.ini`), nginx 1.30.8, MySQL 8.4.13
+  artisan run from an extracted copy; never installed. `misc/installers/windows-ccc/build-exe.sh` (plan step 5.1) stages
+  `misc/dist/xephyguard-server-<ver>-win64/` on Linux: pinned PHP 8.3.37 NTS (+ `php.ini`), nginx 1.30.8, MySQL 8.4.13
   (server + client tools, no debug files), Python 3.13.17 embeddable (`._pth` = stdlib zip, `Lib\site-packages`,
   `..\analysis`, `..\proxy`), 55 win_amd64 wheels, WinSW 2.12.0, vc_redist; staged (613 MB), never run on Windows;
-  `installers/windows-ccc/xephyguard-server.nsi` (plan step 5.2) packs it: folder page, lab page (this PC's IPv4
+  `misc/installers/windows-ccc/xephyguard-server.nsi` (plan step 5.2) packs it: folder page, lab page (this PC's IPv4
   addresses with their subnet, or typed; lab name), vc_redist, preflight (first install), then `firstrun.ps1` (5.3)
   with input only in environment variables; program dir `Program Files\XephyGuard Server`, data dir
   `ProgramData\XephyGuard Server`; uninstaller stops and deletes the 10 services, removes only staged folders, keeps
   data. Screen gateway (DECISIONS #37): 10th service `xephyguard-screen` (127.0.0.1:8082, nginx `/screen-gw/` as in
   Docker); setup re-runs services, mysql, migrate and start on every run so upgrades pick up new services and
-  migrations. Compiles with NSIS 3.09 to `dist/XephyGuard-Server-Setup-<ver>.exe` (143 MB, unsigned); never run on Windows. `installers/windows-ccc/firstrun.ps1` (5.3, staged by
+  migrations. Compiles with NSIS 3.09 to `misc/dist/XephyGuard-Server-Setup-<ver>.exe` (143 MB, unsigned); never run on Windows. `misc/installers/windows-ccc/firstrun.ps1` (5.3, staged by
   build-exe.sh): absolute `extension_dir`, data folder created with only SYSTEM + Administrators (an empty folder
   someone else made is replaced, a full one refused, links refused), `xephyguard:install`, firewall rules for
   80/443/8443/8080 + UDP 47474 from the lab subnet only (warns if the firewall is off), lab CA trusted in this PC's
@@ -1542,16 +1542,16 @@ Defined in `server/routes/console.php`.
   plus that generator in one process (`proxy.json` 0600); exits 1 unless `<data-dir>/mitmproxy/mitmproxy-ca.pem`
   holds the lab CA key + certificate. The installer does not create that file or register the service yet. Launcher:
   unit-tested with a stand-in mitmdump only, never run with real mitmproxy or on Windows.
-  `ccc-deploy/native/nginx/nginx.conf.in` + `xg-php.conf.in`: native nginx (same :80/:443/:8443 mTLS/127.0.0.1:8000
+  `misc/ccc-deploy/native/nginx/nginx.conf.in` + `xg-php.conf.in`: native nginx (same :80/:443/:8443 mTLS/127.0.0.1:8000
   rules as Docker, loopback upstreams, client `X-SSL-*`/fingerprint headers emptied, temp + logs in the data dir,
   `/screen-gw/` 404 since there is no native screen gateway). Not rendered by the installer yet.
-  `ccc-deploy/native/mysql/my.cnf.in` (MySQL 8.4, 127.0.0.1:3306 only, no X protocol, no file import/export),
+  `misc/ccc-deploy/native/mysql/my.cnf.in` (MySQL 8.4, 127.0.0.1:3306 only, no X protocol, no file import/export),
   `php/php-fpm.conf.in` and 9 systemd units `systemd/xephyguard-*.service.in` + shared hardening drop-in `xephyguard-.service.d/hardening.conf` (non-root service user,
   read-only system, no capabilities except `CAP_NET_BIND_SERVICE` for nginx, `@system-service` syscalls, mysql/reverb/
   analysis localhost-only by `IPAddressDeny`, `.env` + CA key hidden from services that do not need them);
-  placeholders in `ccc-deploy/native/README.md`. Checked with `systemd-analyze verify`/`security --offline` and
+  placeholders in `misc/ccc-deploy/native/README.md`. Checked with `systemd-analyze verify`/`security --offline` and
   `php-fpm -t` only; never started.
-  Windows: 10 WinSW 2.x service files `ccc-deploy/native/winsw/xephyguard-*.xml.in` (same commands; php-cgi on
+  Windows: 10 WinSW 2.x service files `misc/ccc-deploy/native/winsw/xephyguard-*.xml.in` (same commands; php-cgi on
   127.0.0.1:9000; per-service `NT SERVICE\` logon and ACLs set by the installer; env values inline, analysis XML holds
   its two secrets). Checked with `xmllint` and a sample render only; never run on Windows.
   Install step `services` (first step) renders all of them from `<program-dir>/ccc-deploy/native/` (configs into the
@@ -1587,13 +1587,13 @@ Defined in `server/routes/console.php`.
   leaves the server running. Opened from the desktop, the Start menu or the installer's finish page; asks for
   administrator rights through UAC. The F124 Start / Stop / Status shortcuts stay. Classic look (system grey, group
   boxes, ruled service grid with coloured status cells, sunken status bar); **Agent diagnostics** opens the F126 page.
-- **Code:** `installers/windows-ccc/xephyguard-control.ps1` (PowerShell 5.1 + WinForms); shortcuts and finish page in
+- **Code:** `misc/installers/windows-ccc/xephyguard-control.ps1` (PowerShell 5.1 + WinForms); shortcuts and finish page in
   `xephyguard-server.nsi` (DECISIONS #38).
 - **Status:** window run on Windows 11 against an installed server without administrator rights (live status read
   only); start / stop / restart, logs and health check tested with simulated services and a stand-in data folder. Not
   run: elevated start / stop of real services, the real data folder, the shortcuts and finish page (installer not
   rebuilt).
-- **Test:** 1. `bash installers/windows-ccc/test.sh`. 2. On an installed server open "XephyGuard Control Panel",
+- **Test:** 1. `bash misc/installers/windows-ccc/test.sh`. 2. On an installed server open "XephyGuard Control Panel",
   restart one service, open its Logs, run Health check.
 
 ### F126. Agent link diagnostics ⚠SEC
@@ -1762,13 +1762,13 @@ MySQL, against a real Piston container or in a real lab exam.
   a code question of its exam only; refused while locked (423), after submit or deadline (409), more than once per
   3 s (429 + `Retry-After`); 8 runs at once (cache-lock slots), a ninth waits up to `XG_PISTON_WAIT` s, then 503.
   Every run that reached the runner is stored in `lms_runs` (`kind=student`, code SHA-256, stdin, output, status).
-  Languages C, C++ (gcc 10.2.0), Python 3.12.0, Java 15.0.2, installed by `ccc-deploy/bin/xg-piston-packages.sh`;
+  Languages C, C++ (gcc 10.2.0), Python 3.12.0, Java 15.0.2, installed by `misc/ccc-deploy/bin/xg-piston-packages.sh`;
   `xephyguard-ccc doctor` checks them. Docker install only: the native install (F124) has no runner.
 - **Code:** `CodeRunController`, `Services/PistonClient.php`, `Services/RunnerSlots.php`, `piston` in
-  `ccc-deploy/docker-compose*.yml`, `config/xephyguard.php` `piston_*`.
+  `misc/ccc-deploy/docker-compose*.yml`, `config/xephyguard.php` `piston_*`.
 - **Status:** working in tests against a faked Piston API (`LmsCodeRunTest`, 10); not run against a real Piston
   container.
-- **Test:** 1. `sudo bash ccc-deploy/bin/xg-piston-packages.sh`. 2. In a code exam run `print(input())` with input
+- **Test:** 1. `sudo bash misc/ccc-deploy/bin/xg-piston-packages.sh`. 2. In a code exam run `print(input())` with input
   `hi`: output `hi`. 3. Run `while True: pass`: a time-limit status after about 3 s.
 
 ### F133. Teacher live control
@@ -1830,7 +1830,7 @@ MySQL, against a real Piston container or in a real lab exam.
 
 ## Environment variables
 
-### Server (`server/.env`, Docker `ccc-deploy/.env`)
+### Server (`server/.env`, Docker `misc/ccc-deploy/.env`)
 | Variable | Default | Used for |
 |---|---|---|
 | `APP_KEY` | — (required) | encryption; tests fail without it |
@@ -1883,7 +1883,7 @@ agent IPC); reads `DISPLAY`, `XDG_SESSION_TYPE`, `DBUS_SESSION_BUS_ADDRESS`, `NO
 
 ## Config options
 
-### Agent `agent.toml` (default: `installers/linux/agent.toml.default`)
+### Agent `agent.toml` (default: `misc/installers/linux/agent.toml.default`)
 | Section | Keys |
 |---|---|
 | `[ccc]` | `host`, `api_port` (8443), `http_port`, `discovery_port`, `ca_fingerprint` |

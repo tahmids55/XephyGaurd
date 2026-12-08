@@ -30,7 +30,7 @@ Please report suspected vulnerabilities privately using one of the following cha
 
 ### What to include in your report
 To help us triage and reproduce the issue quickly, please include:
-1. **Component affected:** (`agent/` C++ service or session helper, `server/` Laravel CCC, `proxy/` mitmproxy/Unbound/nftables policy generator, `analysis/` scoring service, or `installers/`).
+1. **Component affected:** (`agent/` C++ service or session helper, `server/` Laravel CCC, `proxy/` mitmproxy/Unbound/nftables policy generator, `analysis/` scoring service, or `misc/installers/`).
 2. **Threat category:** (e.g., privilege escalation on a lab PC, remote code execution, mTLS/authentication bypass, CCC impersonation, cross-site scripting/CSRF on the dashboard, unauthorized access to student data, or stuck network isolation).
 3. **Reproduction steps:** Clear, minimal proof-of-concept (PoC) steps, configuration details, and exact commit SHA or version tested.
 4. **Impact assessment:** What an attacker (such as a standard non-admin student account on the lab LAN) can achieve and how it differs from the residual bypasses already documented in [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md).

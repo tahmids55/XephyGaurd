@@ -7,7 +7,7 @@ set -euo pipefail
 umask 022
 VERSION=${1:-0.1.0}
 HERE=$(cd "$(dirname "$0")" && pwd)
-REPO=$(cd "$HERE/../.." && pwd)
+REPO=$(cd "$HERE/../../.." && pwd)
 CACHE=${XG_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/xephyguard-exe}
 [[ $VERSION =~ ^[0-9][0-9A-Za-z.+~]*$ ]] || { echo "bad version: $VERSION" >&2; exit 2; }
 for t in git composer npm curl sha256sum unzip php8.3 python3 go; do
@@ -34,9 +34,11 @@ fetch() {
 }
 
 echo "== repo files (tracked only, so no .env, database or archive can slip in)"
-git -C "$REPO" ls-files -z -- server data analysis/xg_analysis proxy/xg_netpolicy proxy/addons ccc-deploy/native \
-        ccc-deploy/services/discovery.py ':!server/tests' |
+git -C "$REPO" ls-files -z -- server data analysis/xg_analysis proxy/xg_netpolicy proxy/addons misc/ccc-deploy/native \
+        misc/ccc-deploy/services/discovery.py ':!server/tests' |
     tar -C "$REPO" --null --no-recursion -T - -cf - | tar -C "$P" -xf -
+mv "$P/misc/ccc-deploy" "$P/ccc-deploy"   # the installed layout has no misc/
+rmdir "$P/misc"
 mv "$P/ccc-deploy/services/discovery.py" "$P/services/"
 rmdir "$P/ccc-deploy/services"
 
@@ -85,16 +87,16 @@ rm -rf "${SITE:?}/bin" "${SITE:?}/Scripts"   # console scripts; services use "py
 
 echo "== screen gateway (Go $GO_VERSION, tracked sources only; DECISIONS #37)"
 mkdir -p "$WORK/gw" "$P/screen"
-git -C "$REPO" ls-files -z -- xephyguard-screen/gateway | tar -C "$REPO" --null --no-recursion -T - -cf - | tar -C "$WORK/gw" -xf -
+git -C "$REPO" ls-files -z -- misc/xephyguard-screen/gateway | tar -C "$REPO" --null --no-recursion -T - -cf - | tar -C "$WORK/gw" -xf -
 GOTOOLCHAIN=go$GO_VERSION GOFLAGS=-mod=readonly CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
-    go -C "$WORK/gw/xephyguard-screen/gateway" build -trimpath -ldflags="-s -w" -o "$P/screen/xephyguard-screen-gateway.exe" .
+    go -C "$WORK/gw/misc/xephyguard-screen/gateway" build -trimpath -ldflags="-s -w" -o "$P/screen/xephyguard-screen-gateway.exe" .
 chmod 0755 "$P/screen/xephyguard-screen-gateway.exe"
 
 echo "== native code runner (Go $GO_VERSION, tracked sources only; DECISIONS #41)"
 mkdir -p "$WORK/runner" "$P/runner"
-git -C "$REPO" ls-files -z -- runner | tar -C "$REPO" --null --no-recursion -T - -cf - | tar -C "$WORK/runner" -xf -
+git -C "$REPO" ls-files -z -- misc/runner | tar -C "$REPO" --null --no-recursion -T - -cf - | tar -C "$WORK/runner" -xf -
 GOTOOLCHAIN=go$GO_VERSION GOFLAGS=-mod=readonly CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
-    go -C "$WORK/runner/runner" build -trimpath -ldflags="-s -w" -o "$P/runner/xephyguard-runner.exe" .
+    go -C "$WORK/runner/misc/runner" build -trimpath -ldflags="-s -w" -o "$P/runner/xephyguard-runner.exe" .
 chmod 0755 "$P/runner/xephyguard-runner.exe"
 
 echo "== runner toolchains: MinGW-w64 ($MINGW_FILE), Python ($PYTHON_FILE), Temurin JDK ($JDK_FILE)"
@@ -140,8 +142,8 @@ for f in php/php.exe php/php-cgi.exe php/ext/php_pdo_mysql.dll nginx/nginx.exe n
     [ -e "$f" ] || [ -e "$P/$f" ] || { echo "staging incomplete, missing: $f" >&2; exit 1; }
 done
 chmod -R go-w "$P"
-mkdir -p "$REPO/dist"
-OUT=$REPO/dist/$(basename "$P")
+mkdir -p "$REPO/misc/dist"
+OUT=$REPO/misc/dist/$(basename "$P")
 rm -rf "$OUT"
 mv "$P" "$OUT"
 echo "staged $OUT ($(du -sm "$OUT" | cut -f1) MB)"

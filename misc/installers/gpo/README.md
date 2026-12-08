@@ -8,7 +8,7 @@
    * Lab users are standard users (no local admin).
    * Computer Configuration → Administrative Templates → Windows Components → **Windows Copilot**: Turn off.
    * Import the Edge and Chrome ADMX templates and set the policies listed in
-     `installers/browser-policies/README.md` (the installer also writes them to the registry).
+     `misc/installers/browser-policies/README.md` (the installer also writes them to the registry).
    * Disable the *Windows Subsystem for Linux* and *Virtual Machine Platform* optional features, or
      leave them and rely on the `vm.*` detection rules.
    * Removable storage: per lab policy (`All Removable Storage classes: Deny all access` for exams).

@@ -16,10 +16,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends nginx superviso
         default-mysql-client openssl unzip \
     && docker-php-ext-install -j"$(nproc)" pdo_mysql intl zip pcntl gd opcache \
     && rm -rf /var/lib/apt/lists/* /etc/nginx/sites-enabled/default
-COPY ccc-deploy/docker/php.ini /usr/local/etc/php/conf.d/xephyguard.ini
-COPY ccc-deploy/docker/php-fpm-pool.conf /usr/local/etc/php-fpm.d/zz-xephyguard.conf
-COPY ccc-deploy/docker/supervisord.conf /etc/supervisor/conf.d/xephyguard.conf
-COPY ccc-deploy/docker/entrypoint.sh /usr/local/bin/xg-entrypoint
+COPY misc/ccc-deploy/docker/php.ini /usr/local/etc/php/conf.d/xephyguard.ini
+COPY misc/ccc-deploy/docker/php-fpm-pool.conf /usr/local/etc/php-fpm.d/zz-xephyguard.conf
+COPY misc/ccc-deploy/docker/supervisord.conf /etc/supervisor/conf.d/xephyguard.conf
+COPY misc/ccc-deploy/docker/entrypoint.sh /usr/local/bin/xg-entrypoint
 WORKDIR /var/www/html
 COPY server/ ./
 COPY data/ /opt/xephyguard/data/

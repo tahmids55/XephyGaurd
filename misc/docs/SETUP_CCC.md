@@ -14,9 +14,9 @@
 ```bash
 git clone <repo> /opt/xephyguard        # or unpack xephyguard-ccc-<ver>.tar.gz there
 cd /opt/xephyguard
-sudo ./ccc-deploy/install.sh            # answers: lab card, CCC IP, subnet, lab name
+sudo ./misc/ccc-deploy/install.sh            # answers: lab card, CCC IP, subnet, lab name
 ```
-The installer: installs Docker + nftables, frees port 53, writes secrets to `ccc-deploy/.env` (0600),
+The installer: installs Docker + nftables, frees port 53, writes secrets to `misc/ccc-deploy/.env` (0600),
 builds and starts the containers, creates the lab CA, loads the proxy_only input filter (proxy and DNS
 answer only the lab subnet), and prints the dashboard URL and the CA fingerprint. It does not turn on IP
 forwarding. On a CCC installed earlier in gateway mode it removes the old gateway rules.
@@ -50,7 +50,7 @@ time sync, disk, containers, CA expiry, signatures, analysis service, silent PCs
 | Backup (DB, CA, storage, interception CA, secrets) | `sudo xephyguard-ccc backup /mnt/backup` |
 | Update (backs up to `/var/backups/xephyguard` first) | `git pull && sudo xephyguard-ccc update` |
 | Enrollment key | `sudo xephyguard-ccc enroll-key` (`--rotate` to replace) |
-| Partition the events table (large labs) | see `ccc-deploy/mysql/partition-events.sql`, then run `partition-maintenance.sql` once (new partitions every month) |
+| Partition the events table (large labs) | see `misc/ccc-deploy/mysql/partition-events.sql`, then run `partition-maintenance.sql` once (new partitions every month) |
 | Publish installers | `scripts/release.sh <ver> --publish-to /var/lib/xephyguard/storage/public/downloads` |
 
 ## Restore
@@ -64,12 +64,12 @@ offline and 0600. On the same or a new Ubuntu host, with the repository at `/opt
    ```
    sudo install -d -m 0755 /var/lib/xephyguard
    for p in ca storage mitmproxy; do sudo tar -xzpf xephyguard-$p-TS.tgz -C /var/lib/xephyguard; done
-   sudo install -m 0600 xephyguard-env-TS /opt/xephyguard/ccc-deploy/.env
+   sudo install -m 0600 xephyguard-env-TS /opt/xephyguard/misc/ccc-deploy/.env
    ```
-2. `sudo /opt/xephyguard/ccc-deploy/install.sh` (same lab answers; MySQL starts with the restored passwords).
+2. `sudo /opt/xephyguard/misc/ccc-deploy/install.sh` (same lab answers; MySQL starts with the restored passwords).
 3. Load the database (the dump drops and recreates every table):
    ```
-   cd /opt/xephyguard/ccc-deploy
+   cd /opt/xephyguard/misc/ccc-deploy
    gunzip -c xephyguard-db-TS.sql.gz | sudo docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot xephyguard'
    sudo docker compose restart && sudo xephyguard-ccc doctor
    ```
